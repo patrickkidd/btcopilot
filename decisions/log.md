@@ -2266,3 +2266,13 @@ Not ruled by Patrick; each is the coordinator's call and can be reversed.
   because a couple event has no direction.
 - The two events on one person's diagram dated 1 January 1970 and marked approximate are left as
   they are, because that person said the year 1970 in their conversation.
+
+## 2026-11-28: FD-393 — screen text Patrick dictates lives in the app, referenced by its ruling
+
+Not ruled by Patrick; the coordinator's call, and it can be reversed.
+
+- Screen text Patrick dictates word for word is kept exactly as he wrote it in the app, and its
+  ruling refers to it rather than repeating it, as R-0315 already does for the line it rules on;
+  the two How to vote lines of R-0983 are its first case. The reason: the oracle guard forbids a
+  ruling's words in the public repo and has no exemption for screen text. Reversible by moving the
+  text into the rulings store and having the page read it from there.
