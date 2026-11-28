@@ -5,6 +5,8 @@ import enum
 
 from flask import jsonify, request
 
+import btcopilot
+
 from btcopilot.extensions import db
 from btcopilot.review import adapter, decision, pairing, snapshot
 from btcopilot.review.models import Item, ReviewStatus
@@ -37,11 +39,12 @@ DECISION_STATUS = {
 }
 
 
-def payload(item: Item, named: bool) -> dict:
+def payload(item: Item, named: bool, checking: bool = False) -> dict:
     data = item.as_dict()
-    # The pairing call's reason and confidence are Patrick's, before the vote
-    # opens, when only he reads the items; a coder never reads them (R-0961).
-    if item.cut.vote_opened_at is None:
+    # The pairing call's reason and confidence are Patrick's alone, and only
+    # while he checks the ballot before the vote opens; a coder never reads
+    # them (R-0961, R-0254).
+    if checking and item.cut.vote_opened_at is None:
         data["pairing_confidence"] = (
             item.pairing_confidence and item.pairing_confidence.value
         )
@@ -80,7 +83,11 @@ def read(cut) -> dict:
 
 
 def voting_payload(
-    item: Item, records: dict, places: dict[int, int], named: bool = False
+    item: Item,
+    records: dict,
+    places: dict[int, int],
+    named: bool = False,
+    checking: bool = False,
 ) -> dict:
     """One item as the ballot reads it: the opinions without names, each with the
     turn it came from and the name of the person it is about, and how many
@@ -88,7 +95,7 @@ def voting_payload(
     with the names on, which is where they first appear (R-0252). Every line
     carries its number among the cut's own lines, and the item how many the
     cut holds, since the cut's statement ids skip (R-0974)."""
-    data = payload(item, named=named)
+    data = payload(item, named=named, checking=checking)
     raws = [one for one in item.opinions or [] if one["coding_id"] in records]
     data["opinions"] = [
         opinion
@@ -189,10 +196,13 @@ def item_index():
     cut = cut_or_404(request.args.get("cut_id", type=int) or 0)
     if not reads_ballot(cut, user):
         return jsonify([])
-    return jsonify(listing(cut.items, cut, named))
+    checking = user.has_role(btcopilot.ROLE_ADMIN)
+    return jsonify(listing(cut.items, cut, named, checking))
 
 
-def listing(items: list[Item], cut, named: bool = False) -> list[dict]:
+def listing(
+    items: list[Item], cut, named: bool = False, checking: bool = False
+) -> list[dict]:
     records = read(cut)
     places = {
         s.id: at
@@ -204,7 +214,9 @@ def listing(items: list[Item], cut, named: bool = False) -> list[dict]:
         )
     }
     return [
-        voting_payload(i, records, places, named or cut.ratified_at is not None)
+        voting_payload(
+            i, records, places, named or cut.ratified_at is not None, checking
+        )
         for i in sorted(items, key=lambda i: i.id)
     ]
 
@@ -220,13 +232,13 @@ def item_create():
     if "opinions" not in body:
         pairing.start(cut, user.id)
         return jsonify({"ballot": pairing.Ballot.Building.value}), 202
-    return _moved(cut, None, body["opinions"]), 201
+    return _moved(cut, None, body["opinions"], user), 201
 
 
-def _moved(cut, target: Item | None, named: list[dict]):
-    touched, deleted = pairing.moved(cut, target, named)
+def _moved(cut, target: Item | None, named: list[dict], user):
+    touched, deleted = pairing.moved(cut, target, named, user.id)
     db.session.commit()
-    return jsonify({"items": listing(touched, cut), "deleted": deleted})
+    return jsonify({"items": listing(touched, cut, checking=True), "deleted": deleted})
 
 
 @bp.route("/items/<int:item_id>", methods=["PATCH"])
@@ -240,7 +252,7 @@ def item_patch(item_id: int):
     body = request.get_json() or {}
     if item.cut.vote_opened_at is None:
         # Before the vote opens a PATCH is Patrick's join (R-0963).
-        return _moved(item.cut, item, body.get("opinions") or [])
+        return _moved(item.cut, item, body.get("opinions") or [], user)
     try:
         choice = Decision(body.get("choice"))
     except ValueError:

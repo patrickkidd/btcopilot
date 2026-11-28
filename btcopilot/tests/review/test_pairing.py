@@ -9,7 +9,8 @@ from btcopilot.extensions import db
 from btcopilot.metered import Metered
 from btcopilot.models import Observation, ObservationKind, Purpose
 from btcopilot.models import Diagram
-from btcopilot.review import adapter, pairing, snapshot
+from btcopilot.review import adapter, pairing, routes, snapshot
+from btcopilot.review.routes import items
 from btcopilot.review.models import Cut, Item, ReviewStatus, Vote, VoteChoice
 from btcopilot.review.models.item import PairingConfidence
 from btcopilot.review.pairing import Answer, Entry, Pairing
@@ -614,3 +615,127 @@ def test_a_job_whose_worker_died_fails_the_ballot_on_the_next_read(
     assert seen.detail["error"] == pairing.LOST
     assert build(patrick, cut).status_code == 202
     assert patrick.get(f"/review/cuts/{cut.id}").get_json()["ballot"] == "built"
+
+
+def test_patrick_votes_on_the_built_ballot_before_any_coder(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0980
+    two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    moved = next(
+        i
+        for i in Item.query.filter_by(cut_id=cut.id)
+        if i.status is ReviewStatus.Disputed
+    )
+    vote = {"choice": "opinion", "value": {"coding_id": moved.opinions[0]["coding_id"]}}
+
+    assert patrick.put(f"/review/items/{moved.id}/vote", json=vote).status_code == 200
+    refused = coder.put(f"/review/items/{moved.id}/vote", json=vote)
+    assert refused.status_code == 400
+    assert patrick.delete(f"/review/items/{moved.id}/vote").status_code == 204
+    patrick.put(f"/review/items/{moved.id}/vote", json=vote)
+
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    assert [(v.user_id, v.review_item_id) for v in Vote.query.all()] == [
+        (patrick.user.id, moved.id)
+    ]
+
+
+def test_each_pairing_is_agreed_or_disputed_from_the_build_and_after_a_split_or_join(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0980
+    a, b = two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    worried = next(
+        i
+        for i in Item.query.filter_by(cut_id=cut.id, item_kind=ItemKind.Event)
+        if len(i.opinions) == 2
+    )
+    assert worried.status is ReviewStatus.Agreed
+
+    patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 20}]},
+    )
+    assert db.session.get(Item, worried.id).status is ReviewStatus.Disputed
+
+    patrick.patch(
+        f"/review/items/{worried.id}",
+        json={
+            "opinions": [
+                {"coding_id": a.id, "item_id": 10},
+                {"coding_id": b.id, "item_id": 20},
+            ]
+        },
+    )
+    assert db.session.get(Item, worried.id).status is ReviewStatus.Agreed
+
+
+def test_a_join_takes_back_patricks_votes_on_the_pairings_it_changes_only(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0980
+    a, b = two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 20}]},
+    )
+    rows = Item.query.filter_by(cut_id=cut.id, item_kind=ItemKind.Event).all()
+    worried = next(i for i in rows if i.opinions[0]["item_id"] == 10)
+    moved = next(i for i in rows if i.opinions[0]["item_id"] == 21)
+    for item in (worried, moved):
+        patrick.put(
+            f"/review/items/{item.id}/vote",
+            json={
+                "choice": "opinion",
+                "value": {"coding_id": item.opinions[0]["coding_id"]},
+            },
+        )
+
+    patrick.patch(
+        f"/review/items/{worried.id}",
+        json={
+            "opinions": [
+                {"coding_id": a.id, "item_id": 10},
+                {"coding_id": b.id, "item_id": 20},
+            ]
+        },
+    )
+    assert [v.review_item_id for v in Vote.query.all()] == [moved.id]
+
+
+def test_a_coder_never_gets_the_pairing_reason_or_confidence(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0980, R-0254
+    two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    item = Item.query.filter_by(cut_id=cut.id).first()
+    assert "pairing_reason" not in items.payload(item, named=False)
+    assert "pairing_confidence" not in items.payload(item, named=False)
+    assert coder.get(f"/review/items?cut_id={cut.id}").get_json() == []
+
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    for reader in (coder, patrick):
+        rows = reader.get(f"/review/items?cut_id={cut.id}").get_json()
+        assert rows
+        assert not any({"pairing_reason", "pairing_confidence"} & set(r) for r in rows)
+
+
+def test_a_coders_vote_is_in_only_once_every_item_has_a_vote(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0981
+    two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    cut = db.session.get(Cut, cut.id)
+    first, *rest = routes.open_items(cut)
+    for item in rest:
+        coder.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
+    assert not routes.voted(cut, coder.user)
+
+    coder.put(f"/review/items/{first.id}/vote", json={"choice": "drop"})
+    assert routes.voted(cut, coder.user)

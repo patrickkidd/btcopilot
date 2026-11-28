@@ -10,6 +10,7 @@ from btcopilot.review.routes.coders import initials
 from btcopilot.review.routes import (
     admin,
     bp,
+    checks_ballot,
     coder,
     cut_or_404,
     item_or_404,
@@ -39,7 +40,7 @@ def vote_index():
 def vote_put(item_id: int):
     user = coder()
     item = item_or_404(item_id)
-    if item.cut.vote_opened_at is None:
+    if not _votes_open(item.cut, user):
         raise ValueError("that vote is not open")
     if item not in open_items(item.cut):
         raise ValueError("that item is not on the ballot")
@@ -62,11 +63,19 @@ def vote_delete(item_id: int):
     """A second tap on the pick takes the coder's own vote back (R-0965)."""
     user = coder()
     item = item_or_404(item_id)
-    if item.cut.vote_opened_at is None or item.cut.ratified_at is not None:
+    if not _votes_open(item.cut, user):
         raise ValueError("that vote is not open")
     Vote.query.filter_by(review_item_id=item.id, user_id=user.id).delete()
     db.session.commit()
     return "", 204
+
+
+def _votes_open(cut, user) -> bool:
+    """Open to every coder from the vote's opening until the cut is ratified,
+    and to Patrick alone on the built ballot before that."""
+    if cut.ratified_at is not None:
+        return False
+    return cut.vote_opened_at is not None or checks_ballot(cut, user)
 
 
 @bp.route("/tallies")

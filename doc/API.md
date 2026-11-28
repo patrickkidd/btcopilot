@@ -260,16 +260,24 @@ then on, the way a case report rewrite does. A failed ballot can be asked for ag
 `pairing_agent` leaves it out. A pairing Patrick joins or splits, and one that lost an entry
 to it, reads `pairing_reason` "Set by Patrick" and `pairing_confidence` `sure`.
 
+Patrick checks the ballot on the vote screen itself [Oracle: R-0980]. Every item is agreed or
+disputed from the moment the ballot is built, and again after every join or split, people
+compared by who they are through the people pairings. On a built ballot before the vote opens
+he alone votes, changes and takes back his votes (every coder is refused, "that vote is not
+open", until he opens it), and his votes stand as his coder's vote once it opens. A join or a
+split deletes his own votes on the pairings it changes, the ones it merges into, splits off or
+empties, and on no other.
+
 | | |
 |---|---|
 | `POST /review/items` | `{cut_id}`; admin: starts the pairing job (202, `{ballot: "building"}`) on Fable through the structured output option; it replaces the cut's items when it finishes; 409 while building, once open, or while any vote stands on the cut's items (votes are deleted, and the vote un-opened, only by `flask admin review votes delete <cut_id> --yes`) |
 | `POST /review/items` | `{cut_id, opinions: [{coding_id, item_id}]}`; admin, vote not open: a split, a new pairing of those entries, each moved out of the pairing it was in; a pairing left empty is deleted; 201 `{items, deleted}` |
 | `PATCH /review/items/<id>` | before open, admin: `{opinions: [{coding_id, item_id}]}`, the pairing's whole entry list, which keeps its own entries; a join: entries named leave their old pairing, a pairing left empty is deleted; `{items, deleted}`; after open it is the meeting decision as before |
-| `GET /review/items?cut_id=<id>` | as before (`voting_payload`); each item adds `lines`, how many lines the cut holds, and every `line` (each opinion's and the item's) adds `number`, its place among the cut's own lines counted from 1 (null outside the cut), since a cut's statement ids skip; the join list's first section is the pairings whose passage is within three lines of this one's [Oracle: R-0974]; each opinion is one entry, plus `toward_names` (names of its relationship targets in that coder's copy); before open, admin only, each item adds `pairing_reason` and `pairing_confidence` (`sure`, `likely`, `unsure`); coders never get the reason or confidence (R-0254) |
+| `GET /review/items?cut_id=<id>` | as before (`voting_payload`); each item adds `lines`, how many lines the cut holds, and every `line` (each opinion's and the item's) adds `number`, its place among the cut's own lines counted from 1 (null outside the cut), since a cut's statement ids skip; the join list's first section is the pairings whose passage is within three lines of this one's [Oracle: R-0974]; each opinion is one entry, plus `toward_names` (names of its relationship targets in that coder's copy); before open, admin only, each item adds `pairing_reason` and `pairing_confidence` (`sure`, `likely`, `unsure`), and so does each item a join or split answers; after open nobody gets them, and coders never do (R-0254, R-0980) |
 | `GET /review/cuts/<id>/lines` | the cut's conversation behind the (i) on the vote and on Patrick's look over the pairings: `{count, lines: [{id, number, who, client, text}]}`, the person's and the coach's statements of the cut only, never a coder's scribe thread, note or anything a coder wrote; `number` as the ballot's `line.number`, `count` the cut's line count; every statement of the cut is listed as stored, a message stored twice twice [Oracle: R-0978]; readable by whoever reads the cut's items (Patrick throughout, a coder whose coding is done once the vote is open), otherwise refused [Oracle: R-0977] |
-| `PATCH /review/cuts/<id>` | `{vote_opened_at}`: needs `ballot` `built`, runs the fixed check again, sets each item agreed or disputed, people compared by who they are through the people pairings; a person's name is never a difference, their last name is [Oracle: R-0968]; no rebuild |
-| `PUT /review/items/<id>/vote` | unchanged; for an opinion the page groups entries by `coding_id` and merges identical versions, and sends any one `coding_id` of the picked opinion |
-| `DELETE /review/items/<id>/vote` | the caller's own vote taken back, the second tap on a pick or a drop; vote open only, else 400 as the PUT answers; 204 [Oracle: R-0965] |
+| `PATCH /review/cuts/<id>` | `{vote_opened_at}`: needs `ballot` `built`, runs the fixed check again (the vote does not open if it fails), sets each item agreed or disputed again, people compared by who they are through the people pairings; a person's name is never a difference, their last name is [Oracle: R-0968]; no rebuild |
+| `PUT /review/items/<id>/vote` | open to every coder from the vote's opening until the cut is ratified, and to Patrick alone on a built ballot before that; for an opinion the page groups entries by `coding_id` and merges identical versions, and sends any one `coding_id` of the picked opinion |
+| `DELETE /review/items/<id>/vote` | the caller's own vote taken back, the second tap on a pick or a drop; whenever the PUT is open to the caller, else 400 as the PUT answers; 204 [Oracle: R-0965] |
 
 ### The meeting's decisions and the ground truth diagram [Oracle: R-0986]
 

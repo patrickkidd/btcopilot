@@ -12,7 +12,7 @@ from flask_wtf.csrf import CSRFError, generate_csrf
 import btcopilot
 from btcopilot import auth
 from btcopilot.extensions import csrf, db
-from btcopilot.review import adapter, snapshot
+from btcopilot.review import adapter, pairing, snapshot
 from btcopilot.review.models import Coding, Cut, Item, ReviewStatus, Vote
 
 _log = logging.getLogger(__name__)
@@ -138,6 +138,16 @@ def sees_others(cut: Cut, user) -> bool:
         return True
     mine = my_coding(cut, user)
     return mine is not None and mine.done_at is not None
+
+
+def checks_ballot(cut: Cut, user) -> bool:
+    """Patrick on a built ballot before he opens the vote: he checks it on the
+    vote screen itself, voting, joining and splitting there first, and his
+    votes stand as his coder's vote when it opens [Oracle: R-0980]."""
+    return (
+        user.has_role(btcopilot.ROLE_ADMIN)
+        and pairing.ballot(cut) is pairing.Ballot.Built
+    )
 
 
 def reads_ballot(cut: Cut, user) -> bool:
