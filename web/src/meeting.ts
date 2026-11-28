@@ -159,6 +159,9 @@ export class Meeting {
   /** The sentence the server refused a keep with, on that item's card until
    * the next action on the card (R-0986). */
   private refused: { id: number; said: string } | null = null;
+  /** The sentence the server refused the ratification with, where the ratify
+   * control is, until the next action (R-0986). */
+  private unratified: string | null = null;
   private scrim = el("div", "fs-scrim");
   private sheet = el("div", "fs-sheet bl-sheet");
 
@@ -563,7 +566,9 @@ export class Meeting {
           `${open === 1 ? "a choice" : "choices"}`
         : "ratify") +
       `</button>` +
-      `<span class="note">${open ? "nothing is ratified yet" : "this writes the agreed record"}</span>`
+      (this.unratified
+        ? `<span class="note mt-refused">${esc(this.unratified)}</span>`
+        : `<span class="note">${open ? "nothing is ratified yet" : "this writes the agreed record"}</span>`)
     );
   }
 
@@ -571,6 +576,7 @@ export class Meeting {
     const target = clicked.target as Element;
     const row = target.closest<HTMLElement>("[data-item]");
     if (!row) return;
+    this.unratified = null;
     const item = this.items.find((one) => one.id === Number(row.dataset.item));
     if (!item) return;
     if (this.refused?.id === item.id) this.refused = null;
@@ -758,6 +764,7 @@ export class Meeting {
     if (!button || button.disabled) return;
     const cut = this.cut;
     if (!cut) return;
+    this.unratified = null;
     tap(Feature.MeetingEnd);
     button.disabled = true;
     button.textContent = "ratifying";
@@ -765,12 +772,11 @@ export class Meeting {
     try {
       await api.ratify(cut.id);
     } catch (error) {
+      // the ground truth diagram refuses some ratifications and says why in
+      // its own words, which the room reads where the ratify control is
+      if (error instanceof api.Failed && error.status === 400) this.unratified = error.said;
+      else toast("The ratification did not go through");
       this.bar.innerHTML = this.ratifyBar(0);
-      toast(
-        error instanceof api.Failed && error.status === 400
-          ? "Every open item needs a choice first"
-          : "The ratification did not go through",
-      );
       return;
     }
     this.handlers.onRatified(cut.id);

@@ -91,6 +91,7 @@ describe("a quoted line in the meeting", () => {
 vi.mock("../src/api", async (real) => ({
   ...(await real<typeof import("../src/api")>()),
   decide: vi.fn(),
+  ratify: vi.fn(),
 }));
 vi.mock("../src/track", async (real) => ({
   ...(await real<typeof import("../src/track")>()),
@@ -184,5 +185,20 @@ describe("the meeting's list", () => {
       },
     });
     expect(meeting.body.innerHTML).not.toContain(refusal);
+  });
+
+  // R-0986
+  it("keeps the sentence a refused ratification came back with where the ratify control is, until the next action", async () => {
+    const refusal = "Cass on the kept event was left unresolved";
+    vi.mocked(api.ratify).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/7", refusal));
+    const { meeting } = room(items());
+    const button = { disabled: false, textContent: "", classList: { add() {} } };
+    const at = { target: { closest: (asked: string) => (asked === ".mt-ratify" ? button : null) } };
+    await meeting.onBar(at);
+    expect(meeting.bar.innerHTML).toContain(refusal);
+    meeting.render();
+    expect(meeting.bar.innerHTML).toContain(refusal);
+    await meeting.onTap({ target: { closest: (asked: string) => (asked === "[data-item]" ? { dataset: { item: "1" }, classList: { contains: () => true } } : null) } });
+    expect(meeting.bar.innerHTML).not.toContain(refusal);
   });
 });
