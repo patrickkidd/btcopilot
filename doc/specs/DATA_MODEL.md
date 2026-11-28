@@ -344,12 +344,20 @@ class Diagram(db.Model, ModelMixin):
     data = Column(LargeBinary)  # Pickled DiagramData dict
     version = Column(Integer)
     case_report_forced_out_of_date = Column(Boolean)
+    ground_truth_diagram_id = Column(Integer, ForeignKey("diagrams.id"))
     # ...
 ```
 
 `case_report_forced_out_of_date`: true while the FD-381 catch-up has marked the
 case report out of date, apart from the change-date check, until a Refresh writes
 its cards [Oracle: R-0772].
+
+`ground_truth_diagram_id`: set on a diagram that cuts were taken from, it names the diagram the
+coding meeting writes its results into (what it keeps, changes and finds every coder agreed
+on), numbered on its own; null until a meeting first writes for a cut of it. That diagram
+belongs to the admin who made it and is never listed, like a coding copy (R-0951); every later
+cut of the same diagram writes into it too, each kept entry as a new one, never matched to a
+person already there [Oracle: R-0986].
 
 `get_diagram_data()` / `set_diagram_data()` handle pickle
 serialization/deserialization. Version tracking and transport mechanics are in

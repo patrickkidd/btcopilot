@@ -123,11 +123,14 @@ def test_the_pairing_revision_adds_the_reason_the_confidence_and_the_agent():
         for sql in (
             "CREATE TABLE review_cuts (id INTEGER PRIMARY KEY)",
             "CREATE TABLE review_items (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE diagrams (id INTEGER PRIMARY KEY)",
         ):
             conn.execute(sa.text(sql))
         with Operations.context(MigrationContext.configure(conn)):
             revision(PAIRINGS).upgrade()
         items = {c["name"] for c in sa.inspect(conn).get_columns("review_items")}
         cuts = {c["name"] for c in sa.inspect(conn).get_columns("review_cuts")}
+        diagrams = {c["name"] for c in sa.inspect(conn).get_columns("diagrams")}
     assert {"pairing_reason", "pairing_confidence"} <= items
     assert "pairing_agent" in cuts
+    assert "ground_truth_diagram_id" in diagrams

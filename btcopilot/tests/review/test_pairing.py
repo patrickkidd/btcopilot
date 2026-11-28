@@ -14,7 +14,7 @@ from btcopilot.review.models import Cut, Item, ReviewStatus, Vote, VoteChoice
 from btcopilot.review.models.item import PairingConfidence
 from btcopilot.review.pairing import Answer, Entry, Pairing
 from btcopilot.schema import ItemKind
-from btcopilot.tests.review.conftest import coded, person, shift
+from btcopilot.tests.review.conftest import coded, ground_truth, person, shift
 
 # The queue, stood in for: the job runs where it is sent.
 QUEUE = Mock(send_task=lambda name, args, kwargs: pairing.built(*args, **kwargs))
@@ -574,7 +574,7 @@ def test_keeping_a_coder_with_two_versions_writes_both(
         json={"choice": "keep", "value": {"coding_id": b.id}},
     )
     assert kept.status_code == 200
-    events = adapter.record_of(db.session.get(Diagram, case.id))["events"]
+    events = ground_truth(case.id)["events"]
     assert sorted(e["kind"] for e in events) == ["noted", "shift"]
 
 

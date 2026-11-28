@@ -186,10 +186,11 @@ def cut_patch(cut_id: int):
         waiting = len(open_items(cut))
         if waiting:
             raise ValueError(f"{waiting} items still need a choice")
+        # What every coder already read the same way goes into the ground
+        # truth too: the room confirms those by ratifying rather than by
+        # choosing; what was left unresolved comes out of it.
+        decision.ratify(cut, user)
         cut.ratified_at = adapter.utcnow()
-        # What every coder already read the same way goes into the record too:
-        # the room confirms those by ratifying rather than by choosing.
-        decision.confirm_agreed(cut, user)
         snapshot.recompute(cut, snapshot.AgreementPhase.Ratified)
         export.write(cut)
         ruledraft.draft_for(cut, user.id)

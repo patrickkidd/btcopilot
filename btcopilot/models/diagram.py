@@ -68,6 +68,11 @@ class Diagram(db.Model, ModelMixin):
     # when its owner deleted it: hidden from every read the app does, nothing
     # removed [Oracle: R-0904, R-0908]
     deleted_at = Column(DateTime, nullable=True)
+    # on an original diagram, the one the coding meeting writes what it
+    # ratifies into, made at the first meeting on a cut of it [Oracle: R-0986]
+    ground_truth_diagram_id = Column(
+        Integer, ForeignKey("diagrams.id"), nullable=True
+    )
 
     access_rights = relationship(
         "AccessRight",

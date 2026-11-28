@@ -271,6 +271,27 @@ to it, reads `pairing_reason` "Set by Patrick" and `pairing_confidence` `sure`.
 | `PUT /review/items/<id>/vote` | unchanged; for an opinion the page groups entries by `coding_id` and merges identical versions, and sends any one `coding_id` of the picked opinion |
 | `DELETE /review/items/<id>/vote` | the caller's own vote taken back, the second tap on a pick or a drop; vote open only, else 400 as the PUT answers; 204 [Oracle: R-0965] |
 
+### The meeting's decisions and the ground truth diagram [Oracle: R-0986]
+
+The meeting never writes the person's own diagram. Every decision is written into the ground
+truth diagram of the cut's original diagram (`diagrams.ground_truth_diagram_id`), made by the
+first decision that needs it, named "ground truth of <name>", owned by the admin deciding, and
+never listed by `GET /diagrams`; a later cut on the same original diagram writes into the same
+one. Every entry there has a number of its own; `review_items.item_id` is the pairing's number in
+the ground truth diagram, and each link an entry carries (a person's `parents`, a pair-bond's
+`person_a` and `person_b`, an event's `person`, `spouse`, `child`, `relationshipTargets`,
+`relationshipTriangles`) is the number of the pairing that holds the coder's linked entry.
+
+| | |
+|---|---|
+| `PATCH /review/items/<id>` | after open, admin: `{choice: "keep", value: {coding_id}}` writes every entry that coder has in the pairing (the first under the pairing's number, any further one under a new number); `{choice: "change", value: {...}}` writes the item as given, its links read in the numbers of the pairing's first coder's version (the one the editor opened from, whose people are the item's `people`); `{choice: "unresolved"}` and `{choice: "reopen"}` write nothing. The first decision on a cut also writes every agreed item. Decisions go in any order: an entry linked to a pairing not yet decided puts that pairing in as a stand-in, a coder's version of it, which its own decision later writes over; a stand-in person has no `parents` until their own decision. Answers the item as before |
+| `PATCH /review/cuts/<id>` | `{ratified_at}`: writes the agreed items not yet written, then takes out of the ground truth diagram every stand-in and entry of a pairing left unresolved, emptying the links to it (a person's `parents`, an event's `spouse` outside a couple event, a move's target or third person); refused, with nothing written, when a kept entry cannot stand without it (a pair-bond's person, an event's person or child, a couple event's spouse). The export and the coach's score read this cut's entries of the ground truth diagram, by kind |
+
+A refused keep, change or ratify answers 400 with one plain sentence as the whole body
+(`text/plain`), shown on the card as it stands, for example "The event “moved out” is kept, but
+Bo on it was left unresolved: keep Bo, or leave that one unresolved too." or the record's own
+words, "The shift did not say what moved or which way." [Oracle: R-0869].
+
 An event carries `dateEvidence`, a string of the person's own words about when, or null/absent
 when nothing was said [Oracle: R-0957]; the timeline payload passes it through, and the event
 tool takes it as `date_evidence`, clearable with `date` and `date_certainty`.

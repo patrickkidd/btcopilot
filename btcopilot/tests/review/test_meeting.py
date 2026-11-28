@@ -7,11 +7,14 @@ import pytest
 from mock import patch
 
 from btcopilot.extensions import db
-from btcopilot.models import User
-from btcopilot.review import divergence, export, ruledraft, snapshot
+from btcopilot.models import Diagram, User
+from btcopilot.review import divergence, export, pairing, ruledraft, snapshot
 from btcopilot.review.models import Cut, Item, ReviewStatus, Rule, RuleSource
-from btcopilot.tests.review.conftest import coded, person, shift
-from btcopilot.tests.review.test_pairing import open_vote
+from btcopilot.review.models.item import PairingConfidence
+from btcopilot.review.pairing import Answer, Entry, Pairing
+from btcopilot.schema import ItemKind
+from btcopilot.tests.review.conftest import coded, ground_truth, person, shift
+from btcopilot.tests.review.test_pairing import build, open_vote
 
 COACH = {"model": "claude-test", "prompt_version": 3}
 
@@ -351,7 +354,11 @@ def test_changing_an_opinion_rewords_the_same_moment(patrick, test_user, test_us
         f"/review/items/{item.id}", json={"choice": "change", "value": written}
     )
 
-    assert db.session.get(Item, item.id).item_id == "10"
+    number = int(db.session.get(Item, item.id).item_id)
+    events = ground_truth(cut.diagram_id)["events"]
+    assert [(e["id"], e["description"]) for e in events] == [
+        (number, "what the room said")
+    ]
 
 
 def test_a_person_can_be_decided_before_what_they_stand_on_is_ratified(
@@ -446,3 +453,206 @@ def test_a_ratified_cut_cannot_be_decided_again(patrick, test_user, test_user_2,
     item = db.session.get(Cut, cut.id).items[0]
     refused = patrick.patch(f"/review/items/{item.id}", json={"choice": "unresolved"})
     assert refused.status_code == 400
+
+
+def family(user, cut, first: int, married, gender="female"):
+    """Ann and Bo, a couple, and their child Cass, in a coder's own numbers
+    from `first`; the coders differ on Cass's gender and on whether the couple
+    married, so every person and the couple are on the ballot."""
+    ann, bo, cass, bond = first, first + 1, first + 2, first + 3
+    return coded(
+        user,
+        cut,
+        {
+            "people": [
+                person(ann, "Ann"),
+                dict(person(bo, "Bo"), gender="male"),
+                dict(person(cass, "Cass"), parents=bond, gender=gender),
+            ],
+            "pair_bonds": [
+                {"id": bond, "person_a": ann, "person_b": bo, "married": married}
+            ],
+            "events": [shift(first + 4, cass, f"worried {gender}")],
+        },
+    )
+
+
+def by_names(cut) -> Answer:
+    """The model, stood in for: people by name, couples by their two names,
+    events by kind, whatever numbers each coder gave them."""
+    codings = snapshot.done_codings(cut)
+    names = pairing.labels([c.id for c in codings], pairing.voter_ids(cut))
+    versions = pairing.listed(codings)
+    who = {
+        key: item["name"]
+        for key, (kind, item, _) in versions.items()
+        if kind is ItemKind.Person
+    }
+    groups = {}
+    for key, (kind, item, _) in versions.items():
+        if kind is ItemKind.Person:
+            said = item["name"]
+        elif kind is ItemKind.PairBond:
+            said = tuple(sorted(who[(key[0], item[s])] for s in ("person_a", "person_b")))
+        else:
+            said = item["kind"]
+        groups.setdefault((kind, said), []).append(Entry(names[key[0]], key[1]))
+    return Answer(
+        [Pairing(e, "same", PairingConfidence.Sure) for e in groups.values()]
+    )
+
+
+def families(patrick, test_user, test_user_2, cut):
+    a = family(test_user, cut, 1, True)
+    b = family(test_user_2, cut, 50, None, gender="male")
+    build(patrick, cut, by_names(db.session.get(Cut, cut.id)))
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    return a, b
+
+
+def pairing_of(cut, kind: ItemKind, name: str | None = None) -> Item:
+    return next(
+        i
+        for i in db.session.get(Cut, cut.id).items
+        if i.item_kind is kind
+        and (name is None or i.opinions[0]["item"].get("name") == name)
+    )
+
+
+def keep(patrick, item: Item, coding) -> int:
+    kept = patrick.patch(
+        f"/review/items/{item.id}",
+        json={"choice": "keep", "value": {"coding_id": coding.id}},
+    )
+    assert kept.status_code == 200, kept.get_data(as_text=True)
+    return int(db.session.get(Item, item.id).item_id)
+
+
+def test_keeping_in_any_order_links_through_the_ground_truths_own_numbers(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    a, b = families(patrick, test_user, test_user_2, cut)
+    worry = keep(patrick, pairing_of(cut, ItemKind.Event), b)
+    cass = keep(patrick, pairing_of(cut, ItemKind.Person, "Cass"), b)
+    bond = keep(patrick, pairing_of(cut, ItemKind.PairBond), a)
+    ann = keep(patrick, pairing_of(cut, ItemKind.Person, "Ann"), b)
+    bo = keep(patrick, pairing_of(cut, ItemKind.Person, "Bo"), a)
+
+    truth = ground_truth(case.id)
+    people = {p["id"]: p for p in truth["people"]}
+    assert sorted(p["name"] for p in people.values()) == ["Ann", "Bo", "Cass"]
+    assert people[cass]["parents"] == bond
+    assert people[cass]["gender"] == "male"
+    assert [(pb["person_a"], pb["person_b"], pb["married"]) for pb in truth["pair_bonds"]] == [
+        (ann, bo, True)
+    ]
+    assert [(e["id"], e["person"]) for e in truth["events"]] == [(worry, cass)]
+
+
+def test_a_parent_left_unresolved_leaves_the_link_empty_at_ratify(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    a, b = families(patrick, test_user, test_user_2, cut)
+    keep(patrick, pairing_of(cut, ItemKind.Event), a)
+    cass = keep(patrick, pairing_of(cut, ItemKind.Person, "Cass"), a)
+    patrick.patch(
+        f"/review/items/{pairing_of(cut, ItemKind.PairBond).id}",
+        json={"choice": "unresolved"},
+    )
+    keep(patrick, pairing_of(cut, ItemKind.Person, "Ann"), a)
+    keep(patrick, pairing_of(cut, ItemKind.Person, "Bo"), a)
+
+    ratified = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert ratified.status_code == 200, ratified.get_data(as_text=True)
+    truth = ground_truth(case.id)
+    assert truth["pair_bonds"] == []
+    assert next(p for p in truth["people"] if p["id"] == cass).get("parents") is None
+    assert pairing_of(cut, ItemKind.PairBond).item_id is None
+    record = export.ratified_record(db.session.get(Cut, cut.id))
+    assert sorted(p["name"] for p in record["people"]) == ["Ann", "Bo", "Cass"]
+    assert len(record["events"]) == 1
+
+
+def test_ratify_is_refused_when_a_kept_event_is_about_someone_left_unresolved(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    a, b = families(patrick, test_user, test_user_2, cut)
+    keep(patrick, pairing_of(cut, ItemKind.Event), a)
+    for name in ("Ann", "Bo"):
+        keep(patrick, pairing_of(cut, ItemKind.Person, name), a)
+    keep(patrick, pairing_of(cut, ItemKind.PairBond), a)
+    patrick.patch(
+        f"/review/items/{pairing_of(cut, ItemKind.Person, 'Cass').id}",
+        json={"choice": "unresolved"},
+    )
+    before = ground_truth(case.id)
+
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert refused.status_code == 400
+    assert refused.get_data(as_text=True) == (
+        "The event “worried female” is kept, but Cass on it was left unresolved: "
+        "keep Cass, or leave that one unresolved too."
+    )
+    assert db.session.get(Cut, cut.id).ratified_at is None
+    assert ground_truth(case.id) == before
+
+
+def test_the_meeting_never_writes_the_persons_own_diagram(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    db.session.refresh(case)
+    stored = case.data
+    a, b = families(patrick, test_user, test_user_2, cut)
+    for item in list(db.session.get(Cut, cut.id).items):
+        if item.status is ReviewStatus.Disputed:
+            keep(patrick, item, b)
+    ratified = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert ratified.status_code == 200, ratified.get_data(as_text=True)
+
+    db.session.refresh(case)
+    assert case.data == stored
+    assert len(ground_truth(case.id)["people"]) == 3
+
+
+def test_the_ground_truth_diagram_is_not_in_the_diagram_list(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986, R-0951
+    a, b = families(patrick, test_user, test_user_2, cut)
+    keep(patrick, pairing_of(cut, ItemKind.Person, "Ann"), a)
+    truth = db.session.get(Diagram, case.id).ground_truth_diagram_id
+    assert db.session.get(Diagram, truth).name == "ground truth of Case A"
+
+    listed = patrick.get("/app/diagrams").get_json()
+    assert truth not in [d["id"] for d in listed]
+    assert case.id in [d["id"] for d in listed]
+
+
+def test_a_later_cut_writes_into_the_same_ground_truth_diagram(
+    patrick, test_user, test_user_2, case, cut, turns
+):
+    # R-0986
+    a, b = families(patrick, test_user, test_user_2, cut)
+    keep(patrick, pairing_of(cut, ItemKind.Person, "Ann"), a)
+    truth = db.session.get(Diagram, case.id).ground_truth_diagram_id
+    later = Cut(
+        diagram_id=case.id,
+        start_statement_id=turns[2].id,
+        end_statement_id=turns[3].id,
+        user_id=test_user.id,
+    )
+    db.session.add(later)
+    db.session.commit()
+    a2 = family(test_user, later, 1, True)
+    family(test_user_2, later, 50, None, gender="male")
+    build(patrick, later, by_names(db.session.get(Cut, later.id)))
+    patrick.patch(f"/review/cuts/{later.id}", json={"vote_opened_at": True})
+    keep(patrick, pairing_of(later, ItemKind.Person, "Ann"), a2)
+
+    assert db.session.get(Diagram, case.id).ground_truth_diagram_id == truth
+    names = [p["name"] for p in ground_truth(case.id)["people"]]
+    assert names.count("Ann") == 2

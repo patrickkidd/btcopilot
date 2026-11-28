@@ -146,3 +146,12 @@ def shift(event_id: int, person_id: int, description: str, date="2020-01-01") ->
         "symptom": "up",
         "dateTime": date,
     }
+
+
+def ground_truth(case_id: int) -> dict:
+    """What the meeting wrote into the ground truth diagram of that case."""
+    case = db.session.get(Diagram, case_id)
+    db.session.refresh(case)
+    found = db.session.get(Diagram, case.ground_truth_diagram_id)
+    db.session.refresh(found)
+    return diagramjson.loads(found.data)

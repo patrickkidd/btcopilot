@@ -341,7 +341,7 @@ def test_decision_writes_a_change_on_the_case_record(
     assert row.item_id is not None
     change = db.session.get(Change, row.decision_change_id)
     assert change.author is Author.Review
-    assert change.diagram_id == case.id
+    assert change.diagram_id == db.session.get(Diagram, case.id).ground_truth_diagram_id
 
 
 def test_ratifying_writes_the_ground_truth_export(

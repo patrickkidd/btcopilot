@@ -140,3 +140,10 @@ Commit all artifacts: transcript, deliberation record, meeting notes, results sn
 - Deliberation records are a lossless structured transformation of the transcript
 - Guidelines accumulate across meetings
 - If the IRR dashboard is working, check `/training/irr/` after any re-coding
+
+## The meeting's result in the app
+
+What the meeting keeps, changes and finds every coder agreed on is written into the ground truth
+diagram of the conversation's diagram, one for every cut taken from it, never into the person's
+own diagram; the export of the ratified result and the coach's score read the cut's entries
+there [Oracle: R-0986].

@@ -105,12 +105,19 @@ def diagrams_payload(user, viewer=None) -> list[dict]:
     """Most recently active first, so the switcher opens on what you were
     last in. Only the diagrams the user may write to — this is the switcher's
     list, and a diagram shared read-only is never a place the app can be put.
-    A coder's coding copy is internal and never listed (R-0951)."""
+    A coder's coding copy, and the ground truth diagram the coding meeting
+    writes into, are internal and never listed (R-0951) [Oracle: R-0986]."""
     found = writable(user)
+    ids = [d.id for d in found]
     coded = {
         id
         for (id,) in db.session.query(Coding.diagram_id).filter(
-            Coding.diagram_id.in_([d.id for d in found])
+            Coding.diagram_id.in_(ids)
+        )
+    } | {
+        id
+        for (id,) in db.session.query(Diagram.ground_truth_diagram_id).filter(
+            Diagram.ground_truth_diagram_id.in_(ids)
         )
     }
     payload = [diagram_payload(d, user, viewer) for d in found if d.id not in coded]

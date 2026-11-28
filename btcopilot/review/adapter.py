@@ -340,6 +340,26 @@ def coding_diagram(
     return diagram
 
 
+def ground_truth(case: Diagram, user) -> Diagram:
+    """The diagram the coding meeting writes into for this original diagram,
+    one for every cut taken from it, made by the first meeting that needs it
+    and owned as a coding copy is [Oracle: R-0986]."""
+    if case.ground_truth_diagram_id is not None:
+        return diagram_of(case.ground_truth_diagram_id)
+    made = coding_diagram(user, f"ground truth of {case.name or case.id}")
+    case.ground_truth_diagram_id = made.id
+    db.session.flush()
+    return made
+
+
+def next_id(diagram: Diagram) -> int:
+    return record.next_id(diagram.get_diagram_data())
+
+
+def change(change_id: int) -> Change:
+    return db.session.get(Change, change_id)
+
+
 #: What a coding copy holds of the case before anything is coded: the person
 #: the case belongs to and their birth, which every user gives first (R-0940).
 GIVEN_PERSON = ("name", "last_name", "gender", "primary")

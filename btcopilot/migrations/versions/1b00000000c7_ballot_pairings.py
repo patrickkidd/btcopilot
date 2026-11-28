@@ -2,7 +2,8 @@
 for its pairing and how sure it was, the cut keeps which model and prompt
 built its pairings and whether the job is building, built or failed; a model
 call for pairings is its own purpose, and a failed fixed check its own
-observation kind.
+observation kind. An original diagram keeps the id of its ground truth
+diagram, where the coding meeting writes what it ratifies.
 
 Revision ID: 1b00000000c7
 Revises: 1b00000000c6
@@ -35,6 +36,17 @@ def upgrade():
             nullable=True,
         ),
     )
+    with op.batch_alter_table("diagrams") as diagrams:
+        diagrams.add_column(
+            sa.Column(
+                "ground_truth_diagram_id",
+                sa.Integer(),
+                sa.ForeignKey(
+                    "diagrams.id", name="fk_diagrams_ground_truth_diagram_id"
+                ),
+                nullable=True,
+            )
+        )
     if bind.dialect.name == "postgresql":
         with op.get_context().autocommit_block():
             op.execute("ALTER TYPE purpose ADD VALUE IF NOT EXISTS 'pairing'")
@@ -44,6 +56,8 @@ def upgrade():
 
 
 def downgrade():
+    with op.batch_alter_table("diagrams") as diagrams:
+        diagrams.drop_column("ground_truth_diagram_id")
     op.drop_column("review_cuts", "pairing_agent")
     op.drop_column("review_items", "pairing_confidence")
     op.drop_column("review_items", "pairing_reason")

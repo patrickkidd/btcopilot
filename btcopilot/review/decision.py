@@ -1,113 +1,182 @@
-"""Writing what the room agreed onto the case's own record.
+"""Writing what the room decided into the ground truth diagram.
 
-One item of the review's snapshot becomes one item of the case, whether the
-room chose between the opinions or every coder had already read it the same way.
-Ratifying confirms the agreed ones, which is why they are collapsed on the
-meeting screen rather than argued over (R-0257, R-0274).
+One pairing of the ballot becomes one entry of the ground truth diagram of the
+cut's original diagram, whether the room chose between the opinions or every
+coder had already read it the same way; the person's own diagram is never
+written [Oracle: R-0986]. Ratifying confirms the agreed ones, which is why they
+are collapsed on the meeting screen rather than argued over (R-0257, R-0274).
+Decisions are taken in any order: what an entry links to and nobody has
+decided yet goes in as a stand-in, and at ratify a stand-in left unresolved
+goes and the links to it are emptied.
 """
 
 from btcopilot.extensions import db
-from btcopilot.review import adapter
+from btcopilot.review import adapter, snapshot
+from btcopilot.review.export import RATIFIED
+from btcopilot.review.groundtruth import COLLECTION, LINKS, LISTS, GroundTruth, extras
 from btcopilot.review.models import Item, ReviewStatus
-from btcopilot.schema import ItemKind
+from btcopilot.schema import EventKind, ItemKind
+
+#: The links an entry cannot stand without, so a ratify that would empty one
+#: is refused rather than leave the entry half there.
+NEEDED = {
+    ItemKind.PairBond: ("person_a", "person_b"),
+    ItemKind.Event: ("person", "child"),
+}
+COUPLES = {kind.value for kind in EventKind if kind.isCouple()}
 
 
-def values_of(item: Item, given) -> list[dict]:
-    """What the meeting decided on: a coder's version picked by its coding,
-    every entry that coder has in the pairing (a move and the shift with it are
-    one thing written twice), or a written-out item of its own."""
+def values_of(item: Item, given) -> list[tuple[int, dict]]:
+    """What the meeting decided on, each with the coding whose numbers its
+    links are in: a coder's version picked by its coding, every entry that
+    coder has in the pairing (a move and the shift with it are one thing
+    written twice), or a written-out item of its own, whose links are in the
+    numbers of the first coder's version, the one the change was edited from."""
     if isinstance(given, dict) and "coding_id" in given:
         found = [
-            opinion["item"]
+            (opinion["coding_id"], opinion["item"])
             for opinion in item.opinions or []
             if opinion.get("coding_id") == given["coding_id"]
         ]
         if not found:
-            raise ValueError("no opinion on this item from that coding")
+            raise ValueError("That coder has no version on this item.")
         return found
     if isinstance(given, dict) and given:
-        return [given]
+        return [(_edited_from(item), given)]
     opinions = item.opinions or []
     if len(opinions) != 1:
-        raise ValueError("say which opinion or what to write")
-    return [opinions[0]["item"]]
+        raise ValueError("Say which version to keep, or write one out.")
+    return [(opinions[0]["coding_id"], opinions[0]["item"])]
 
 
-def write(item: Item, values: list[dict], user):
-    """The room's decision on one item, onto the case. What the room already
-    read the same way goes on first: a person born to a bond, or a bond between
-    two people, cannot be written while what it stands on is missing (R-0326)."""
+def _edited_from(item: Item) -> int:
+    voters = _voters(item.cut)
+    return next(
+        (o["coding_id"] for o in item.opinions or [] if o["coding_id"] in voters),
+        item.opinions[0]["coding_id"],
+    )
+
+
+def _voters(cut) -> set[int]:
+    return {c.id for c in snapshot.voters(cut)}
+
+
+def write(item: Item, values: list[tuple[int, dict]], user):
+    """The room's decision on one item, into the ground truth diagram. What the
+    room already read the same way goes in first."""
     confirm_agreed(item.cut, user)
     return _write(item, values, user)
 
 
-def _deltas(item: Item, target: str, value: dict) -> list[dict]:
-    return [
-        {
-            "item_kind": item.item_kind.value,
-            "item_id": target,
-            "field": field,
-            "after": adapter.to_json(field_value),
-        }
-        for field, field_value in value.items()
-        if field != "id"
-    ]
-
-
-def _write(item: Item, values: list[dict], user):
-    case = adapter.diagram_of(item.cut.diagram_id)
-    data = adapter.record_of(case)
-    first, *rest = values
-    # A change is a rewording of the same moment, so it lands on the item the
-    # opinions already name rather than adding a second one beside it; a
-    # coder's further entries land on their own numbers.
-    target = str(item.item_id or first.get("id") or _take_id(item) or _next_id(data))
-    deltas = _deltas(item, target, first)
-    for value in rest:
-        deltas += _deltas(item, str(value["id"]), value)
-    change = adapter.commit(case.id, deltas, user.id, f"review-decision-{item.id}")
-    item.item_id = target
+def _write(item: Item, values: list[tuple[int, dict]], user):
+    cut = item.cut
+    truth = GroundTruth(cut, _diagram(cut, user), _voters(cut))
+    truth.decide(item, values)
+    change = truth.commit(user, f"review-decision-{item.id}")
+    item.decision_change_id = change.id
     return change
 
 
+def _diagram(cut, user):
+    return adapter.ground_truth(adapter.diagram_of(cut.diagram_id), user)
+
+
 def confirm_agreed(cut, user) -> list[Item]:
-    """Every item the coders already read the same way, written onto the case
-    as it stands. The room chooses nothing here: ratifying is the confirming."""
-    found = sorted(
-        (
-            item
-            for item in cut.items
-            if item.status is ReviewStatus.Agreed and item.item_id is None
-        ),
-        key=lambda item: _STANDS_ON.index(item.item_kind),
-    )
+    """Every item the coders already read the same way, written as it stands.
+    The room chooses nothing here: ratifying is the confirming."""
+    voters = _voters(cut)
+    found = [
+        item
+        for item in sorted(cut.items, key=lambda i: i.id)
+        if item.status is ReviewStatus.Agreed and item.decision_change_id is None
+    ]
     for item in found:
         # Agreed means every coder wrote it the same way, so any opinion is it.
-        change = _write(item, [item.opinions[0]["item"]], user)
-        item.decision_change_id = change.id
+        opinion = next(o for o in item.opinions if o["coding_id"] in voters)
+        _write(item, [(opinion["coding_id"], opinion["item"])], user)
     db.session.flush()
     return found
 
 
-# People before the bonds between them, bonds before the events about them:
-# the record refuses an item whose ground is not there yet (R-0326).
-_STANDS_ON = [ItemKind.Person, ItemKind.PairBond, ItemKind.Event]
-
-
-def _take_id(item: Item) -> str | None:
-    """The id the coders' own records gave this moment, which the case record
-    shares because every coding of a cut is written onto the same case."""
-    for opinion in item.opinions or []:
-        if opinion.get("item_id") is not None:
-            return str(opinion["item_id"])
-    return None
-
-
-def _next_id(data: dict) -> int:
-    ids = [
-        int(entry.get("id"))
-        for collection in ("people", "events", "pair_bonds")
-        for entry in data.get(collection) or []
-        if str(entry.get("id")).lstrip("-").isdigit()
+def ratify(cut, user):
+    """The ground truth of a cut made whole: the agreed items in, and every
+    stand-in or entry of a pairing left unresolved taken out, with the links to
+    it emptied. Refused, with nothing written, when a kept entry cannot stand
+    without one of them."""
+    confirm_agreed(cut, user)
+    gone = [i for i in cut.items if i.item_id is not None and i.status not in RATIFIED]
+    if not gone:
+        return
+    truth = GroundTruth(cut, _diagram(cut, user), _voters(cut))
+    numbers = {(i.item_kind, str(i.item_id)) for i in gone}
+    for kind, entry in _kept(cut, truth):
+        for field, to in LINKS[kind].items():
+            said = entry.get(field)
+            if field in LISTS:
+                left = [one for one in said or [] if (to, str(one)) not in numbers]
+                if left != (said or []):
+                    truth.deltas.append(_set(kind, entry, field, left))
+            elif said is not None and (to, str(said)) in numbers:
+                if field in NEEDED.get(kind, ()) or (
+                    field == "spouse" and entry.get("kind") in COUPLES
+                ):
+                    db.session.rollback()
+                    raise ValueError(_refusal(truth, kind, entry, to, said))
+                truth.deltas.append(_set(kind, entry, field, None))
+    taken = truth.taken()
+    out = {
+        (item.item_kind, number)
+        for item in gone
+        for number in [str(item.item_id), *extras(item, taken)]
+    }
+    # Events, then pair-bonds, then people: a person taken out takes their
+    # events and pair-bonds with them, which must not be taken out twice.
+    truth.deltas += [
+        {"item_kind": kind.value, "item_id": int(number), "field": None, "after": None}
+        for kind, number in sorted(out)
     ]
-    return max(ids, default=0) + 1
+    for item in gone:
+        item.item_id = None
+    truth.commit(user, f"review-ratify-{cut.id}")
+
+
+def _kept(cut, truth: GroundTruth) -> list[tuple[ItemKind, dict]]:
+    found = []
+    for item in cut.items:
+        if item.status not in RATIFIED or item.item_id is None:
+            continue
+        for number in [item.item_id, *extras(item, truth.taken())]:
+            entry = truth.find(item.item_kind, number)
+            if entry is not None:
+                found.append((item.item_kind, entry))
+    return found
+
+
+def _set(kind: ItemKind, entry: dict, field: str, after) -> dict:
+    return {
+        "item_kind": kind.value,
+        "item_id": entry["id"],
+        "field": field,
+        "after": adapter.to_json(after),
+    }
+
+
+def _refusal(truth: GroundTruth, kind: ItemKind, entry: dict, to, said) -> str:
+    who = (truth.find(to, said) or {}).get("name") or "someone"
+    if kind is ItemKind.PairBond:
+        names = [
+            (truth.find(ItemKind.Person, entry.get(side)) or {}).get("name")
+            or "someone"
+            for side in ("person_a", "person_b")
+        ]
+        what = f"The couple {' and '.join(names)}"
+    else:
+        what = f"The event “{_label(entry)}”"
+    return (
+        f"{what} is kept, but {who} on it was left unresolved: keep {who}, "
+        "or leave that one unresolved too."
+    )
+
+
+def _label(event: dict) -> str:
+    return event.get("description") or event.get("title") or str(event.get("kind"))
