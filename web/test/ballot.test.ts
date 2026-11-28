@@ -1,16 +1,40 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/api", async (real) => ({
+  ...(await real<typeof import("../src/api")>()),
+  castVote: vi.fn(async (id: number, choice: string, value: unknown, reason: unknown) => ({
+    id: 1,
+    review_item_id: id,
+    choice,
+    value,
+    reason,
+  })),
+  split: vi.fn(async () => ({ items: [], deleted: [] })),
+  items: vi.fn(async () => []),
+  votes: vi.fn(async () => []),
+}));
+vi.mock("../src/track", async (real) => ({
+  ...(await real<typeof import("../src/track")>()),
+  tap: vi.fn(),
+}));
+
+import * as api from "../src/api";
+import { Feature, tap } from "../src/track";
 import {
-  DOTS,
+  AGREED,
+  Ballot,
+  Section,
   ballotOrder,
   choosable,
   Context,
   contextMarkup,
-  nowWords,
+  findable,
+  joinList,
+  listed,
+  matches,
   opinionCard,
   passage,
   ownCard,
-  drawPairs,
-  drawTimeline,
   opinionCards,
   pairOpinions,
   toPairing,
@@ -20,13 +44,16 @@ import {
   litCoding,
   names,
   quote,
-  versionLine,
+  rowOf,
   what,
   when,
   wordedLine,
   words,
+  yearText,
+  type ListFill,
 } from "../src/ballot";
 import {
+  Confidence,
   ItemKind,
   ItemStatus,
   VoteChoice,
@@ -121,67 +148,6 @@ describe("which version is lit", () => {
   });
 });
 
-/** An event three coders wrote, agreed or split between readings. */
-const coded = (id: number, status: ItemStatus, readings: string[]): BallotItem =>
-  ({
-    id,
-    item_kind: ItemKind.Event,
-    status,
-    coders: 3,
-    not_coded: 0,
-    people: [],
-    opinions: readings.map((description, at) => ({
-      coding_id: id * 10 + at,
-      person_name: null,
-      item: { kind: "noted", description, dateTime: `199${id}-01-01` },
-    })),
-  }) as unknown as BallotItem;
-
-const cut = [
-  coded(1, ItemStatus.Agreed, ["left", "left", "left"]),
-  coded(2, ItemStatus.Disputed, ["moved to Arizona", "moved in 1969", "moved in 1969"]),
-  coded(3, ItemStatus.Disputed, ["came back", "came back"]),
-  coded(4, ItemStatus.Agreed, ["died", "died", "died"]),
-];
-
-const circles = (svg: string) =>
-  [...svg.matchAll(/<circle class="(d-\w+)" cx="([\d.]+)"[^>]*data-item="(\d+)"/g)].map((m) => ({
-    kind: m[1],
-    x: Number(m[2]),
-    id: Number(m[3]),
-  }));
-
-describe("the agreement timeline", () => {
-  // R-0277
-  it("is one wire with one dot per event, however many coders wrote it", () => {
-    const svg = drawTimeline(cut, null);
-    expect(svg.match(/<svg/g)).toHaveLength(1);
-    expect(svg.match(/class="wire2"/g)).toHaveLength(1);
-    expect(circles(svg).map((c) => c.id)).toEqual([1, 2, 3, 4]);
-  });
-
-  // R-0277
-  it("lays the events along the wire in the order it is given them", () => {
-    const xs = circles(drawTimeline(cut, null)).map((c) => c.x);
-    expect(xs).toEqual([...xs].sort((a, b) => a - b));
-    expect(new Set(xs).size).toBe(xs.length);
-  });
-
-  // R-0278
-  it("marks agreed dots apart from disputed ones, with a count beside a split", () => {
-    const svg = drawTimeline(cut, 4);
-    expect(circles(svg).map((c) => [c.id, c.kind])).toEqual([
-      [1, "d-ok"],
-      [2, "d-no"],
-      [3, "d-no"],
-      [4, "d-on"],
-    ]);
-    // two different readings of event 2; event 3 was written one way only
-    const counts = [...svg.matchAll(/<text class="d-n"[^>]*>(\d+)<\/text>/g)].map((m) => m[1]);
-    expect(counts).toEqual(["2"]);
-  });
-});
-
 describe("the values a coder reads", () => {
   // R-0869
   it("words an opinion's kind, date and relationship, never the stored slug", () => {
@@ -213,12 +179,11 @@ describe("a quoted line on the vote", () => {
 
   // R-0072, R-0270
   it("draws the coach's markup as the chat does, never as brackets", () => {
-    for (const html of [quote(said), versionLine({ item: {}, line: said }, true)]) {
-      expect(html).not.toContain("[[");
-      expect(html).toContain("<b>Coach:</b> &ldquo;When did it start? ");
-      expect(html).toContain('class="chip ask" data-kind="ask"');
-      expect(html).toContain(">[high school years]</button>&rdquo;");
-    }
+    const html = quote(said);
+    expect(html).not.toContain("[[");
+    expect(html).toContain("<b>Coach:</b> &ldquo;When did it start? ");
+    expect(html).toContain('class="chip ask" data-kind="ask"');
+    expect(html).toContain(">[high school years]</button>&rdquo;");
   });
 });
 
@@ -372,14 +337,6 @@ describe("a pairing on the vote", () => {
     expect(walked.map((one) => toPairing(one, new Map()).line?.statement_id)).toEqual([40, 44, 46]);
   });
 
-  // R-0965
-  it("says no date on the strip when no opinion gives one, and the first shown opinion's date when one does", () => {
-    const none = toPairing(pairing(8, [opinion(1, 1, { kind: "noted" }), opinion(2, 2, { kind: "noted", dateTime: "1900-01-01" })]), new Map());
-    expect(nowWords(none)).toBe("");
-    const dated = toPairing(pairing(9, [opinion(1, 1, { kind: "noted" }), opinion(2, 2, moved)]), new Map());
-    expect(nowWords(dated)).toBe("1994");
-  });
-
   // R-0965, R-0966
   it("draws an opinion written with change… as a card like the others, never as a sentence", () => {
     const item = { ...pairing(10, [opinion(1, 1, moved), opinion(2, 2, { ...moved, anxiety: "down" })]), people: [{ id: 3, name: "Ann" }] };
@@ -445,11 +402,29 @@ describe("a pairing on the vote", () => {
       opinion(2, 3, { ...moved, kind: "noted", anxiety: "down" }),
     ]);
     const html = opinionCards(pairOpinions(toPairing(item, new Map())), null, false);
-    expect(html.match(/<span class="pv-tag pv-diff">shift<\/span>/g)).toHaveLength(2);
+    expect(html).toContain('<span class="pv-tag pv-diff">1 shift</span>');
+    expect(html).toContain('<span class="pv-tag pv-diff">2 events</span>');
+    expect(html.match(/<span class="pv-tag pv-diff">shift<\/span>/g)).toHaveLength(1);
     expect(html).toContain('<span class="pv-tag pv-diff">noted</span>');
     expect(html.match(/<span class="chip pv-diff">anxiety ↑<\/span>/g)).toHaveLength(2);
     expect(html).toContain('<span class="chip pv-diff">anxiety ↓</span>');
     expect(html).not.toMatch(/pv-diff">(1994|Ada)</);
+  });
+
+  // R-0983, R-0970
+  it("puts each box's count in its tag, in the accent, when the opinions hold different numbers of entries", () => {
+    const mother = (coding: number, id: number, name: string) =>
+      opinion(coding, id, { id, name, gender: "female", parents: null });
+    const item = {
+      ...pairing(43, [mother(1, 2, "Julia's mother"), mother(1, 3, "Anthony's mother"), mother(2, 2, "Jim's first wife")]),
+      item_kind: ItemKind.Person,
+    };
+    const html = opinionCards(pairOpinions(toPairing(item, new Map())), null, false);
+    expect(html).toContain('<span class="pv-tag pv-diff">2 people</span>');
+    expect(html).toContain('<span class="pv-tag pv-diff">1 person</span>');
+    expect(html).not.toContain("separate");
+    const even = { ...item, opinions: [mother(1, 2, "Julia's mother"), mother(2, 2, "Jim's first wife")] };
+    expect(opinionCards(pairOpinions(toPairing(even, new Map())), null, false)).not.toMatch(/>1 person</);
   });
 
   // R-0961, R-0965
@@ -604,7 +579,7 @@ describe("a pairing on the vote", () => {
     const opinions = pairOpinions(toPairing(item, new Map()));
     const html = opinionCards(opinions, null, false);
     expect(html.match(/class="opinion /g)).toHaveLength(opinions.length);
-    const box = html.split('class="opinion ').find((one) => one.includes("wrote 3 separate people"))!;
+    const box = html.split('class="opinion ').find((one) => one.includes(">3 people</span>"))!;
     expect(box).toMatch(/^tap pv many"/);
     expect(box.match(/class="pv-entry"/g)).toHaveLength(3);
     expect(box.match(/pv-tag/g)).toHaveLength(1);
@@ -651,16 +626,6 @@ describe("a pairing on the vote", () => {
     expect(cards(moved)).not.toMatch(/pv-diff">(Anthony|Joseph|Jim)/);
   });
 
-  // R-0965
-  it("draws one dot per pairing, in rows of 33, the one on screen enlarged", () => {
-    const ids = Array.from({ length: 66 }, (_, at) => at + 1);
-    const { svg, height } = drawPairs(ids, 5, (id) => (id < 5 ? "d-ok" : "d-no"));
-    expect(svg.match(/<circle/g)).toHaveLength(66);
-    expect(height).toBe(DOTS.top * 2 + DOTS.row);
-    expect(svg.match(/d-on/g)).toHaveLength(1);
-    expect(svg.match(/d-ok/g)).toHaveLength(4);
-    expect(svg).not.toMatch(/<text/);
-  });
 });
 
 vi.stubGlobal("window", { BOOTSTRAP: { user: { pro: false } } });
@@ -708,6 +673,21 @@ describe("where a code was said, behind an (i)", () => {
     const rows = opinions[several].entries.map((entry) => entry.line!.statement_id).filter((id) => id !== 9);
     expect(marks(opinionCards(opinions, null, false, new Set(), 9))).toEqual(rows.map((id) => [id, several]));
     expect(rows).toHaveLength(2);
+  });
+
+  // R-0985, R-0977
+  it("puts each entry's (i) on its own row in a box of several, and none beside the box", () => {
+    const shown = toPairing(
+      pairing(5, [at(1, 1, 9), at(1, 2, 15, { kind: "noted", title: "Moved out" }), at(1, 3, 12, { title: "Stayed up" }), at(2, 4, 9)]),
+      new Map(),
+    );
+    const opinions = pairOpinions(shown);
+    const html = opinionCards(opinions, null, false, new Set(), 9);
+    const several = opinions.findIndex((one) => one.entries.length > 1);
+    const box = html.split('class="opinion ').find((one) => one.includes(`data-opinion="${several}"`))!;
+    expect(box.match(/class="ctx-is bl-rowi"/g)).toHaveLength(2);
+    expect(marks(box)).toEqual([[15, several], [12, several]]);
+    expect(html).not.toContain(`<span>opinion ${several + 1}</span><span class="ctx-is">`);
   });
 
   // R-0977, R-0975
@@ -768,5 +748,273 @@ describe("where a code was said, behind an (i)", () => {
     expect(toast).toHaveBeenCalledTimes(2);
     expect(toast).toHaveBeenCalledWith("That line is not in this conversation");
     expect(context.clip).toBeNull();
+  });
+});
+
+vi.stubGlobal("document", { querySelector: () => null });
+
+/** The ballot on stand-ins for the elements it writes into, before the vote
+ * opens (Patrick checking it) or once it is open (a coder voting). */
+function ballot(items: BallotItem[], review: boolean, votes: Vote[] = []) {
+  const opened: ListFill[] = [];
+  const shown: string[] = [];
+  const screen = {
+    view: { innerHTML: "", style: {} },
+    caption: { innerHTML: "", classList: { add() {} } },
+    body: { innerHTML: "", querySelector: () => null },
+    bar: { innerHTML: "", classList: { toggle() {} } },
+  };
+  const board = Object.assign(Object.create(Ballot.prototype), {
+    session: "Ann, 3 March",
+    ratified: false,
+    review,
+    cutId: 7,
+    at: 0,
+    from: 0,
+    live: true,
+    records: new Map(),
+    full: new Set(),
+    mine: new Map(votes.map((one) => [one.review_item_id, one])),
+    screen,
+    handlers: { onTitle() {}, onMoved() {} },
+    context: { drop() {}, tapped: () => false, up: false, close: vi.fn() },
+    list: { open: (fill: ListFill) => opened.push(fill), up: false, close: vi.fn(), drop() {} },
+    how: { up: false, close: vi.fn(), drop() {} },
+    chip: { innerHTML: "", remove() {}, isConnected: false },
+    help: { isConnected: true, remove() {} },
+    sheet: {
+      sheet: { classList: { add() {}, remove() {} } },
+      show: (html: string) => shown.push(html),
+      close() {},
+    },
+  });
+  board.place(items);
+  board.render();
+  return { board, screen, opened, shown };
+}
+
+const voted = (id: number, choice = VoteChoice.Opinion): Vote => ({
+  id,
+  review_item_id: id,
+  choice,
+  value: choice === VoteChoice.Drop ? null : { coding_id: 1 },
+  reason: null,
+});
+
+/** A target whose closest() finds only the one selector given. */
+const tapOn = (selector: string) => ({
+  target: { closest: (asked: string) => (asked === selector ? { dataset: {} } : null) },
+});
+
+const split2 = (id: number, extra: Partial<BallotItem> = {}): BallotItem => ({
+  ...pairing(id, [
+    opinion(1, id * 10, { ...moved, dateTime: `19${id}-05-01` }),
+    opinion(2, id * 10 + 1, { ...moved, dateTime: `19${id}-05-01`, anxiety: "down" }),
+  ]),
+  ...extra,
+});
+
+const agreed = (id: number): BallotItem => ({
+  ...pairing(id, [opinion(1, id * 10, moved), opinion(2, id * 10 + 1, moved)]),
+  status: ItemStatus.Agreed,
+});
+
+describe("the ballot without the dots", () => {
+  // R-0981
+  it("opens the numbered list from the count under the title, the agreed numbered after the ballot", () => {
+    const { board, screen, opened } = ballot([split2(71), agreed(72), split2(73)], true);
+    expect(screen.caption.innerHTML).toContain('data-list="all">1 of 2 ▾</button>');
+    expect(screen.caption.innerHTML).toContain('data-list="open">2 open</button>');
+    expect(screen.view.innerHTML).toBe("");
+    board.showList("all");
+    expect(opened[0].rows.map((row) => [row.id, row.number])).toEqual([
+      [71, 1],
+      [73, 2],
+      [72, 3],
+    ]);
+    expect(opened[0].rows[2].chip).toBe(AGREED);
+  });
+
+  // R-0981
+  it("searches only what a row shows: its number, kind, year, who and title", () => {
+    const row = {
+      ...rowOf(toPairing(pairing(5, [opinion(1, 1, { ...moved, description: "out by the lake" })]), new Map()), 12),
+      in: [],
+      chip: "",
+      end: "",
+    };
+    expect(listed(row, "moved 1994", "all")).toBe(true);
+    expect(listed(row, "ada", "all")).toBe(true);
+    expect(listed(row, "12", "all")).toBe(true);
+    expect(listed(row, "lake", "all")).toBe(false);
+  });
+
+  // R-0981, R-0980
+  it("filters on what is still open and, for Patrick before the vote opens, on the unsure", () => {
+    const unsure = split2(82, { pairing_confidence: Confidence.Unsure } as Partial<BallotItem>);
+    const sure = split2(81, { pairing_confidence: Confidence.Sure } as Partial<BallotItem>);
+    const { board, screen, opened } = ballot([sure, unsure], true, [voted(81)]);
+    expect(screen.caption.innerHTML).toContain('data-list="unsure">1 unsure</button>');
+    board.showList("open");
+    const fill = opened[0];
+    expect(fill.filters.map(([key]) => key)).toEqual(["all", "open", "unsure", "agreed"]);
+    expect(fill.rows.filter((row) => listed(row, "", "open")).map((row) => row.id)).toEqual([82]);
+    expect(fill.rows.filter((row) => listed(row, "", "unsure")).map((row) => row.id)).toEqual([82]);
+  });
+
+  // R-0982
+  it("draws LEFT OUT as an opinion of its own with how many coders, and a tap on it is the drop", async () => {
+    const out = split2(91, { not_coded: 1 });
+    const { board, screen } = ballot([out], false);
+    expect(screen.body.innerHTML).toContain('<div class="pv-label">opinion 3</div>');
+    expect(screen.body.innerHTML).toContain('data-out="1"><div class="pv-l1"><span class="pv-tag pv-diff">left out</span>');
+    expect(screen.body.innerHTML).toContain('<span class="chip pv-same">1 coder</span>');
+    expect(screen.body.innerHTML).not.toContain("left this event out");
+    board.onTap(tapOn("[data-out]"));
+    await vi.waitFor(() => expect(api.castVote).toHaveBeenCalledWith(91, VoteChoice.Drop, null, null));
+    await vi.waitFor(() => expect(screen.body.innerHTML).toContain("pv-out on"));
+    expect(screen.bar.innerHTML).toContain('class="btn on" id="bl-drop"');
+  });
+
+  // R-0985
+  it("asks why only once a vote is made", () => {
+    expect(ballot([split2(93)], false).screen.body.innerHTML).not.toContain("bl-say");
+    expect(ballot([split2(93)], false, [voted(93)]).screen.body.innerHTML).toContain('id="bl-say"');
+  });
+
+  // R-0981
+  it("turns Next into Done only when every item has a vote, and Done opens the list saying the vote is in", () => {
+    expect(ballot([split2(94), split2(95)], false, [voted(94)]).screen.bar.innerHTML).toContain("Next ›");
+    const { board, screen, opened } = ballot([split2(94), split2(95)], false, [voted(94), voted(95)]);
+    expect(screen.bar.innerHTML).toContain("Done");
+    board.next();
+    expect(opened[0].note).toBe("Your vote is in. You can change any choice until the meeting.");
+  });
+
+  // R-0983
+  it("puts away the list or How to vote on '<' before it leaves the ballot", () => {
+    const { board } = ballot([split2(96)], false);
+    expect(board.back()).toBe(false);
+    board.list.up = true;
+    expect(board.back()).toBe(true);
+    expect(board.list.close).toHaveBeenCalled();
+    board.list.up = false;
+    board.how.up = true;
+    expect(board.back()).toBe(true);
+    expect(board.how.close).toHaveBeenCalled();
+  });
+
+  // R-0980
+  it("offers join… and split… to Patrick before the vote opens, and to nobody once it is open", () => {
+    const before = ballot([split2(97)], true).screen.bar.innerHTML;
+    expect(before).toContain('id="bl-join"');
+    expect(before).toContain('id="bl-split"');
+    const open = ballot([split2(97)], false).screen.bar.innerHTML;
+    expect(open).not.toContain("bl-join");
+    expect(open).not.toContain("bl-split");
+  });
+
+  // R-0980, R-0254
+  it("draws a coder no mark of how sure the model was, no reason, no unsure figure and no unsure or agreed filter", () => {
+    const told = split2(98, { pairing_confidence: Confidence.Unsure, pairing_reason: "the same move" } as Partial<BallotItem>);
+    const { board, screen, opened } = ballot([told, agreed(99)], false);
+    expect(screen.caption.innerHTML).not.toContain("unsure");
+    expect(screen.body.innerHTML).not.toContain("the same move");
+    expect(board.chip.innerHTML).toBe("");
+    board.showList("all");
+    expect(opened[0].filters.map(([key]) => key)).toEqual(["all", "open"]);
+    expect(opened[0].rows.map((row) => [row.id, row.chip])).toEqual([[98, ""]]);
+    expect(ballot([told], true).board.chip.innerHTML).toContain('class="bl-why"');
+  });
+
+  // R-0970, R-0980
+  it("lists every entry of the pairing for split…, and takes out only the one tapped, then reads the ballot again", async () => {
+    const mother = (coding: number, id: number, name: string): Opinion =>
+      ({ coding_id: coding, item_id: id, item: { id, name, gender: "female", parents: null } }) as Opinion;
+    const her = {
+      ...pairing(50, [mother(1, 2, "Julia's mother"), mother(1, 3, "Anthony's mother"), mother(2, 2, "Jim's first wife")]),
+      item_kind: ItemKind.Person,
+    };
+    const { board, shown } = ballot([her], true);
+    board.onTap(tapOn("#bl-split"));
+    expect(shown[0].match(/data-split=/g)).toHaveLength(3);
+    expect(shown[0]).toContain('data-split="2:2"');
+    expect(tap).toHaveBeenCalledWith(Feature.PairingSplitList);
+    await board.split(["1:3"]);
+    expect(api.split).toHaveBeenCalledWith(7, [{ coding_id: 1, item_id: 3 }]);
+    expect(api.items).toHaveBeenCalledWith(7);
+    expect(api.votes).toHaveBeenCalledWith(7);
+  });
+
+  // R-0980
+  it("offers no split when the pairing holds one entry to list", () => {
+    const one = split2(51, { not_coded: 1, opinions: [opinion(1, 510, moved)] } as Partial<BallotItem>);
+    expect(ballot([one], true).screen.bar.innerHTML).toContain('id="bl-split" type="button" disabled>');
+  });
+});
+
+const told = (coding: number, id: number, said: number, event: Record<string, unknown>, number = said): Opinion =>
+  ({
+    coding_id: coding,
+    item_id: id,
+    person_name: "Ann",
+    item: { kind: "shift", person: 1, ...event },
+    line: { statement_id: said, who: "Ann", text: "", number },
+  }) as unknown as Opinion;
+
+const paired = (id: number, opinions: Opinion[], kind = ItemKind.Event) =>
+  toPairing({ id, item_kind: kind, status: ItemStatus.Disputed, opinions } as unknown as BallotItem, new Map());
+
+describe("the join list on the ballot", () => {
+  const here = paired(1, [told(1, 1, 20, { dateTime: "1995-01-01", title: "Moved away" })]);
+  const before = paired(2, [told(1, 2, 17, { dateTime: "2010-01-01", title: "Quit school" })]);
+  const after = paired(3, [told(2, 3, 23, { title: "Fights at home" })]);
+  const far = paired(4, [
+    told(1, 4, 40, { dateTime: "2005-06-01", title: "Started drinking" }),
+    told(2, 5, 41, { dateTime: "1990-01-01", title: "Drank", description: "a lot at the lake" }),
+  ]);
+  const early = paired(5, [told(1, 6, 2, { dateTime: "1980-01-01", title: "Born" })]);
+  const undated = paired(6, [told(1, 7, 60, { dateTime: "1900-01-01", title: "Sick" })]);
+  const person = paired(7, [{ coding_id: 1, item_id: 9, item: { id: 9, name: "Ann" } } as Opinion], ItemKind.Person);
+  const all = [far, undated, here, after, early, person, before];
+
+  // R-0974
+  it("lists first the pairings within three lines of this one's passage in the conversation's order, then the rest by earliest year, the undated last, each once", () => {
+    const list = joinList(here, all);
+    const ids = (section: Section) => list[section].map((one) => one.item.id);
+    expect(ids(Section.Near)).toEqual([2, 3]);
+    expect(ids(Section.All)).toEqual([5, 4]);
+    expect(ids(Section.Undated)).toEqual([6]);
+    const listed = Object.values(list).flat().map((one) => one.item.id);
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(listed).not.toContain(1);
+    expect(listed).not.toContain(7);
+  });
+
+  // R-0974
+  it("measures the same part of the conversation in the cut's lines, not its statement numbers, which skip", () => {
+    const sleep = paired(11, [told(1, 11, 6, { title: "Sleep problems began" }, 1)]);
+    const ski = paired(12, [told(1, 12, 12, { title: "Up before ski races" }, 4)]);
+    const later = paired(13, [told(1, 13, 14, { title: "Fights at home" }, 9)]);
+    const list = joinList(ski, [sleep, ski, later]);
+    expect(list[Section.Near].map((one) => one.item.id)).toEqual([11]);
+    expect(list[Section.Undated].map((one) => one.item.id)).toEqual([13]);
+  });
+
+  // R-0974
+  it("gives the year a pairing's boxes give, or the range when they give different years, and nothing for a stand-in", () => {
+    expect(yearText(here)).toBe("1995");
+    expect(yearText(far)).toBe("1990–2005");
+    expect(yearText(undated)).toBe("");
+  });
+
+  // R-0974
+  it("finds a pairing by the words of any of its boxes, the people named and a year", () => {
+    const found = findable(far);
+    expect(matches(found, "lake")).toBe(true);
+    expect(matches(found, "ann 1990")).toBe(true);
+    expect(matches(found, "STARTED drink")).toBe(true);
+    expect(matches(found, "school")).toBe(false);
+    expect(matches(findable(person), "ann")).toBe(true);
   });
 });

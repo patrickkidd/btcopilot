@@ -3765,3 +3765,68 @@ body:has(#ballot-screen:not([hidden])) .hs-scrim { padding-bottom: calc(16px + v
    for the home bar, which the keyboard covers, so the message box sits on it
    (R-0949). */
 #coding-screen .typing > .inbar { padding-bottom: 8px; }
+
+/* ── The ballot: the figures under the title, the numbered list, How to vote (R-0981, R-0983) ── */
+.tok.bl-fig, .tok.bl-f, .tok.bl-why {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink);
+  font: 500 13px/1 var(--mono); white-space: nowrap; cursor: pointer;
+}
+.tok.bl-fig.mark, .tok.bl-f.mark, .tok.bl-why.mark { color: var(--mark-text); border-color: var(--mark); }
+.tok.bl-f.on:not(.mark) { color: var(--data); border-color: var(--data); background: var(--tint); }
+.tok.bl-f.mark.on { background: var(--ask-tint); }
+.tok.bl-fig:active, .tok.bl-f:active, .tok.bl-why:active { background: var(--tint); }
+.caption.bl-figs { gap: 8px; padding-block: 6px; overflow: visible; }
+.caption.bl-figs::before, .caption.bl-figs .tok::before { content: none; }
+.bl-list .ctx-head { padding-left: 12px; }
+.bl-head { margin: 0; padding-right: 44px; font: 600 15px/1.3 var(--sans); color: var(--ink); }
+.bl-list .ctx-head .fs-search { padding: 0; border: 0; }
+.bl-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.bl-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.pv-row.pv-jrow.bl-row { grid-template-columns: 30px minmax(0, 1fr) auto; padding: 8px 12px; }
+.bl-row.on { background: var(--tint); }
+.bl-row.on .pv-jy { color: var(--data); font-weight: 500; }
+.bl-row .pv-jl .pv-tag { width: auto; max-width: 11ch; }
+.bl-year { flex: none; font: 400 13px/20px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.bl-end { display: flex; align-items: center; gap: 8px; justify-self: end; }
+.bl-mark { width: 16px; display: flex; justify-content: center; align-items: center; }
+.bl-check { color: var(--data); font: 600 16px/1 var(--sans); }
+.bl-mark .st { width: 10px; height: 10px; }
+.bl-note { padding: 12px 16px; border-bottom: 1px solid var(--line); font: 400 14px/1.4 var(--sans); color: var(--ink); }
+.bl-foot { padding: 16px 12px; }
+.bl-foot .btn { width: 100%; min-height: 44px; }
+.pv-bar .stepbtn { height: 44px; border-radius: 22px; }
+.pv-bar.two { flex-direction: column; align-items: stretch; }
+.bl-bar1, .bl-bar2 { display: flex; align-items: center; gap: 8px; }
+.bl-bar2 .btn { flex: 1 1 0; }
+.bl-sure { display: flex; justify-content: flex-end; margin-bottom: -4px; }
+.opinion.pv.pv-out { min-height: 44px; }
+/* How to vote: a question mark in the title row, drawn at the home-screen
+   icon's size and stroke beside it, in a 44px target; its card lists the rules, each beside a small still copy of
+   the part of the ballot it is about. */
+.titlerow .bl-help { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; padding: 0; border: none; background: none; color: var(--faint); cursor: pointer; }
+.titlerow .bl-help svg { width: 24px; height: 24px; display: block; }
+.titlerow .bl-help:active { color: var(--data-press); }
+.bl-how .bl-rows { padding: 4px 0 16px; }
+.bl-rule { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.bl-rule p { margin: 0; font: 400 15px/1.4 var(--sans); color: var(--ink); }
+.bl-pic { display: flex; justify-content: flex-start; zoom: 0.8; pointer-events: none; }
+.bl-pic .opinion.pv { min-width: 104px; }
+.bl-pic .opinion.pv.many { padding: 6px 9px; }
+.bl-pic .tok.bl-fig, .bl-pic .stepbtn { display: inline-flex; align-items: center; height: 40px; }
+.opinion.pv.many .pv-entry { position: relative; }
+.pv-entry > .ctx-is.bl-rowi { top: 0; bottom: auto; right: 0; }
+.bl-rowi > .info { align-items: flex-start; padding: 6px 9px 0 0; }
+.opinion.pv.many .pv-entry:has(> .bl-rowi) { padding-right: 44px; }
+.mband .seg { min-height: 44px; padding: 0 10px; font-size: 13px; }
+.mband .mkey { gap: 8px; }
+.titlerow .bl-chip { flex: none; display: flex; align-items: center; }
+.titlerow .bl-chip .tok.bl-why { padding: 0 10px; }
+.pv-bar .btn:disabled { opacity: 0.35; cursor: default; }
+.bl-why { height: 44px; display: flex; align-items: center; padding: 0 4px; border: 0; background: none; cursor: pointer; }
+.bl-why .tok.mark { cursor: pointer; }
+.ctx-head > .bl-foot { width: 100%; min-height: 44px; }
+/* the list and How to vote come down over the ballot or the meeting only */
+#ballot-screen, #meeting-screen { position: relative; }
+/* the "?" and the model's chip belong to the ballot's title row only */
+.app:has(#ballot-screen[hidden]) .titlerow > .bl-chip { display: none; }

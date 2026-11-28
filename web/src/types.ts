@@ -1103,8 +1103,7 @@ export interface TranscriptLine {
   number: number | null;
 }
 
-/** A cut's conversation behind the (i) on the vote and on Patrick's look over
- * the pairings: only what the person and the coach said, never anything a
+/** A cut's conversation behind the (i) on the ballot: only what the person and the coach said, never anything a
  * coder wrote (R-0977). */
 export interface CutLines {
   /** How many lines the cut holds, which a line's number is out of. */

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { versionLine } from "../src/ballot";
-import { choiceOf, markOf, seated, type Side } from "../src/meeting";
+import { describe, expect, it, vi } from "vitest";
+import * as api from "../src/api";
+import { quote, type ListFill } from "../src/ballot";
+import { Meeting, choiceOf, markOf, seated, type Side } from "../src/meeting";
 import {
   Decision,
   ItemKind,
@@ -80,9 +81,108 @@ describe("a quoted line in the meeting", () => {
   // R-0072, R-0270
   it("draws a chip the client sent back as one, never as brackets", () => {
     const line = { statement_id: 9, who: "Client", text: "It was [[event:7|Dad left]] that year.", number: 1 };
-    const html = versionLine({ item: {}, line }, false);
+    const html = quote(line);
     expect(html).not.toContain("[[");
     expect(html).toContain(">Dad left</button> that year.&rdquo;");
     expect(html).not.toContain("open in transcript");
+  });
+});
+
+vi.mock("../src/api", async (real) => ({
+  ...(await real<typeof import("../src/api")>()),
+  decide: vi.fn(),
+}));
+vi.mock("../src/track", async (real) => ({
+  ...(await real<typeof import("../src/track")>()),
+  tap: vi.fn(),
+}));
+
+const told = (id: number, status: ItemStatus, readings: string[], year: number): BallotItem =>
+  ({
+    ...item(id, status),
+    coders: readings.length,
+    opinions: readings.map((description, at) => ({
+      coding_id: id * 10 + at,
+      item_id: id * 10 + at,
+      coder: `coder${at}`,
+      item: { kind: "shift", description, dateTime: `${year}-05-01`, anxiety: at ? "down" : "up" },
+    })),
+  }) as unknown as BallotItem;
+
+vi.stubGlobal("window", { BOOTSTRAP: { user: { coder: true } } });
+
+/** The meeting on stand-ins for the elements it writes into. */
+function room(items: BallotItem[]) {
+  const opened: ListFill[] = [];
+  const el = () => ({ innerHTML: "", style: {}, hidden: false });
+  const meeting = Object.assign(Object.create(Meeting.prototype), {
+    stats: el(),
+    view: el(),
+    key: el(),
+    sorter: el(),
+    body: el(),
+    bar: el(),
+    handlers: { onTitle() {}, onRatified() {} },
+    cut: { id: 7, session: "Ann, 3 March" },
+    items,
+    tallies: new Map(),
+    records: new Map(),
+    numbers: new Map(),
+    order: [],
+    settled: 0,
+    at: null,
+    refused: null,
+    sort: "divergence",
+    list: { open: (fill: ListFill) => opened.push(fill), up: false, close() {} },
+  });
+  meeting.number(items);
+  meeting.render();
+  return { meeting, opened };
+}
+
+const items = () => [
+  told(1, ItemStatus.Disputed, ["moved", "left"], 1990),
+  told(2, ItemStatus.Agreed, ["died", "died"], 1980),
+  told(3, ItemStatus.Disputed, ["came back", "returned", "visited"], 2000),
+];
+
+describe("the meeting's list", () => {
+  // R-0981
+  it("replaces the strip of dots with the figures that open the numbered list", () => {
+    const { meeting } = room(items());
+    expect(meeting.view.innerHTML).toBe("");
+    expect(meeting.sorter.innerHTML).toBe("");
+    expect(meeting.key.innerHTML).toContain('data-list="all">item 2 ▾</button>');
+    expect(meeting.key.innerHTML).toContain('data-list="open">2 need a choice</button>');
+  });
+
+  // R-0981
+  it("numbers every item once for the whole meeting, whatever order the list and the page are in", () => {
+    const { meeting, opened } = room(items());
+    meeting.showList("all");
+    meeting.sort = "time";
+    meeting.order = [];
+    meeting.render();
+    meeting.showList("all");
+    const numbers = (fill: ListFill) => new Map(fill.rows.map((row) => [row.id, row.number]));
+    expect(opened[0].rows.map((row) => row.id)).not.toEqual(opened[1].rows.map((row) => row.id));
+    expect(numbers(opened[0])).toEqual(numbers(opened[1]));
+    expect(numbers(opened[0])).toEqual(new Map([[1, 1], [3, 2], [2, 3]]));
+  });
+
+  // R-0986
+  it("keeps the sentence a refused keep came back with on the item's card until the next action on it", async () => {
+    const refusal = "Keep the couple the parents are in first";
+    vi.mocked(api.decide).mockRejectedValueOnce(new api.Failed(400, "PATCH /items/1", refusal));
+    const { meeting } = room(items());
+    expect(await meeting.decide(meeting.items[0], Decision.Keep, { coding_id: 10 })).toBe(false);
+    expect(meeting.body.innerHTML).toContain(refusal);
+    await meeting.onTap({
+      target: {
+        closest: (asked: string) =>
+          asked === "[data-item]" ? { dataset: { item: "1" }, classList: { contains: () => false } } : asked === ".cardx" ? {} : null,
+      },
+    });
+    expect(meeting.body.innerHTML).not.toContain(refusal);
   });
 });

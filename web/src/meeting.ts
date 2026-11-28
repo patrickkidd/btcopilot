@@ -1,14 +1,20 @@
 import * as api from "./api";
 import { Feature, tap } from "./track";
 import {
-  LINE,
-  drawTimeline,
+  AGREED,
+  CHECK,
+  ballotOrder,
+  walkOrder,
+  ItemList,
+  figure,
+  rowOf,
+  toPairing,
+  whoOf,
   eventsOf,
   group,
   names,
   quote,
   telling,
-  versionLine,
   when,
   words,
 } from "./ballot";
@@ -146,6 +152,13 @@ export class Meeting {
   /** The event the room is on: its dot is green and, when the vote agreed on
    * it, its card is the one open (R-0317, R-0320). */
   private at: number | null = null;
+  private list: ItemList;
+  /** One number per item for the whole meeting: the ballot's 1 to 97 in the
+   * ballot's order, then the agreed; no order of the page renumbers it. */
+  private numbers = new Map<number, number>();
+  /** The sentence the server refused a keep with, on that item's card until
+   * the next action on the card (R-0986). */
+  private refused: { id: number; said: string } | null = null;
   private scrim = el("div", "fs-scrim");
   private sheet = el("div", "fs-sheet bl-sheet");
 
@@ -159,13 +172,28 @@ export class Meeting {
     private overlay: HTMLElement,
     private handlers: MeetingHandlers,
   ) {
+    this.list = new ItemList(
+      this.view,
+      (id) => this.go(id),
+      () => undefined,
+      (key, filter) => {
+        if (key !== this.sort) {
+          this.sort = key as Sort;
+          this.order = [];
+          this.render();
+        }
+        this.showList(filter, false);
+      },
+    );
+    this.key.addEventListener("click", (clicked) => {
+      const fig = (clicked.target as Element).closest<HTMLElement>("[data-list]");
+      if (fig) this.showList(fig.dataset.list!);
+    });
     this.overlay.append(this.scrim, this.sheet);
     this.scrim.hidden = true;
     this.sheet.hidden = true;
     this.scrim.addEventListener("click", () => this.close());
     this.body.addEventListener("click", (clicked) => void this.onTap(clicked));
-    this.view.addEventListener("click", (clicked) => this.onDot(clicked));
-    this.sorter.addEventListener("click", (clicked) => this.onSort(clicked));
     this.bar.addEventListener("click", (clicked) => void this.onBar(clicked));
   }
 
@@ -181,6 +209,7 @@ export class Meeting {
     ]);
     this.cut = cut;
     this.items = items;
+    if (!this.numbers.size) this.number(items);
     this.tallies = new Map(tallies.map((one) => [one.review_item_id, one]));
     this.records = new Map(records.map((one) => [one.coding_id, one]));
     this.render();
@@ -244,17 +273,18 @@ export class Meeting {
   private render(): void {
     const cut = this.cut;
     if (!cut) return;
-    this.handlers.onTitle({ name: cut.session, tail: "ratify" });
+    this.handlers.onTitle("Meeting");
     const open = this.open_();
     this.stats.innerHTML = this.head(open.length);
-    this.view.style.height = `${LINE.height}px`;
-    this.view.innerHTML = drawTimeline(
-      eventsOf(this.items),
-      this.at ?? open[0]?.id ?? null,
-    );
-    this.key.innerHTML = this.legend();
-    this.sorter.innerHTML = this.sorts();
+    this.view.style.height = "0px";
+    this.view.innerHTML = "";
+    this.sorter.innerHTML = "";
+    this.sorter.hidden = true;
     const seats = this.seats();
+    const here = this.current(open);
+    this.key.innerHTML =
+      figure(`item ${this.numbers.get(here ?? -1) ?? ""} ▾`, "all") +
+      figure(`${open.length} need a choice`, "open");
     this.body.innerHTML =
       this.sort === Sort.Time ? this.byTime(seats) : this.byDivergence(seats);
     this.bar.innerHTML = this.ratifyBar(open.length);
@@ -310,24 +340,64 @@ export class Meeting {
     );
   }
 
-  /** The three colours the wire is drawn in, which stay with the wire at the
-   * top of the list rather than scrolling away with the title (R-0340). */
-  private legend(): string {
-    return (
-      `<span><i class="st ok"></i>agreed</span>` +
-      `<span><i class="st no"></i>disputed</span>` +
-      `<span><i class="st now"></i>now</span>`
+  private number(items: BallotItem[]): void {
+    const agreed = walkOrder(items).filter(
+      (one) => one.status === ItemStatus.Agreed && one.opinions.length > 0,
     );
+    [...ballotOrder(items), ...agreed].forEach((one, at) => this.numbers.set(one.id, at + 1));
   }
 
-  private sorts(): string {
-    const one = (which: Sort, label: string): string =>
-      `<button class="seg${which === this.sort ? " on" : ""}" type="button" ` +
-      `data-sort="${which}">${label}</button>`;
-    return (
-      one(Sort.Divergence, "by divergence") + one(Sort.Time, "by time")
-    );
+  /** The item the room is on: the one put there, or the first still open. */
+  private current(open: BallotItem[]): number | null {
+    return this.at ?? open[0]?.id ?? this.order[0] ?? null;
   }
+
+  /** "<" puts the list away when it is open, and says whether it did. */
+  back(): boolean {
+    if (!this.list.up) return false;
+    this.list.close();
+    return true;
+  }
+
+  /** The item on screen, which the page's address names. */
+  onItem(): number | null {
+    return this.current(this.open_());
+  }
+
+  /** Put the room on one item, as a dot did, from the list. */
+  go(id: number): void {
+    this.at = id;
+    this.render();
+    this.bring(id);
+  }
+
+  /** The numbered list in the order the page is in: every kind of item, the
+   * agreed marked as agreed, the settled with the check mark. */
+  private showList(filter: string, slide = true): void {
+    const who = whoOf(this.items);
+    const seats = this.seats();
+    this.list.open({
+      heading: this.cut?.session ?? "",
+      current: this.current(this.open_()),
+      filters: [["all", "all"], ["open", "need a choice"]],
+      sorts: [
+        [Sort.Divergence, "by divergence"],
+        [Sort.Time, "by time"],
+      ],
+      sort: this.sort,
+      filter,
+      note: "",
+      foot: "",
+      rows: seats.map((item) => ({
+        ...rowOf(toPairing(item, this.records, who), this.numbers.get(item.id) ?? 0),
+        in: [item.status === ItemStatus.Disputed ? "open" : ""],
+        chip: item.status === ItemStatus.Agreed ? AGREED : "",
+        end: item.status === ItemStatus.Agreed || item.status === ItemStatus.Disputed ? "" : CHECK,
+      })),
+    }, slide);
+  }
+
+
 
   /** The most split first, with what the vote agreed on listed after it. */
   private byDivergence(seats: BallotItem[]): string {
@@ -372,9 +442,6 @@ export class Meeting {
           `<span class="sdots">${dots(one.names.length, 0)}</span>` +
           `<span class="slab">${esc(one.label)}</span>` +
           `<span class="swho">${esc(one.names.join(", "))}</span>` +
-          // Under the names, the way an event's line reads: the line first, then
-          // the shape it was written into, each on its own width (R-0338).
-          (structure ? versionLine(one.opinion, false) : "") +
           (structure
             ? `<div class="frag">` +
               drawVersion(this.records, item.item_kind, one.opinion) +
@@ -388,18 +455,16 @@ export class Meeting {
         `<span class="slab">left this ${structure ? "out" : "event out"}</span>` +
         `<span class="swho">= ${item.not_coded}</span></div>`
       : "";
-    const line =
-      structure || !item.line
-        ? ""
-        : quote(item.line);
+    const line = item.line ? quote(item.line) : "";
     return (
       `<div class="drow${closable ? " hasx" : ""}" data-item="${item.id}">` +
       (closable ? closeX() : "") +
       `<div class="top"><span class="tally">` +
       `${dots(biggest, item.coders - biggest)}</span>` +
       `<span class="pick">${esc(this.rowName(item))}</span></div>` +
-      `<div class="tline">${versions}${missing}</div>` +
       line +
+      `<div class="tline">${versions}${missing}</div>` +
+      (this.refused?.id === item.id ? `<div class="note mt-refused">${esc(this.refused.said)}</div>` : "") +
       conceptLinks(conceptsOf(item.opinions.map((one) => one.item))) +
       `<div class="acts2">` +
       this.choice(Decision.Change, "change…", chosen) +
@@ -508,6 +573,7 @@ export class Meeting {
     if (!row) return;
     const item = this.items.find((one) => one.id === Number(row.dataset.item));
     if (!item) return;
+    if (this.refused?.id === item.id) this.refused = null;
     if (target.closest(".cardx")) {
       this.at = null;
       this.render();
@@ -543,22 +609,6 @@ export class Meeting {
     }
   }
 
-  /** Every dot answers: it puts the room on that event and brings its card up,
-   * opening it when the vote had agreed on it (R-0320). */
-  private onDot(clicked: Event): void {
-    const dot = (clicked.target as Element).closest<HTMLElement>("[data-item]");
-    if (!dot) return;
-    const id = Number(dot.dataset.item);
-    const item = this.items.find((one) => one.id === id);
-    if (!item || !this.theirs(item)) {
-      toast("Only the coach wrote that one down");
-      return;
-    }
-    this.at = id;
-    this.render();
-    this.bring(id);
-  }
-
   /** The card the room is on travels up under the band held at the top of the
    * list, so the reader sees which way the list moved (R-0340, R-0341). */
   private bring(id: number): void {
@@ -581,16 +631,6 @@ export class Meeting {
     );
   }
 
-  private onSort(clicked: Event): void {
-    const chosen = (clicked.target as Element).closest<HTMLElement>("[data-sort]")
-      ?.dataset.sort;
-    if (!chosen || chosen === this.sort) return;
-    this.sort = chosen as Sort;
-    // The sort control is the only thing that seats the list again (R-0341).
-    this.order = [];
-    this.render();
-  }
-
   private async decide(
     item: BallotItem,
     choice: Decision,
@@ -599,13 +639,15 @@ export class Meeting {
     try {
       await api.decide(item.id, choice, value);
     } catch (error) {
-      // The record refuses some opinions — a shift with no variable, say — and
-      // says why in its own words, which is what the room needs to hear.
-      toast(
-        error instanceof api.Failed && error.status === 400
-          ? error.said
-          : "Nothing came back",
-      );
+      if (!(error instanceof api.Failed && error.status === 400)) {
+        toast("Nothing came back");
+        return false;
+      }
+      // The ground truth diagram refuses some versions (a shift with no
+      // variable, a person kept before their parents' couple, say) and says
+      // why in its own words, which the room reads on the card itself.
+      this.refused = { id: item.id, said: error.said };
+      this.render();
       return false;
     }
     // The item the room has just chosen on collapses to its one line, in the

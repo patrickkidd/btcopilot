@@ -44,8 +44,6 @@ export enum Place {
   Coding = "coding/:n",
   Vote = "vote/:n",
   VoteItem = "vote/:n/:n",
-  Pairings = "pairings/:n",
-  PairingsItem = "pairings/:n/:n",
   Meeting = "meeting/:n",
   Result = "result/:n",
   Guidelines = "guidelines",
@@ -123,7 +121,6 @@ export const PICTURE = new Set([Place.Chat, Place.Message, Place.Cluster, Place.
  * adding a step to go back through, and a reload comes back to it. */
 const STEPPED: Partial<Record<Place, Place>> = {
   [Place.VoteItem]: Place.Vote,
-  [Place.PairingsItem]: Place.Pairings,
 };
 
 /** Whether two addresses are steps of the same stepped screen. */
@@ -189,8 +186,6 @@ export const NAMES: Record<Place, string> = {
   [Place.Coding]: "Coding",
   [Place.Vote]: "Vote",
   [Place.VoteItem]: "Vote",
-  [Place.Pairings]: "Pairings",
-  [Place.PairingsItem]: "Pairings",
   [Place.Meeting]: "Meeting",
   [Place.Result]: "Result",
   [Place.Guidelines]: "Guidelines",

@@ -9,7 +9,6 @@ import { CaseReport } from "./casereport";
 import { adding, Menu, Tab, shut } from "./menu";
 import { Questions } from "./questions";
 import { Ballot, Context } from "./ballot";
-import { Pairings } from "./pairings";
 import { Coding, line } from "./coding";
 import { CutSelect } from "./cut";
 import { Agenda } from "./agenda";
@@ -495,15 +494,13 @@ const BALLOT_SCREEN = {
   overlay: $("overlay"),
 };
 
-/** The cut's conversation behind the (i)s of the vote and of Patrick's look
- * over the pairings, which share the screen (R-0977). */
+/** The cut's conversation behind the (i)s of the ballot (R-0977). */
 const context = new Context(BALLOT_SCREEN, line);
 
 const ballot = new Ballot(
   BALLOT_SCREEN,
   {
     onTitle: (title) => entitle(title),
-    onDone: () => void openTask(),
     onMoved: () => {
       screenAt = voteAt(voting!.cutId);
       sync();
@@ -514,52 +511,29 @@ const ballot = new Ballot(
 
 const voteAt = (cut: number) => stepAt(Place.Vote, Place.VoteItem, cut, ballot.onItem());
 
-/** The cut whose ballot is on screen; none while the same screen shows
- * Patrick's look over the pairings. */
+/** The cut whose ballot is on screen. */
 let voting: { cutId: number } | null = null;
 
-async function openBallot(cutId: number, itemId: number | null = null): Promise<void> {
+/** Where the ballot's back arrow goes: the one task card for a coder, Next
+ * meeting for Patrick when he came from there. */
+let ballotBack = openTask;
+
+async function openBallot(
+  cutId: number,
+  itemId: number | null = null,
+  back: () => Promise<void> = openTask,
+): Promise<void> {
   voting = { cutId };
-  pairings.close();
+  ballotBack = back;
   await ballot.open(cutId, itemId);
   screenAt = voteAt(cutId);
   screen(Screen.Ballot);
 }
 
-/** Patrick's look over a cut's pairings before he opens the vote, on the
- * vote's own screen (R-0963). */
-const pairings = new Pairings(
-  BALLOT_SCREEN,
-  {
-    onTitle: (title) => entitle(title),
-    onDone: () => void openAgenda(),
-    onMoved: () => {
-      screenAt = pairingAt();
-      sync();
-    },
-  },
-  context,
-);
-
 /** The address of a screen stepped one pairing at a time, on the pairing it
  * shows, so a reload comes back to it. */
 const stepAt = (view: Place, step: Place, cut: number, item: number | null): string =>
   item === null ? address(view, cut) : address(step, cut, item);
-
-/** The cut whose pairings are on screen. */
-let pairingCut = 0;
-
-const pairingAt = () =>
-  stepAt(Place.Pairings, Place.PairingsItem, pairingCut, pairings.onItem());
-
-async function openPairings(cutId: number, itemId: number | null = null): Promise<void> {
-  voting = null;
-  ballot.close();
-  pairingCut = cutId;
-  if (!(await pairings.open(cutId, itemId))) return openAgenda();
-  screenAt = pairingAt();
-  screen(Screen.Ballot);
-}
 
 /** ── Patrick's own screens ────────────────────────────────────────────────
  * Putting a conversation on the agenda, placing the cut everyone codes up to,
@@ -594,7 +568,7 @@ const agenda = new Agenda($("agenda-body"), $("meet-body"), {
     settings.push(MEET);
   },
   onRatify: (cutId) => void openMeeting(cutId),
-  onPairings: (cutId) => void openPairings(cutId),
+  onBallot: (cutId) => void openBallot(cutId, null, openAgenda),
   onResult: (cutId) => void openResult(cutId, openAgenda),
 }, $("overlay").parentElement!);
 
@@ -722,11 +696,14 @@ $("rules-close").addEventListener("click", () => {
 });
 $("coding-back").addEventListener("click", () => {
   track.tap(Feature.Back);
-  // the conversation behind an (i) is put away before the screen under it
-  if (here === Screen.Ballot && context.up) context.close();
-  else if (here === Screen.Ballot && !voting) void openAgenda();
-  else if (here === Screen.Coding || here === Screen.Ballot) void openTask();
-  else if (here === Screen.Meeting) void backToMeeting();
+  // whatever is open over the ballot or the meeting is put away before the
+  // screen under it
+  if (here === Screen.Ballot) {
+    if (!ballot.back()) void ballotBack();
+  } else if (here === Screen.Coding) void openTask();
+  else if (here === Screen.Meeting) {
+    if (!meeting.back()) void backToMeeting();
+  }
   else if (here === Screen.Result) void resultBack();
 });
 
@@ -1807,7 +1784,6 @@ function uncover(keep = Keep.Nothing): void {
   pbp.leave();
   coding.close();
   ballot.close();
-  pairings.close();
   meeting.close();
   shut();
   screen(Screen.Chat);
@@ -1985,14 +1961,6 @@ const GO: Record<Place, (args: string[]) => Promise<void> | void> = {
     await coding.open(Number(id));
     screenAt = address(Place.Coding, id);
     screen(Screen.Coding);
-  },
-  [Place.Pairings]: ([cut]) => {
-    uncover();
-    return openPairings(Number(cut));
-  },
-  [Place.PairingsItem]: ([cut, item]) => {
-    uncover();
-    return openPairings(Number(cut), Number(item));
   },
   [Place.Vote]: ([cut]) => toVote(Number(cut)),
   [Place.VoteItem]: ([cut, item]) => toVote(Number(cut), Number(item)),

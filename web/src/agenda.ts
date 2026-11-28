@@ -41,8 +41,9 @@ export interface AgendaHandlers {
   onRatify(cutId: number): void;
   /** What the meeting produced on a cut the room has ratified (R-0275). */
   onResult(cutId: number): void;
-  /** Patrick's look over a cut's pairings before he opens its vote (R-0963). */
-  onPairings(cutId: number): void;
+  /** The ballot, which Patrick checks and votes on before he opens the vote
+   * (R-0980). */
+  onBallot(cutId: number): void;
 }
 
 /** How often the agenda reads again while a ballot is building. */
@@ -187,7 +188,7 @@ export class Agenda {
     }
     const pairs = target.closest<HTMLElement>(".tb-pairs");
     if (pairs) {
-      this.handlers.onPairings(Number(pairs.dataset.cut));
+      this.handlers.onBallot(Number(pairs.dataset.cut));
       return;
     }
     if (target.closest(".tb-build")) {
@@ -276,8 +277,8 @@ export class Agenda {
     await this.load();
   }
 
-  /** Opening is two steps: the pairings are built by a model call and looked
-   * over, then the vote opens on them (R-0963). */
+  /** Opening is two steps: the pairings are built by a model call and checked
+   * on the ballot, then the vote opens on them (R-0963, R-0980). */
   private async build(): Promise<void> {
     for (const cut of this.toBuild()) await api.buildPairings(cut.id);
     await this.load();
@@ -447,7 +448,7 @@ export class Agenda {
       `</div>${off}</div>` +
       (cut.ballot === BallotState.Built
         ? `<button class="nudge go tb-pairs" type="button" data-cut="${cut.id}">` +
-          `look over the pairings</button>`
+          `review the ballot</button>`
         : "")
     );
   }

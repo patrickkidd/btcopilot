@@ -24,6 +24,8 @@ import {
   versionWords,
 } from "./structure";
 import {
+  Confidence,
+  type Entry,
   ItemKind,
   ItemStatus,
   VoteChoice,
@@ -46,8 +48,6 @@ import {
 
 export interface BallotHandlers {
   onTitle(title: string | Title): void;
-  /** The last item is voted on: back to the one task card. */
-  onDone(): void;
   /** Another pairing is on screen. */
   onMoved(): void;
 }
@@ -98,44 +98,6 @@ export function wordedLine(said: string): string {
 }
 
 const RELATIONSHIPS = new Set<string>(Object.values(Relationship));
-
-/** One dot per event, as the picture draws a line of them. */
-export const LINE = { width: 400, height: 66, y: 34, edge: 16 };
-
-/** The agreement timeline, which the ballot and the meeting both stand under:
- * one dot per event of the cut in order, teal where the vote agreed, amber
- * where it did not with a small count beside it, and the event in front of the
- * room enlarged in green (R-0277, R-0278). */
-export function drawTimeline(
-  events: BallotItem[],
-  current: number | null,
-): string {
-  const step = (LINE.width - LINE.edge * 2) / Math.max(events.length, 1);
-  const dots = events
-    .map((one, index) => {
-      const x = LINE.edge + step * (index + 0.5);
-      if (one.id === current)
-        return `<circle class="d-on" cx="${x}" cy="${LINE.y}" r="7.5" data-item="${one.id}"/>`;
-      if (one.status === ItemStatus.Agreed)
-        return `<circle class="d-ok" cx="${x}" cy="${LINE.y}" r="4.5" data-item="${one.id}"/>`;
-      // The small number says how many different opinions there are, so it is
-      // only there when there is more than one to tell apart.
-      const opinions = group(one).length;
-      return (
-        `<circle class="d-no" cx="${x}" cy="${LINE.y}" r="5.5" data-item="${one.id}"/>` +
-        (opinions > 1
-          ? `<text class="d-n" x="${x + 8}" y="${LINE.y - 12}">${opinions}</text>`
-          : "")
-      );
-    })
-    .join("");
-  return (
-    `<div class="ss tl"><svg viewBox="0 0 ${LINE.width} ${LINE.height}" ` +
-    `height="${LINE.height}">` +
-    `<line class="wire2" x1="${LINE.edge}" y1="${LINE.y}" ` +
-    `x2="${LINE.width - LINE.edge}" y2="${LINE.y}"/>${dots}</svg></div>`
-  );
-}
 
 /** What a coder votes on: a disputed event that at least one person wrote. An
  * item only the coach wrote carries no opinion here, and is the meeting's to take
@@ -219,6 +181,7 @@ export function eventsOf(items: BallotItem[]): BallotItem[] {
 export const when = (value: unknown): string => {
   if (typeof value !== "string" || !value) return "no date yet";
   if (/^\d{4}$/.test(value)) return value;
+  if (/^\d{4}-01-01/.test(value)) return value.slice(0, 4);
   const day = new Date(`${value}T00:00:00`);
   if (Number.isNaN(day.getTime())) return value;
   return day.toLocaleDateString(undefined, {
@@ -354,20 +317,6 @@ export const info = (statement: number, box: number | null): string =>
 export const passage = (line: TranscriptLine): string =>
   `<div class="quote clip" id="bl-quote">${info(line.statement_id, null)}` +
   `<div class="qt">${said(line)}</div></div>`;
-
-/** The transcript line one version was written from, under that version. A
- * version with no line was not written from anything said: the coach replayed
- * it, or somebody typed it into the editor (R-0278). */
-export function versionLine(opinion: Opinion, openable: boolean): string {
-  if (!opinion.line)
-    return `<div class="quote"><i>no transcript line</i></div>`;
-  const open = openable
-    ? `<div><button class="chip" type="button" ` +
-      `data-said="${opinion.line.statement_id}">open in transcript</button></div>`
-    : "";
-  return quote(opinion.line) + open;
-}
-
 
 /* ── The vote by pairing ──────────────────────────────────────────────────
  * One screen per thing said in the conversation: every coder's version of it
@@ -722,8 +671,8 @@ export interface PairOpinion {
   codings: number[];
 }
 
-/** Versions that read the same are one opinion, on the vote and on Patrick's
- * look over the pairings alike (R-0965, R-0967). */
+/** Versions that read the same are one opinion, on the vote and in the join
+ * and split lists alike (R-0965, R-0967). */
 export function pairOpinions(pairing: Pairing): PairOpinion[] {
   const found = new Map<string, PairOpinion>();
   for (const entries of pairing.versions) {
@@ -765,7 +714,7 @@ const shade = (differs: boolean) => (differs ? "pv-diff" : "pv-same");
  * on the second, the values as the app's own chips on the third (R-0966). A
  * row inside a box of several leaves an undated kind to the box's line
  * (R-0970). */
-function entryRows(entry: PairEntry, differs: Set<string>, row = false): string {
+function entryRows(entry: PairEntry, differs: Set<string>, row = false, count = ""): string {
   const lit = (field: string) => shade(differs.has(field));
   const part = (field: string) =>
     `<span class="${entry.keys[field] === "" ? "chip " : ""}${lit(field)}">` +
@@ -778,7 +727,7 @@ function entryRows(entry: PairEntry, differs: Set<string>, row = false): string 
     (row && !dated
       ? ""
       : `<div class="pv-l1"><span class="pv-tag ${lit("kind")}">` +
-        `${esc(entry.kind)}</span>${dated ? part("date") : ""}</div>`) +
+        `${count}${esc(entry.kind)}</span>${dated ? part("date") : ""}</div>`) +
     `<div class="pv-l2">${part("who")}` +
     (entry.toward ? ` <span class="pv-arrow">→</span> ${part("toward")}` : "") +
     `</div>` +
@@ -811,12 +760,25 @@ const MANY: Record<string, [string, string]> = {
 
 export const many = (one: PairOpinion) => one.entries.length > 1;
 
-function manyLine(one: PairOpinion): string {
-  const [tag, noun] = MANY[one.entries[0].kind] ?? ["event", "events"];
+function manyLine(one: PairOpinion, differs: Set<string>): string {
+  const [, noun] = MANY[one.entries[0].kind] ?? ["event", "events"];
   return (
-    `<div class="pv-l1 pv-many"><span class="pv-tag pv-same">${tag}</span>` +
-    `<span>wrote ${one.entries.length} separate ${noun}</span></div>`
+    `<div class="pv-l1 pv-many"><span class="pv-tag ${shade(differs.has("kind"))}">${one.entries.length} ${noun}</span></div>`
   );
+}
+
+/** The (i)s of one row of a box of several, at that row's right: each line its
+ * twins were written from other than the passage's. */
+function rowLines(twins: PairEntry[], index: number, passage: number | null | undefined): string {
+  if (passage === undefined) return "";
+  const lines = [
+    ...new Set(
+      twins
+        .map((entry) => entry.line?.statement_id)
+        .filter((id): id is number => id !== undefined && id !== passage),
+    ),
+  ];
+  return lines.length ? `<span class="ctx-is bl-rowi">${lines.map((id) => info(id, index)).join("")}</span>` : "";
 }
 
 /** The lines a box's rows were written from other than the passage's, in row
@@ -834,7 +796,7 @@ const otherLines = (one: PairOpinion, passage: number | null): number[] => [
 /** A box's "opinion N", with an (i) at its right end for each other line the
  * box was written from, outside the box (R-0977). */
 function label(one: PairOpinion, index: number, passage: number | null | undefined): string {
-  const lines = passage === undefined ? [] : otherLines(one, passage);
+  const lines = passage === undefined || many(one) ? [] : otherLines(one, passage);
   return lines.length
     ? `<div class="pv-label ctx-row"><span>opinion ${index + 1}</span>` +
         `<span class="ctx-is">${lines.map((id) => info(id, index)).join("")}</span></div>`
@@ -859,14 +821,25 @@ export function opinionCard(
   lit: boolean,
   whole: boolean,
   line: number | null = null,
+  passage?: number | null,
+  out = false,
 ): string {
   const one = line === null ? opinions[index] : rowsFrom(opinions[index], line);
   const differs = pairDiffers(opinions);
+  // opinions holding different numbers of entries differ in that first, and
+  // every box then carries its count; a coder leaving the item out makes
+  // whether it is there at all the difference
+  const counted = new Set(opinions.map((that) => that.entries.length)).size > 1;
+  if (counted || out) differs.add("kind");
   return (
     `<div class="opinion tap pv${many(one) ? " many" : ""}${lit ? " on" : ""}" data-opinion="${index}">` +
-    (many(one) ? manyLine(one) : "") +
+    (many(one) ? manyLine(one, differs) : "") +
     one.entries
-      .map((entry) => `<div class="pv-entry">${entryRows(entry, differs, many(one))}</div>`)
+      .map(
+        (entry, at) =>
+          `<div class="pv-entry">${entryRows(entry, differs, many(one), counted && !many(one) ? "1 " : "")}` +
+          `${many(one) ? rowLines(one.twins[at], index, passage) : ""}</div>`,
+      )
       .join("") +
     one.entries.map((entry) => ownWords(entry, whole)).join("") +
     `</div>`
@@ -885,6 +858,7 @@ export function opinionCards(
   whole: boolean,
   chosen: Set<string> = new Set(),
   passage?: number | null,
+  out: { coders: number; on: boolean } | null = null,
 ): string {
   return (
     `<div class="pv-ops">` +
@@ -892,9 +866,10 @@ export function opinionCards(
       .map(
         (one, index) =>
           label(one, index, passage) +
-          opinionCard(opinions, index, lit === index || boxed(one, chosen), whole),
+          opinionCard(opinions, index, lit === index || boxed(one, chosen), whole, null, passage, out !== null),
       )
       .join("") +
+    (out ? `<div class="pv-label">opinion ${opinions.length + 1}</div>${outBox(out.coders, out.on)}` : "") +
     `</div>`
   );
 }
@@ -934,77 +909,24 @@ export function ownCard(
   );
 }
 
-/** "N coders left this event out", today's wording, only when one did. */
-export function leftOut(item: BallotItem): string {
-  return item.not_coded
-    ? `<div class="note">${item.not_coded} coder${item.not_coded === 1 ? "" : "s"} left this ` +
-        `${isStructure(item.item_kind) ? "out" : "event out"}</div>`
-    : "";
+/** The coders who left the item out, as an opinion of its own: LEFT OUT where
+ * a kind goes, how many as its one value; a tap on it is the drop choice. */
+export function outBox(coders: number, on: boolean): string {
+  return (
+    `<div class="opinion tap pv pv-out${on ? " on" : ""}" data-out="1">` +
+    `<div class="pv-l1"><span class="pv-tag pv-diff">left out</span></div>` +
+    `<div class="pv-l3"><span class="chip pv-same">${coders} coder${coders === 1 ? "" : "s"}</span></div></div>`
+  );
 }
 
-/** One dot per pairing, in rows of 33, no numbers (R-0965). */
-export const DOTS = { width: 400, edge: 16, row: 24, top: 14, perRow: 33 };
-
-export function drawPairs(
-  ids: number[],
-  current: number,
-  mark: (id: number) => string,
-): { svg: string; height: number } {
-  const rows = Math.max(Math.ceil(ids.length / DOTS.perRow), 1);
-  const height = DOTS.top * 2 + DOTS.row * (rows - 1);
-  const step = (DOTS.width - DOTS.edge * 2) / DOTS.perRow;
-  const dots = ids
-    .map((id, index) => {
-      const x = DOTS.edge + step * ((index % DOTS.perRow) + 0.5);
-      const y = DOTS.top + DOTS.row * Math.floor(index / DOTS.perRow);
-      const [cls, r] = id === current ? [`${mark(id)} d-on`, 6.5] : [mark(id), 4];
-      return `<circle class="${cls}" cx="${x.toFixed(1)}" cy="${y}" r="${r}" data-item="${id}"/>`;
-    })
-    .join("");
-  return {
-    height,
-    svg:
-      `<div class="ss tl"><svg viewBox="0 0 ${DOTS.width} ${height}" height="${height}">` +
-      `${dots}</svg></div>`,
-  };
-}
-
-/** What the strip says a screen is on: a person or a couple by the name, an
- * event by the date its first shown opinion gives, or nothing when no opinion
- * gives one (R-0326). */
-export const nowWords = (pairing: Pairing): string => {
-  const entries = pairOpinions(pairing).flatMap((one) => one.entries);
-  if (isStructure(pairing.item.item_kind)) return entries[0]?.who ?? "";
-  const dated = entries.find(saidDate);
-  return dated ? writtenDate(dated) : "";
-};
-
-/** The screen both the vote and Patrick's look over the pairings draw on: the
- * strip of dots over the card, and the bar pinned at the foot. */
+/** The screen the ballot draws on: the figures under the title over the card,
+ * and the bar pinned at the foot. */
 export interface PairScreen {
   view: HTMLElement;
   caption: HTMLElement;
   body: HTMLElement;
   bar: HTMLElement;
   overlay: HTMLElement;
-}
-
-export function drawStrip(
-  screen: PairScreen,
-  ids: number[],
-  current: Pairing,
-  mark: (id: number) => string,
-  open: string,
-): void {
-  const { svg, height } = drawPairs(ids, current.item.id, mark);
-  const now = nowWords(current);
-  screen.view.innerHTML = svg;
-  screen.view.style.height = `${height}px`;
-  screen.caption.classList.add("pv-wrap");
-  screen.caption.innerHTML =
-    `<span class="cta">tap a dot to jump</span>` +
-    `<button class="tok g" type="button">now${now ? ` · ${esc(now)}` : ""}</button>` +
-    `<button class="tok" type="button">${esc(open)}</button>`;
 }
 
 /** The sheet that slides up over a pairing screen. */
@@ -1077,10 +999,9 @@ export function contextMarkup(talk: CutLines, statement: number, box: string, sa
   );
 }
 
-/** The conversation behind an (i) on the vote and on Patrick's look over the
- * pairings, as the cluster's (i) opens its about page: the card comes down
- * from under the strip's name over the screen to its foot, its head holding
- * still while the conversation scrolls under it, opened with the line in the
+/** The conversation behind an (i) on the ballot, as the cluster's (i) opens
+ * its about page: the card comes down from under the title over the screen
+ * to its foot, its head holding still while the conversation scrolls under it, opened with the line in the
  * middle when it fits and its start just under the head when it does not; the
  * cross sends it back up (R-0975, R-0977). */
 export class Context {
@@ -1188,22 +1109,453 @@ export function choosable(item: BallotItem, who: Who): Person[] {
   });
 }
 
+/** How sure the model was of a pairing, as the one mark it has wherever it
+ * shows: its chip in the title row, in the numbered list and in the join list
+ * (R-0972). */
+const sure = (item: BallotItem): Confidence => item.pairing_confidence ?? Confidence.Unsure;
+
+const sureMark = (item: BallotItem): string =>
+  `<span class="tok mark c-${sure(item)}">${esc(sure(item))}</span>`;
+
+/** How far either side of a pairing's passage the join list looks for the
+ * pairings from the same part of the conversation, in lines of the cut
+ * (R-0974). */
+const NEAR = 3;
+
+/** The sections of the join list, in the order they show (R-0974). */
+export enum Section {
+  Near = "near",
+  All = "all",
+  Undated = "undated",
+}
+
+const HEADS: Record<Section, string> = {
+  [Section.Near]: "From the same part of the conversation",
+  [Section.All]: "All, by year",
+  [Section.Undated]: "no date yet",
+};
+
+/** The years a pairing's boxes give, earliest first. */
+export const yearsOf = (pairing: Pairing): number[] =>
+  [
+    ...new Set(
+      pairing.versions
+        .flat()
+        .filter(saidDate)
+        .map((one) => Number(one.date.slice(0, 4))),
+    ),
+  ].sort((a, b) => a - b);
+
+/** One year, or the range when the boxes give different ones. */
+export function yearText(pairing: Pairing): string {
+  const years = yearsOf(pairing);
+  return years.length > 1 ? `${years[0]}–${years.at(-1)}` : String(years[0] ?? "");
+}
+
+/** The pairings `current` can join, each once: those whose passage is
+ * within three lines of the cut of its own, in the conversation's order; then the
+ * rest by the earliest year a box gives; the undated last, in the
+ * conversation's order. People and couples have no year, so the rest of them
+ * stand in that order too (R-0974). */
+export function joinList(current: Pairing, pairings: Pairing[]): Record<Section, Pairing[]> {
+  const byId = new Map(pairings.map((one) => [one.item.id, one]));
+  const others = walkOrder(
+    pairings
+      .filter((one) => one !== current && one.item.item_kind === current.item.item_kind)
+      .map((one) => one.item),
+  ).map((item) => byId.get(item.id)!);
+  const at = (one: Pairing) => one.line?.number ?? null;
+  const here = at(current);
+  const close = (one: Pairing) => {
+    const there = at(one);
+    return here !== null && there !== null && Math.abs(there - here) <= NEAR;
+  };
+  const rest = others.filter((one) => !close(one));
+  const dated = (one: Pairing) => yearsOf(one).length > 0;
+  return {
+    [Section.Near]: others.filter(close),
+    [Section.All]: rest.filter(dated).sort((a, b) => yearsOf(a)[0] - yearsOf(b)[0]),
+    [Section.Undated]: rest.filter((one) => !dated(one)),
+  };
+}
+
+const wordsOf = (entry: PairEntry): string[] => [
+  entry.kind,
+  entry.who,
+  entry.toward,
+  entry.title,
+  entry.desc,
+  ...entry.values.map((one) => one.said),
+];
+
+/** Every word of every box of a pairing, the people it names and its years,
+ * which the join list's search looks through. */
+export const findable = (pairing: Pairing): string =>
+  [...pairing.versions.flat().flatMap(wordsOf), ...yearsOf(pairing).map(String)]
+    .join(" ")
+    .toLowerCase();
+
+export const matches = (found: string, query: string): boolean =>
+  query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((term) => found.includes(term));
+
+const entries = (pairing: Pairing): Entry[] =>
+  pairing.versions.flat().map(({ coding_id, item_id }) => ({ coding_id, item_id }));
+
+/** One row of the join list, its values in fixed places: the year or the
+ * range, the kind, who and toward, the first box's title, its mark (R-0966,
+ * R-0974). */
+function joinRow(pairing: Pairing): string {
+  const first = pairOpinions(pairing)[0].entries[0];
+  return (
+    `<button class="pv-row pv-jrow" type="button" data-join="${pairing.item.id}" ` +
+    `data-find="${esc(findable(pairing))}">` +
+    `<span class="pv-jy">${esc(yearText(pairing))}</span>` +
+    `<span class="pv-jl"><span class="pv-tag">${esc(first.kind)}</span>` +
+    `<span class="pv-jw">${esc(first.who)}${first.toward ? ` → ${esc(first.toward)}` : ""}</span></span>` +
+    sureMark(pairing.item) +
+    (first.title ? `<span class="pv-jt">${esc(first.title)}</span>` : "") +
+    `</button>`
+  );
+}
+
+/** One row of the numbered list that stands in for the dots: its number, its
+ * kind as the cards' tag, its year, who or what it is, and its marks. */
+export interface ListRow {
+  id: number;
+  number: number;
+  tag: string;
+  year: string;
+  who: string;
+  title: string;
+  /** The filters the row is in besides "all". */
+  in: string[];
+  /** Before the end mark: a chip, or nothing. */
+  chip: string;
+  /** At the right: a check mark, the agreed mark, or nothing. */
+  end: string;
+}
+
+export interface ListFill {
+  heading: string;
+  /** Orders the list and the page under it, beside the filters. */
+  sorts?: [string, string][];
+  sort?: string;
+  rows: ListRow[];
+  current: number | null;
+  filters: [string, string][];
+  filter: string;
+  note: string;
+  foot: string;
+}
+
+/** What the list's search looks through: only what the row shows. */
+export const rowWords = (row: ListRow): string =>
+  [row.number, row.tag, row.year, row.who, row.title].join(" ").toLowerCase();
+
+/** Whether a row stands in the list under a search and a filter. */
+export const listed = (row: ListRow, query: string, filter: string): boolean =>
+  matches(rowWords(row), query) && (filter === "all" || row.in.includes(filter));
+
+export const CHECK = `<span class="bl-check" aria-label="chosen">✓</span>`;
+
+/** A card the screen's height, brought down from under the title over the
+ * screen as the conversation comes. */
+function slideDown(anchor: HTMLElement, html: string, slide = true): HTMLElement {
+  const screen = anchor.closest<HTMLElement>(".screen")!;
+  const height = screen.getBoundingClientRect().height;
+  const clip = el("div", "view ctx-clip", html);
+  clip.style.top = "0px";
+  clip.style.height = `${height}px`;
+  screen.append(clip);
+  const card = clip.firstElementChild as HTMLElement;
+  card.style.height = `${height}px`;
+  if (slide)
+    card.animate([{ transform: `translateY(${-height}px)` }, { transform: "translateY(0)" }], {
+      duration: SLIDE_MS,
+      easing: "ease",
+    });
+  return clip;
+}
+
+/** The card sent back up under the title, then taken out. */
+function slideUp(clip: HTMLElement): void {
+  const card = clip.firstElementChild as HTMLElement;
+  card
+    .animate([{ transform: "translateY(0)" }, { transform: `translateY(${-card.offsetHeight}px)` }], {
+      duration: SLIDE_MS,
+      easing: "ease",
+      fill: "forwards",
+    })
+    .finished.then(
+      () => clip.remove(),
+      () => clip.remove(),
+    );
+}
+
+/** The app's (i) drawn as a question mark: how to vote. */
+const HELP =
+  `<button type="button" class="info bl-help" aria-label="How to vote">` +
+  `<svg viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" ` +
+  `stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="9"/>` +
+  `<path d="M8.4 8.7a2.6 2.6 0 1 1 3.5 2.44c-.55.22-.9.74-.9 1.33v.73M11 15.6v.01"/></svg></button>`;
+
+/** A small, still copy of one of the ballot's own parts. */
+const pic = (html: string) => `<span class="bl-pic" aria-hidden="true">${html}</span>`;
+
+const tagBox = (tag: string, cls: string, extra = "") =>
+  `<div class="opinion pv${cls}"><div class="pv-l1"><span class="pv-tag ${extra}">${tag}</span></div></div>`;
+
+const RULES: [string, string][] = [
+  [tagBox("person", " on"), "Tap the box you agree with. Tap it again to take it back."],
+  [
+    `<div class="pv-l3"><span class="chip pv-diff">Stinson</span><span class="chip pv-same">male</span></div>`,
+    "Fields in teal are the ones that differ between the opinions. Fields that are not teal are the same in every opinion.",
+  ],
+  [tagBox("2 people", " many", "pv-diff"), "A box marked 2 PEOPLE holds two people. Tapping it votes for both of them together."],
+  [
+    `<div class="opinion pv"><div class="pv-l1"><span class="pv-tag pv-diff">left out</span></div>` +
+      `<div class="pv-l3"><span class="chip pv-same">1 coder</span></div></div>`,
+    "Some coders did not code this item at all. Tap LEFT OUT to vote that it should be left out. The number is how many coders left it out.",
+  ],
+  [`<span class="tok bl-fig">12 open</span>`, "The number of items you still have to vote on before you are done voting and the 'Done' button is shown"],
+  [`<span class="stepbtn">Done</span>`, "Click this 'Done' button to complete your vote. You will not see it until you vote on all items"],
+  ["", "You can come back and change any vote until the meeting. The votes are shown at the meeting, and the meeting decides each item."],
+];
+
+/** How to vote: the ballot's rules, each beside the part of the screen it is
+ * about, in a card that comes down from under the title. */
+class HowTo {
+  private clip: HTMLElement | null = null;
+
+  constructor(private anchor: HTMLElement) {}
+
+  get up(): boolean {
+    return this.clip !== null;
+  }
+
+  open(): void {
+    this.drop();
+    this.clip = slideDown(
+      this.anchor,
+      `<div class="card ctx-card bl-list bl-how" role="dialog" aria-label="How to vote">` +
+        `<div class="ctx-head"><p class="bl-head">How to vote</p>${closeX()}</div>` +
+        `<div class="bl-rows">` +
+        RULES.map(([part, rule]) => `<div class="bl-rule">${part ? pic(part) : `<span class="bl-pic"></span>`}<p>${rule}</p></div>`).join("") +
+        `</div></div>`,
+    );
+    this.clip.addEventListener("click", (clicked) => {
+      if ((clicked.target as Element).closest(".cardx")) this.close();
+    });
+  }
+
+  close(): void {
+    if (this.clip) slideUp(this.clip);
+    this.clip = null;
+  }
+
+  drop(): void {
+    this.clip?.remove();
+    this.clip = null;
+  }
+}
+
+/** The numbered list of a ballot or a meeting: it comes down from under the
+ * title as the conversation does, closed with its cross; a search that hides
+ * and shows rows in place without raising the keyboard, filter chips, and one
+ * row per item that opens it. */
+export class ItemList {
+  private clip: HTMLElement | null = null;
+
+  constructor(
+    private anchor: HTMLElement,
+    private onGo: (id: number) => void,
+    private onFoot: () => void = () => undefined,
+    private onSort: (key: string, filter: string) => void = () => undefined,
+  ) {}
+
+  get up(): boolean {
+    return this.clip !== null;
+  }
+
+  open(fill: ListFill, slide = true): void {
+    this.drop();
+    const rows = fill.rows
+      .map(
+        (row) =>
+          `<button class="pv-row pv-jrow bl-row${row.id === fill.current ? " on" : ""}" type="button" ` +
+          `data-go="${row.id}">` +
+          `<span class="pv-jy">${row.number}</span>` +
+          `<span class="pv-jl"><span class="pv-tag">${esc(row.tag)}</span>` +
+          (row.year ? `<span class="bl-year">${esc(row.year)}</span>` : "") +
+          `<span class="pv-jw">${esc(row.who)}</span></span>` +
+          `<span class="bl-end">${row.chip}<span class="bl-mark">${row.end}</span></span>` +
+          (row.title ? `<span class="pv-jt">${esc(row.title)}</span>` : "") +
+          `</button>`,
+      )
+      .join("");
+    const clip = slideDown(
+      this.anchor,
+      `<div class="card ctx-card bl-list" role="dialog" aria-label="${esc(fill.heading)}">` +
+        `<div class="ctx-head"><p class="bl-head">${esc(fill.heading)}</p>${closeX()}` +
+        fill.foot +
+        `<div class="fs-search"><input type="search" placeholder="Search words, people or a year" ` +
+        `aria-label="Search the list"></div>` +
+        `<div class="bl-filters">` +
+        fill.filters
+          .map(
+            ([key, words]) =>
+              `<button class="tok bl-f${key === fill.filter ? " on" : ""}${key === "unsure" ? " mark c-unsure" : ""}" ` +
+              `type="button" data-filter="${key}">${esc(words)}</button>`,
+          )
+          .join("") +
+        `</div>` +
+        (fill.sorts?.length ? `<div class="bl-filters">` : "") +
+        (fill.sorts ?? [])
+          .map(
+            ([key, words]) =>
+              `<button class="tok bl-f bl-s${key === fill.sort ? " on" : ""}" type="button" data-sort="${key}">${esc(words)}</button>`,
+          )
+          .join("") +
+        (fill.sorts?.length ? `</div>` : "") +
+        `</div>` +
+        `<div class="bl-rows">` +
+        (fill.note ? `<div class="bl-note">${esc(fill.note)}</div>` : "") +
+        rows +
+        `<div class="none" hidden>nothing matches</div>` +
+        `</div></div>`,
+      slide,
+    );
+    this.clip = clip;
+    const card = clip.firstElementChild as HTMLElement;
+    const input = card.querySelector("input")!;
+    let filter = fill.filter;
+    const byId = new Map(fill.rows.map((row) => [row.id, row]));
+    const show = () => {
+      let any = false;
+      for (const row of card.querySelectorAll<HTMLElement>("[data-go]")) {
+        row.hidden = !listed(byId.get(Number(row.dataset.go))!, input.value, filter);
+        any ||= !row.hidden;
+      }
+      card.querySelector<HTMLElement>(".bl-rows > .none")!.hidden = any;
+    };
+    input.addEventListener("input", show);
+    card.addEventListener("click", (clicked) => {
+      const target = clicked.target as Element;
+      if (target.closest(".cardx")) return this.close();
+      const sorted = target.closest<HTMLElement>("[data-sort]");
+      if (sorted) return this.onSort(sorted.dataset.sort!, filter);
+      const chosen = target.closest<HTMLElement>("[data-filter]");
+      if (chosen) {
+        filter = chosen.dataset.filter!;
+        card
+          .querySelectorAll<HTMLElement>("[data-filter]")
+          .forEach((one) => one.classList.toggle("on", one === chosen));
+        return show();
+      }
+      const row = target.closest<HTMLElement>("[data-go]");
+      if (row) {
+        this.drop();
+        return this.onGo(Number(row.dataset.go));
+      }
+      if (target.closest("[data-foot]")) this.onFoot();
+    });
+    show();
+    const list = card.querySelector<HTMLElement>(".bl-rows")!;
+    const on = list.querySelector<HTMLElement>(".bl-row.on:not([hidden])");
+    if (on) list.scrollTop = on.offsetTop - list.offsetTop - list.clientHeight / 2 + on.offsetHeight / 2;
+  }
+
+  close(): void {
+    if (this.clip) slideUp(this.clip);
+    this.clip = null;
+  }
+
+  drop(): void {
+    this.clip?.remove();
+    this.clip = null;
+  }
+}
+
+/** A pairing's row in the numbered list, in the words its first box uses. */
+export function rowOf(pairing: Pairing, number: number): Omit<ListRow, "in" | "chip" | "end"> {
+  const first = pairOpinions(pairing)[0]?.entries[0];
+  const structure = isStructure(pairing.item.item_kind);
+  return {
+    id: pairing.item.id,
+    number,
+    tag: first?.kind ?? pairing.item.item_kind,
+    year: structure ? "" : yearText(pairing),
+    who: first ? `${first.who}${first.toward ? ` → ${first.toward}` : ""}` : "",
+    title: structure ? "" : (first?.title ?? ""),
+  };
+}
+
+/** A pairing's chip: how sure the model was, or "agreed"; in the title row it
+ * opens the model's reason. */
+export function sureChip(item: BallotItem, tag: "span" | "button", agreed = false): string {
+  const pill = agreed ? AGREED : sureMark(item);
+  return tag === "span"
+    ? pill
+    : `<button class="bl-why" type="button" aria-label="why paired">${pill}</button>`;
+}
+
+/** The agreed mark of a list row: the word, in the app's agreed colour. */
+export const AGREED = `<span class="tok mark c-sure">agreed</span>`;
+
+
+/** The figures under the title, each a control opening the list. */
+export const figure = (words: string, filter: string, extra = "") =>
+  `<button class="tok bl-fig${extra}" type="button" data-list="${filter}">${esc(words)}</button>`;
+
+/** The pairing call's reason, in a small card of its own over the screen. */
+function reasonCard(reason: string): void {
+  const veil = el(
+    "div",
+    "notes-veil",
+    `<div class="notes-card" role="dialog" aria-label="why paired">` +
+      `<div class="notes-head">why paired${closeX()}</div>` +
+      `<dl><dd>${esc(reason)}</dd></dl></div>`,
+  );
+  veil.addEventListener("click", (clicked) => {
+    const target = clicked.target as Element;
+    if (target === veil || target.closest(".cardx")) veil.remove();
+  });
+  document.querySelector(".app")!.append(veil);
+}
+
 export class Ballot {
   private session = "";
   /** A ratified cut is read rather than voted on, and lights the version the
    * meeting kept (R-0339). */
   private ratified = false;
+  /** Patrick before he opens the vote: he joins and splits on the ballot
+   * itself, sees how sure the model was, and his taps are his own votes; only
+   * he reaches the ballot then (R-0980). */
+  private review = false;
   private pairings: Pairing[] = [];
+  /** Before the vote opens, the pairings the model found agreed: Patrick
+   * opens them from the list; nobody votes on them. */
+  private agreed: Pairing[] = [];
   private records = new Map<number, CodingRecord>();
   private who: Who = whoOf([]);
   private mine = new Map<number, Vote>();
+  /** Where in the ballot and then the agreed pairings the screen is. */
   private at = 0;
+  /** The ballot item the screen came from when it is on an agreed pairing. */
+  private from = 0;
   private cutId = 0;
   /** Pairings whose coders' own words are shown whole. */
   private full = new Set<number>();
   private sheet: PairSheet;
-  /** The look over the pairings draws on the same screen, so only the one
-   * open answers its taps. */
+  private list: ItemList;
+  private chip = el("div", "bl-chip");
+  private help = el("div", "bl-chip", HELP);
+  private how: HowTo;
+  /** Only an open ballot answers taps on its screen. */
   private live = false;
 
   constructor(
@@ -1212,19 +1564,49 @@ export class Ballot {
     private context: Context,
   ) {
     this.sheet = new PairSheet(screen.overlay);
+    this.how = new HowTo(screen.view);
+    this.help.addEventListener("click", () => this.live && this.how.open());
+    this.list = new ItemList(
+      screen.view,
+      (id) => this.step(this.all().findIndex((one) => one.item.id === id)),
+      () => void this.openVote(),
+    );
     screen.body.addEventListener("click", (clicked) => this.onTap(clicked));
     screen.bar.addEventListener("click", (clicked) => this.onTap(clicked));
+    screen.caption.addEventListener("click", (clicked) => {
+      const fig = (clicked.target as Element).closest<HTMLElement>("[data-list]");
+      if (this.live && fig) this.showList(fig.dataset.list!);
+    });
     screen.body.addEventListener("change", (changed) => {
       if (this.live && (changed.target as Element).id === "bl-say")
         void this.say((changed.target as HTMLInputElement).value);
     });
-    screen.view.addEventListener("click", (clicked) => this.onDot(clicked));
+    this.chip.addEventListener("click", (clicked) => {
+      if ((clicked.target as Element).closest(".bl-why")) reasonCard(this.pairing()?.item.pairing_reason ?? "");
+    });
+    this.sheet.sheet.addEventListener("click", (clicked) => {
+      const row = (clicked.target as Element).closest<HTMLElement>("[data-join]");
+      if (row) void this.join(Number(row.dataset.join), row.closest<HTMLElement>("[data-section]")!.dataset.section as Section);
+      const one = (clicked.target as Element).closest<HTMLElement>("[data-split]");
+      if (one) void this.split(one.dataset.split!.split(" "));
+    });
   }
 
   /** The pairing on screen, so stepping out to the transcript and back comes
    * back to it. */
   onItem(): number | null {
     return this.pairing()?.item.id ?? null;
+  }
+
+  /** "<" puts away what is open over the ballot, and says whether it did. */
+  back(): boolean {
+    const veil = document.querySelector(".notes-veil");
+    if (veil) veil.remove();
+    else if (this.how.up) this.how.close();
+    else if (this.list.up) this.list.close();
+    else if (this.context.up) this.context.close();
+    else return false;
+    return true;
   }
 
   /** Open the ballot of one cut on the first pairing this coder has not voted
@@ -1238,14 +1620,16 @@ export class Ballot {
     ]);
     this.live = true;
     this.context.drop();
+    this.list.drop();
+    this.how.drop();
     this.cutId = cutId;
     this.session = cut.session;
     this.ratified = cut.ratified_at !== null;
+    this.review = cut.vote_opened_at === null && !this.ratified;
     this.records = new Map(records.map((one) => [one.coding_id, one]));
-    this.who = whoOf(items);
-    this.pairings = ballotOrder(items).map((one) => toPairing(one, this.records, this.who));
+    this.place(items);
     this.mine = new Map(votes.map((vote) => [vote.review_item_id, vote]));
-    const back = this.pairings.findIndex((one) => one.item.id === itemId);
+    const back = this.all().findIndex((one) => one.item.id === itemId);
     this.at = back >= 0 ? back : Math.max(this.unvoted(0), 0);
     this.render();
   }
@@ -1259,33 +1643,101 @@ export class Ballot {
     return -1;
   }
 
+  /** The ballot's pairings, and before the vote opens the agreed after them. */
+  private place(items: BallotItem[]): void {
+    this.who = whoOf(items);
+    const paired = (list: BallotItem[]) => list.map((one) => toPairing(one, this.records, this.who));
+    this.pairings = paired(ballotOrder(items));
+    this.agreed = this.review
+      ? paired(walkOrder(items).filter((one) => one.status === ItemStatus.Agreed && one.opinions.length > 0))
+      : [];
+  }
+
+  private all(): Pairing[] {
+    return [...this.pairings, ...this.agreed];
+  }
+
+  /** The screen is on an agreed pairing, which has nothing to vote on. */
+  private onAgreed(): boolean {
+    return this.at >= this.pairings.length;
+  }
+
   private pairing(): Pairing | null {
-    return this.pairings[this.at] ?? null;
+    return this.all()[this.at] ?? null;
+  }
+
+  private unsure(): number {
+    return this.pairings.filter((one) => one.item.pairing_confidence === Confidence.Unsure).length;
+  }
+
+  /** The pairing's chip, at the right of the title row before the avatar. */
+  private titleChip(pairing: Pairing | null): void {
+    const row = document.querySelector(".titlerow");
+    const html =
+      pairing && this.review && this.live ? sureChip(pairing.item, "button", this.onAgreed()) : "";
+    this.chip.innerHTML = html;
+    if (this.live && row && !this.help.isConnected) row.querySelector("#title")!.after(this.help);
+    if (html && row && !this.chip.isConnected) this.help.after(this.chip);
+    if (!html) this.chip.remove();
   }
 
   private render(): void {
     const pairing = this.pairing();
+    this.titleChip(pairing);
     if (!pairing) {
       this.screen.body.innerHTML = `<div class="none">Nothing left to vote on.</div>`;
-      this.screen.view.innerHTML = "";
       this.screen.caption.innerHTML = "";
       this.screen.bar.innerHTML = "";
       return;
     }
-    this.handlers.onTitle({
-      name: this.session,
-      tail: `ballot · ${this.at + 1} of ${this.pairings.length}`,
-    });
+    this.handlers.onTitle("Ballot");
     const left = this.pairings.filter((one) => !this.mine.has(one.item.id)).length;
-    drawStrip(
-      this.screen,
-      this.pairings.map((one) => one.item.id),
-      pairing,
-      (id) => (this.mine.has(id) ? "d-ok" : "d-no"),
-      `${left} open`,
-    );
+    this.screen.view.innerHTML = "";
+    this.screen.view.style.height = "0px";
+    this.screen.caption.classList.add("pv-wrap", "bl-figs");
+    this.screen.caption.innerHTML =
+      figure(this.onAgreed() ? `item ${this.at + 1} ▾` : `${this.at + 1} of ${this.pairings.length} ▾`, "all") +
+      figure(`${left} open`, "open") +
+      (this.review ? figure(`${this.unsure()} unsure`, "unsure", " mark c-unsure") : "");
     this.screen.body.innerHTML = this.card(pairing);
     this.screen.bar.innerHTML = this.controls(pairing);
+    this.screen.bar.classList.toggle("two", this.review);
+  }
+
+  private showList(filter: string, note = ""): void {
+    const confidence = (item: BallotItem) => item.pairing_confidence ?? Confidence.Unsure;
+    const review = this.review;
+    const agreed = new Set(this.agreed.map((one) => one.item.id));
+    this.list.open({
+      heading: this.session,
+      current: this.pairing()?.item.id ?? null,
+      filters: [
+        ["all", "all"],
+        ["open", "open"],
+        ...(review ? ([["unsure", "unsure"], ["agreed", "agreed"]] as [string, string][]) : []),
+      ],
+      filter,
+      note,
+      foot: review
+        ? `<button class="btn primary bl-foot" type="button" data-foot="1">open the vote to the coders</button>`
+        : "",
+      rows: this.all().map((pairing, at) => {
+        const { item } = pairing;
+        const sure = confidence(item);
+        const done = agreed.has(item.id);
+        return {
+          ...rowOf(pairing, at + 1),
+          in: done
+            ? ["agreed"]
+            : [
+                this.mine.has(item.id) ? "" : "open",
+                review && sure === Confidence.Unsure ? "unsure" : "",
+              ],
+          chip: done ? AGREED : review ? sureChip(item, "span") : "",
+          end: this.mine.has(item.id) ? CHECK : "",
+        };
+      }),
+    });
   }
 
   private card(pairing: Pairing): string {
@@ -1307,32 +1759,41 @@ export class Ballot {
         this.full.has(item.id),
         new Set(),
         pairing.line?.statement_id ?? null,
+        item.not_coded ? { coders: item.not_coded, on: vote?.choice === VoteChoice.Drop } : null,
       ) +
       own +
-      leftOut(item) +
       `</div>` +
-      `<label class="saylab" for="bl-say">Say why you voted as you did ` +
-      `(optional — you may skip it)</label>` +
-      `<input class="say" id="bl-say" type="text" placeholder="say why (optional)" ` +
-      `value="${esc(vote?.reason ?? "")}">`
+      (vote
+        ? `<label class="saylab" for="bl-say">Say why you voted as you did ` +
+          `(optional — you may skip it)</label>` +
+          `<input class="say" id="bl-say" type="text" placeholder="say why (optional)" ` +
+          `value="${esc(vote.reason ?? "")}">`
+        : "")
     );
   }
 
   /** The controls stay at the foot of the screen while the pairing scrolls. */
   private controls(pairing: Pairing): string {
     const dropped = this.mine.get(pairing.item.id)?.choice === VoteChoice.Drop ? " on" : "";
-    return (
+    const can = this.splits(pairing).length > 1;
+    const none = this.onAgreed() ? " disabled" : "";
+    const vote =
       stepBtn("‹ Back", `id="bl-prev"`, this.at === 0) +
-      `<button class="btn" id="bl-change" type="button">change&hellip;</button>` +
-      `<button class="btn${dropped}" id="bl-drop" type="button">drop</button>` +
-      stepBtn(this.last() ? "Done" : "Next ›", `id="bl-next"`, false)
+      `<button class="btn" id="bl-change" type="button"${none}>change&hellip;</button>` +
+      `<button class="btn${dropped}" id="bl-drop" type="button"${none}>drop</button>` +
+      stepBtn(this.last() ? "Done" : "Next ›", `id="bl-next"`, false);
+    if (!this.review) return vote;
+    return (
+      `<div class="bl-bar2">` +
+      `<button class="btn" id="bl-join" type="button">join&hellip;</button>` +
+      `<button class="btn" id="bl-split" type="button"${can ? "" : " disabled"}>split&hellip;</button>` +
+      `</div><div class="bl-bar1">${vote}</div>`
     );
   }
 
-  /** The last screen of the ballot: nothing is left unvoted after this one. */
+  /** Every item has a vote: Next becomes Done. */
   private last(): boolean {
-    const id = this.pairing()?.item.id;
-    return this.pairings.every((one) => one.item.id === id || this.mine.has(one.item.id));
+    return !this.onAgreed() && this.pairings.every((one) => this.mine.has(one.item.id));
   }
 
   private onTap(clicked: Event): void {
@@ -1345,25 +1806,25 @@ export class Ballot {
     if (target.closest(".pv-words.clip")) {
       this.full.add(item.id);
       this.render();
-    } else if (opinion) {
+    } else if (this.onAgreed() && (opinion || target.closest("[data-out], #bl-drop, #bl-change"))) return;
+    else if (opinion) {
       const picked = pairOpinions(pairing)[Number(opinion.dataset.opinion)];
       void this.vote(VoteChoice.Opinion, { coding_id: picked.codings[0] });
-    } else if (target.closest("#bl-drop")) void this.vote(VoteChoice.Drop, null);
+    } else if (target.closest("[data-out]") || target.closest("#bl-drop")) void this.vote(VoteChoice.Drop, null);
     else if (target.closest("#bl-change")) this.change(item);
-    else if (target.closest("#bl-prev") && this.at > 0) this.step(this.at - 1);
+    else if (target.closest("#bl-join")) this.offer(pairing);
+    else if (target.closest("#bl-split")) this.choices(pairing);
+    else if (target.closest("#bl-prev") && this.at > 0)
+      this.step(this.onAgreed() ? Math.min(this.from, this.pairings.length - 1) : this.at - 1);
     else if (target.closest("#bl-next")) this.next();
   }
 
   private step(at: number): void {
+    if (!this.onAgreed()) this.from = this.at;
     this.at = at;
+    this.context.drop();
     this.render();
     this.handlers.onMoved();
-  }
-
-  private onDot(clicked: Event): void {
-    const dot = (clicked.target as Element).closest<HTMLElement>("[data-item]");
-    if (!dot || !this.live) return;
-    this.step(this.pairings.findIndex((one) => one.item.id === Number(dot.dataset.item)));
   }
 
   private reason(): string | null {
@@ -1406,15 +1867,128 @@ export class Ballot {
     this.mine.set(item.id, await api.castVote(item.id, vote.choice, vote.value, reason || null));
   }
 
-  /** The next pairing still open, from here on and then from the top; when
-   * every one has a vote the ballot is finished. */
+  /** Next steps to the next open item; on the last one it is Done, which
+   * opens the list: with the ballot finished, saying so. */
   private next(): void {
-    const found = this.unvoted(this.at + 1);
-    if (found < 0) {
-      this.handlers.onDone();
+    if (this.last()) {
+      this.showList("all", "Your vote is in. You can change any choice until the meeting.");
       return;
     }
-    this.step(found);
+    const here = this.onAgreed() ? this.from : this.at;
+    const found = this.unvoted(here + 1);
+    this.step(found < 0 ? Math.min(here + 1, this.pairings.length - 1) : found);
+  }
+
+  /** Patrick opens the vote: the ballot is the coders' from here on, and his
+   * screen comes back as theirs, on the ballot item it was on. */
+  private async openVote(): Promise<void> {
+    tap(Feature.AgendaOpenVote);
+    this.list.drop();
+    const here = this.onAgreed() ? this.pairings[this.from] : this.pairing();
+    await api.openVote(this.cutId);
+    toast("The vote is open");
+    await this.open(this.cutId, here?.item.id ?? null);
+  }
+
+  /** The other pairings of the same kind to join with, under a search that
+   * hides and shows the rows in place as he types; the field is not focused,
+   * so a phone keeps its keyboard down until he taps it (R-0974). */
+  private offer(pairing: Pairing): void {
+    const list = joinList(pairing, this.all());
+    const heads = isStructure(pairing.item.item_kind) ? { ...HEADS, [Section.All]: "All" } : HEADS;
+    const top = el(
+      "div",
+      "pv-jtop",
+      `<div class="cf-t">Join with which pairing?</div>` +
+        `<div class="fs-search"><input type="search" placeholder="Search words, people or a year" ` +
+        `aria-label="Search the pairings"></div>`,
+    );
+    const body = el(
+      "div",
+      "pv-join",
+      Object.values(Section)
+        .filter((section) => list[section].length)
+        .map(
+          (section) =>
+            `<div data-section="${section}"><div class="pv-label">${esc(heads[section])}</div>` +
+            `${list[section].map(joinRow).join("")}</div>`,
+        )
+        .join("") + `<div class="none" hidden>nothing matches</div>`,
+    );
+    const input = top.querySelector("input")!;
+    const shown = (within: Element) => within.querySelector("[data-find]:not([hidden])") !== null;
+    input.addEventListener("input", () => {
+      if (!input.dataset.searched) tap(Feature.PairingJoinSearch);
+      input.dataset.searched = "1";
+      for (const row of body.querySelectorAll<HTMLElement>("[data-find]"))
+        row.hidden = !matches(row.dataset.find!, input.value);
+      for (const section of body.querySelectorAll<HTMLElement>("[data-section]"))
+        section.hidden = !shown(section);
+      body.querySelector<HTMLElement>(".none")!.hidden = shown(body);
+    });
+    this.sheet.sheet.classList.remove("pv-split");
+    this.sheet.show(body, top);
+  }
+
+  /** The rows the split list offers: every entry of every box, each with every
+   * coder's entry it stands for. */
+  private splits(pairing: Pairing): string[][] {
+    return pairOpinions(pairing).flatMap((one) => one.twins.map((twins) => twins.map(entryKey)));
+  }
+
+  /** Every entry of the pairing on screen, by name, under its opinion when
+   * there are several; the one tapped goes out into a pairing of its own
+   * (R-0970, R-0980). */
+  private choices(pairing: Pairing): void {
+    const boxes = pairOpinions(pairing).map((one, index) => ({ one, index }));
+    const grouped = boxes.length > 1;
+    const rows = boxes
+      .map(
+        ({ one, index }) =>
+          (grouped ? `<div class="pv-label">opinion ${index + 1}</div>` : "") +
+          one.entries
+            .map(
+              (entry, at) =>
+                `<button class="pv-row" type="button" data-split="${esc(one.twins[at].map(entryKey).join(" "))}">` +
+                `<span class="rtitle">${esc(entry.who)}</span>` +
+                `<span class="rsub">${grouped ? "" : `opinion ${index + 1} · `}${esc(entry.kind)}</span></button>`,
+            )
+            .join(""),
+      )
+      .join("");
+    const of = grouped ? "" : ` of opinion ${boxes[0].index + 1}`;
+    tap(Feature.PairingSplitList);
+    this.sheet.sheet.classList.add("pv-split");
+    this.sheet.show(`<div class="cf-t">Take which entry out${of}?</div>${rows}`);
+  }
+
+  private async split(keys: string[]): Promise<void> {
+    const pairing = this.pairing()!;
+    this.sheet.close();
+    const picked = entries(pairing).filter((one) => keys.includes(entryKey(one)));
+    tap(Feature.PairingSplitPick);
+    await api.split(this.cutId, picked);
+    await this.reread(pairing.item.id);
+  }
+
+  private async join(otherId: number, from: Section): Promise<void> {
+    const pairing = this.pairing()!;
+    const other = this.all().find((one) => one.item.id === otherId)!;
+    tap(from === Section.Near ? Feature.PairingJoinNear : Feature.PairingJoinAll);
+    this.sheet.close();
+    await api.join(pairing.item.id, [...entries(pairing), ...entries(other)]);
+    await this.reread(pairing.item.id);
+  }
+
+  /** After a join or a split the server has set each changed pairing agreed
+   * or disputed again and cleared his votes on it, so the items and votes are
+   * read again; the screen stays on `stay`, or on the first item when the
+   * pairing it was on is gone or is agreed and off the ballot (R-0980). */
+  private async reread(stay: number): Promise<void> {
+    const [items, votes] = await Promise.all([api.items(this.cutId), api.votes(this.cutId)]);
+    this.place(items);
+    this.mine = new Map(votes.map((vote) => [vote.review_item_id, vote]));
+    this.step(Math.max(this.all().findIndex((one) => one.item.id === stay), 0));
   }
 
   /** The family one version was written on, which the editor of a person or a
@@ -1494,5 +2068,9 @@ export class Ballot {
     this.live = false;
     this.sheet.close();
     this.context.drop();
+    this.list.drop();
+    this.how.drop();
+    this.chip.remove();
+    this.help.remove();
   }
 }
