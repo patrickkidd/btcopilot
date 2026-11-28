@@ -1,10 +1,11 @@
 import { expect, test, type Page } from "./fixtures";
 import { need, sandboxOnly } from "./sandbox";
 
-// The meeting's agreement wire on its own: a tap on any dot, the journey the
-// list takes to that dot's card, the band held at the top while the list
-// scrolls under it, and the colours the dots are drawn in. Nothing here
-// chooses, votes or ratifies, so the walk leaves the fixture as it found it.
+// The meeting's numbered list on its own, which takes the place of the
+// agreement wire: a tap on any row, the journey the page takes to that row's
+// card, and the figures held at the top while the page scrolls under them.
+// Nothing here chooses, votes or ratifies, so the walk leaves the fixture as
+// it found it.
 
 /** Open the meeting on the cut that is on the table, the way the table walk
  * reaches it. */
@@ -25,42 +26,53 @@ async function meeting(page: Page): Promise<void> {
     await page.waitForTimeout(1500);
   }
   await expect(page.locator("#meeting-screen")).toBeVisible();
-  await expect(page.locator("#meeting-view [data-item]").first()).toBeAttached();
+  await expect(page.locator('#meeting-key [data-list="all"]')).toBeVisible();
 }
 
-const dots = (page: Page) => page.locator("#meeting-view [data-item]");
+const list = (page: Page) => page.locator(".bl-list");
 
-/** The ids of the dots, in the order they sit on the wire. */
-const dotIds = (page: Page) =>
-  dots(page).evaluateAll((all) => all.map((d) => Number((d as HTMLElement).dataset.item)));
+/** Open the numbered list from the figure under the title. */
+async function opened(page: Page): Promise<void> {
+  await page.locator('#meeting-key [data-list="all"]').click();
+  await expect(list(page)).toBeVisible();
+  await page.waitForTimeout(400);
+}
+
+/** The ids of the list's rows, in the order the list shows them. */
+const rowIds = (page: Page) =>
+  list(page)
+    .locator("[data-go]")
+    .evaluateAll((all) => all.map((d) => Number((d as HTMLElement).dataset.go)));
 
 test.describe(() => {
   sandboxOnly("table");
   test.describe.configure({ timeout: 300_000 });
 
-  // R-0320
-  test("every dot on the meeting's wire answers a tap", async ({ page }) => {
+  // R-0320, R-0981
+  test("every row of the meeting's list answers a tap, putting the room on that item", async ({ page }) => {
     await meeting(page);
-    const ids = await dotIds(page);
+    await opened(page);
+    const ids = await rowIds(page);
     expect(ids.length).toBeGreaterThan(1);
     const silent: number[] = [];
     for (const id of ids) {
-      const toasts = await page.locator(".toast").count();
-      await page.locator(`#meeting-view [data-item="${id}"]`).click({ force: true });
+      const number = await list(page).locator(`[data-go="${id}"] .pv-jy`).textContent();
+      await list(page).locator(`[data-go="${id}"]`).click();
       await page.waitForTimeout(500);
-      // the room is now on it, or the app says why it cannot be
-      const on = await page.locator(`#meeting-view .d-on[data-item="${id}"]`).count();
-      const told = (await page.locator(".toast").count()) > toasts;
-      if (!on && !told) silent.push(id);
+      // the list is put away and the figure names the item the room is on
+      const on = await page.locator('#meeting-key [data-list="all"]').textContent();
+      if ((await list(page).count()) || on !== `item ${number} ▾`) silent.push(id);
+      await opened(page);
     }
     expect(silent).toEqual([]);
   });
 
-  // R-0338
-  test("a tapped dot takes the list to its card on a visible journey", async ({ page }) => {
+  // R-0338, R-0981
+  test("a tapped row takes the page to its card on a visible journey", async ({ page }) => {
     await meeting(page);
-    const ids = await dotIds(page);
-    // the dot furthest along whose card is in the list
+    await opened(page);
+    const ids = await rowIds(page);
+    // the row furthest along whose card is on the page
     const listed = await page
       .locator("#meeting-body [data-item]")
       .evaluateAll((all) => all.map((n) => Number((n as HTMLElement).dataset.item)));
@@ -70,9 +82,9 @@ test.describe(() => {
       const scroller = document.querySelector("#meeting-screen .mscroll") as HTMLElement;
       scroller.scrollTop = 0;
       await new Promise((r) => requestAnimationFrame(r));
-      const dot = document.querySelector(`#meeting-view [data-item="${item}"]`)!;
+      const row = document.querySelector(`.bl-list [data-go="${item}"]`)!;
       const seen: number[] = [];
-      dot.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      row.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       const until = performance.now() + 800;
       while (performance.now() < until) {
         seen.push(Math.round(scroller.scrollTop));
@@ -94,8 +106,8 @@ test.describe(() => {
     expect(gap).toBeLessThanOrEqual(24);
   });
 
-  // R-0340
-  test("the wire, its legend and the sort stay at the top while the title scrolls away", async ({
+  // R-0340, R-0981
+  test("the figures that open the list stay at the top while the title scrolls away", async ({
     page,
   }) => {
     await meeting(page);
@@ -111,9 +123,8 @@ test.describe(() => {
         band: band.getBoundingClientRect().top - top,
         head: document.getElementById("meeting-stats")!.getBoundingClientRect().bottom - top,
         beneath: first.getBoundingClientRect().top < band.getBoundingClientRect().bottom,
-        held: ["meeting-view", "meeting-key", "meeting-sort"].every((id) =>
-          band.contains(document.getElementById(id)),
-        ),
+        held: band.contains(document.querySelector('#meeting-key [data-list="all"]')),
+        dots: document.querySelectorAll("#meeting-screen circle").length,
       };
     });
     expect(at.scrolled).toBeGreaterThan(100);
@@ -121,32 +132,6 @@ test.describe(() => {
     expect(at.head).toBeLessThanOrEqual(1);
     expect(at.beneath).toBe(true);
     expect(at.held).toBe(true);
-  });
-
-  // R-0278
-  test("the meeting's wire draws agreed dots teal and disputed ones amber", async ({ page }) => {
-    await meeting(page);
-    const look = await page.evaluate(() => {
-      const probe = (value: string) => {
-        const span = document.createElement("span");
-        span.style.color = value;
-        document.body.append(span);
-        const out = getComputedStyle(span).color;
-        span.remove();
-        return out;
-      };
-      const fills = (cls: string) =>
-        [...document.querySelectorAll(`#meeting-view .${cls}`)].map((d) => getComputedStyle(d).fill);
-      return {
-        teal: probe("var(--data)"),
-        amber: probe("var(--ask)"),
-        agreed: fills("d-ok"),
-        disputed: fills("d-no"),
-      };
-    });
-    expect(look.agreed.length).toBeGreaterThan(0);
-    expect(look.disputed.length).toBeGreaterThan(0);
-    expect(new Set(look.agreed)).toEqual(new Set([look.teal]));
-    expect(new Set(look.disputed)).toEqual(new Set([look.amber]));
+    expect(at.dots).toBe(0);
   });
 });

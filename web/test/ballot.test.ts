@@ -927,6 +927,16 @@ describe("the ballot without the dots", () => {
     expect(ballot([told], true).board.chip.innerHTML).toContain('class="bl-why"');
   });
 
+  // R-0972, R-0980
+  it("marks unsure with one mark wherever it shows: the item's chip, the figure under the title and the list's filter", () => {
+    const told = split2(88, { pairing_confidence: Confidence.Unsure } as Partial<BallotItem>);
+    const { board, screen, opened } = ballot([told], true);
+    expect(board.chip.innerHTML).toContain('<span class="tok mark c-unsure">unsure</span>');
+    expect(screen.caption.innerHTML).toContain('class="tok bl-fig mark c-unsure" type="button" data-list="unsure">1 unsure');
+    board.showList("all");
+    expect(opened[0].rows[0].chip).toBe('<span class="tok mark c-unsure">unsure</span>');
+  });
+
   // R-0970, R-0980
   it("lists every entry of the pairing for split…, and takes out only the one tapped, then reads the ballot again", async () => {
     const mother = (coding: number, id: number, name: string): Opinion =>

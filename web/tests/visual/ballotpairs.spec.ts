@@ -588,6 +588,14 @@ test.describe("Patrick's ballot before the vote opens", () => {
     // how sure the model was, in the title row; a tap shows its reason, which < puts away
     const why = page.locator(".titlerow .bl-why");
     await expect(why).toHaveText("unsure");
+    // the item's unsure is the colour of the "1 unsure" figure, in light and in dark
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const paint = async (one: ReturnType<Page["locator"]>) =>
+        one.evaluate((n) => [getComputedStyle(n).color, getComputedStyle(n).borderColor]);
+      expect(await paint(why.locator(".tok"))).toEqual(await paint(caption(page).getByText("1 unsure")));
+    }
+    await page.emulateMedia({ colorScheme: "light" });
     await expect(page.locator("#ballot-body")).not.toContainText(ITEMS[0].pairing_reason);
     await why.click();
     await expect(page.locator(".notes-card")).toContainText(ITEMS[0].pairing_reason);
