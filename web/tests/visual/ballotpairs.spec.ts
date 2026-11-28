@@ -1,14 +1,14 @@
 import { expect, test, type Page, type Route } from "./fixtures";
 import { shell, stateFor, username } from "./setup";
 
-/** The vote by pairing and Patrick's look over the pairings, on the app's own
- * page with the review answered from fixtures: one pairing per screen, the
- * opinions without names, a pick and a drop that both un-tap, and before the
- * vote opens, joins and splits on the same card; every card of a pairing shows
- * the same places, accented in every card where the opinions disagree, and
- * identical cards are one; on the look every opinion is one box picked whole,
- * one entry taken out from the split list (R-0963, R-0965, R-0966, R-0967,
- * R-0970). */
+/** The ballot, on the app's own page with the review answered from fixtures:
+ * one pairing per screen, stepped with Back and Next and reached through the
+ * count and its numbered list; the opinions without names, a pick and a drop
+ * that both un-tap, LEFT OUT as the drop choice, How to vote; before the vote
+ * opens, Patrick checks the pairings on the same screen with join… and
+ * split…, the model's chip and the agreed filter, none of which a coder ever
+ * sees (R-0965, R-0966, R-0967, R-0970, R-0980, R-0981, R-0982, R-0983,
+ * R-0985). */
 
 const CUT = 2;
 /** A line of the cut, its number counted among the cut's own lines (R-0974). */
@@ -238,39 +238,6 @@ async function samePlaces(page: Page): Promise<void> {
     expect(one.lit).toEqual(places.find((other) => other.kind === one.kind)!.lit);
 }
 
-/** How sure each pairing is reads the same on its dot, its chip and, for an
- * unsure one, the strip's badge, in light and in dark, three colours apart
- * (R-0972). */
-async function agree(page: Page): Promise<void> {
-  for (const theme of ["light", "dark"]) {
-    await page.evaluate((one) => document.documentElement.setAttribute("data-theme", one), theme);
-    const seen = await page.evaluate(() => {
-      const paint = (one: Element) => getComputedStyle(one);
-      const chip = document.querySelector("#ballot-screen .pv-ask .tok")!;
-      const badge = [...document.querySelectorAll("#ballot-screen .caption .tok")].find((one) =>
-        one.textContent!.endsWith("unsure"),
-      )!;
-      const dots = [...document.querySelectorAll("#ballot-screen circle.mark")];
-      const fill = (state: string) => [...new Set(dots.filter((one) => one.classList.contains(state)).map((one) => paint(one).fill))];
-      return {
-        chip: [paint(chip).color, paint(chip).borderColor],
-        badge: [paint(badge).color, paint(badge).borderColor],
-        now: paint(document.querySelector("#ballot-screen circle.d-on")!).fill,
-        unsure: fill("c-unsure"),
-        likely: fill("c-likely"),
-        sure: fill("c-sure"),
-      };
-    });
-    expect(seen.chip).toEqual(seen.badge);
-    expect(seen.now).toBe(seen.chip[1]);
-    expect(seen.unsure).toEqual([seen.chip[1]]);
-    expect(seen.likely).toHaveLength(1);
-    expect(seen.sure).toHaveLength(1);
-    expect(new Set([...seen.unsure, ...seen.likely, ...seen.sure]).size).toBe(3);
-  }
-  await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
-}
-
 /** Scrolled to its end, the pairing's last line stands above the bar. */
 async function clear(page: Page): Promise<void> {
   const gap = await page.evaluate(() => {
@@ -285,89 +252,178 @@ async function clear(page: Page): Promise<void> {
 test.describe("the vote by pairing", () => {
   test.use({ storageState: stateFor("moves") });
 
-  // R-0965, R-0966, R-0967, R-0252
-  test("one pairing per screen, opinions without names, a pick and a drop that both un-tap", async ({ page }) => {
+  const list = (page: Page) => page.locator(".bl-list:not(.bl-how)");
+  const rows = (page: Page) => list(page).locator(".bl-row:not([hidden])");
+
+  // R-0981, R-0985, R-0965, R-0966, R-0967, R-0252
+  test("steps with Back and Next, reaches any item through the count and its numbered list, opinions without names", async ({ page }) => {
     const seen = errors(page);
-    const sent = await review(page, { ballot: "open" });
+    await review(page, { ballot: "open" });
     await page.goto(`/app/vote/${CUT}`);
-    await expect(page.locator("#title")).toContainText("ballot · 1 of 3");
-    await expect(page.locator("#ballot-view circle")).toHaveCount(3);
+    await expect(page.locator("#title")).toHaveText("Ballot");
+    await expect(caption(page)).toContainText("1 of 3 ▾");
     await expect(caption(page)).toContainText("3 open");
+    await expect(caption(page)).not.toContainText(/now|unsure/);
+    await expect(page.locator("#ballot-screen circle")).toHaveCount(0);
     // the conversation's order: the move, said first, then the stepfather, then the death
     await expect(page).toHaveURL(new RegExp(`/app/vote/${CUT}/41$`));
-    await expect(caption(page)).toContainText("now · 1994");
     const depth = await page.evaluate(() => history.length);
-    await page.locator("#ballot-view circle").nth(1).click();
-    await expect(page.locator("#title")).toContainText("ballot · 2 of 3");
+    await page.locator("#bl-next").click();
+    await expect(caption(page)).toContainText("2 of 3 ▾");
     // a step changes the pairing in the address in place, and a reload comes back to it
     await expect(page).toHaveURL(new RegExp(`/app/vote/${CUT}/42$`));
     expect(await page.evaluate(() => history.length)).toBe(depth);
     await leave(seen, () => page.reload());
-    await expect(page.locator("#title")).toContainText("ballot · 2 of 3");
+    await expect(caption(page)).toContainText("2 of 3 ▾");
     await expect(page.locator(".pv-tag").first()).toHaveText("person");
     // the name all agree on is plain; the gender they split on is accented in every card
-    await expect(page.locator(".pv-label")).toHaveCount(2);
     await expect(page.locator(".pv-l3 .chip.pv-diff")).toHaveText(["male", "female"]);
     await expect(page.locator(".pv-l2 .pv-diff")).toHaveCount(0);
     await samePlaces(page);
-    // a date given to the year and one given to the month, both estimates, read as the year
-    await page.locator("#ballot-view circle").nth(2).click();
-    await expect(caption(page)).toContainText("now · 2003");
-    await expect(page.locator(".pv-card")).not.toContainText(/Jan|Jun/);
-    await page.locator("#ballot-view circle").nth(0).click();
-    await expect(page.locator("#title")).toContainText("ballot · 1 of 3");
+    await page.locator("#bl-prev").click();
+    await expect(caption(page)).toContainText("1 of 3 ▾");
 
+    // the count opens the list: the cut's name, one numbered row per item, this one lit
+    await caption(page).getByText("1 of 3 ▾").click();
+    await expect(list(page)).toBeVisible();
+    await expect(list(page).locator(".bl-head")).toHaveText("A Sleep Problem");
+    await expect(rows(page).locator(".pv-jy")).toHaveText(["1", "2", "3"]);
+    await expect(list(page).locator(".bl-row.on .pv-jy")).toHaveText("1");
+    // the search is not focused, so a phone's keyboard stays down
+    expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("INPUT");
+    await list(page).locator("input[type=search]").fill("2003");
+    await expect(rows(page)).toHaveCount(1);
+    await list(page).locator("input[type=search]").fill("stepfather");
+    await expect(list(page).locator(".none")).toBeVisible();
+    await list(page).locator("input[type=search]").fill("");
+    await rows(page).nth(2).click();
+    await expect(list(page)).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/app/vote/${CUT}/43$`));
+    await expect(caption(page)).toContainText("3 of 3 ▾");
+    // a date given to the year and one given to the month, both estimates, read as the year
+    await expect(page.locator(".pv-card")).not.toContainText(/Jan|Jun/);
+
+    await page.locator("#bl-prev").click();
+    await page.locator("#bl-prev").click();
     // the passage is cut to two lines; the rest is behind its (i)
     await expect(page.locator("#bl-quote.clip")).toBeVisible();
-    // two coders said the same thing: four versions read as three opinions
+    // two coders said the same thing: four versions read as three opinions, each box with its count
     await expect(page.locator(".pv-label")).toHaveText(["opinion 1", "opinion 2", "opinion 3"]);
-    await expect(page.locator(".pv-card")).not.toContainText(/coder 1|ballot1|coders? (said|wrote)|no sure date/);
+    await expect(page.locator(".pv-tag.pv-diff", { hasText: "2 events" })).toHaveCount(1);
+    await expect(page.locator(".pv-card")).not.toContainText(/coder 1|ballot1|coders? (said|wrote)|no sure date|separate/);
     await expect(page.locator(".pv-card")).toContainText("no date yet");
     await expect(page.locator(".pv-diff", { hasText: "Lou Reyes" })).toBeVisible();
-    // what a coder did not record keeps its place as an empty chip, accented with the place,
-    // on the shifts only: the noted event holds none of a shift's places
+    // what a coder did not record keeps its place as an empty chip, on the shifts only
     const noted = page.locator(".pv-entry", { has: page.locator(".pv-tag", { hasText: "noted" }) });
     await expect(noted).toHaveCount(1);
     await expect(noted).not.toContainText("recorded");
-    await expect(page.locator(".chip.pv-diff", { hasText: "no one recorded" })).toHaveCount(2);
-    await expect(page.locator(".chip.pv-diff", { hasText: "no anxiety recorded" })).toHaveCount(1);
-    await expect(page.locator(".chip.pv-diff", { hasText: "no relationship recorded" })).toHaveCount(2);
     await samePlaces(page);
     await holds(page);
     await clear(page);
+    // the bar's buttons are 44 pixels tall
+    for (const one of await page.locator("#ballot-bar button").all())
+      expect(Math.round((await one.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+    expect(seen).toEqual([]);
+    await page.screenshot({ path: test.info().outputPath("ballot.png") });
+  });
 
-    const opinion = page.locator(".opinion.pv").first();
+  // R-0981, R-0985, R-0965
+  test("a vote and taking it back, why asked only after a vote, and Done only once every item has one", async ({ page }) => {
+    const seen = errors(page);
+    const sent = await review(page, { ballot: "open" });
+    await page.goto(`/app/vote/${CUT}/41`);
+    await expect(page.locator("#bl-say")).toHaveCount(0);
+    const opinion = page.locator(".opinion.pv[data-opinion]").first();
     await opinion.click();
     await expect(opinion).toHaveClass(/ on/);
     await expect(caption(page)).toContainText("2 open");
-    await page.locator(".opinion.pv").first().click();
+    await expect(page.locator("#bl-say")).toBeVisible();
+    await page.locator(".opinion.pv[data-opinion]").first().click();
     await expect(page.locator(".opinion.pv.on")).toHaveCount(0);
     await expect(caption(page)).toContainText("3 open");
+    await expect(page.locator("#bl-say")).toHaveCount(0);
 
-    await page.locator("#bl-drop").click();
-    await expect(page.locator("#bl-drop")).toHaveClass(/ on/);
-    await page.locator("#bl-drop").click();
-    await expect(page.locator("#bl-drop")).not.toHaveClass(/ on/);
-
-    // a tap on the passage's words opens nothing in place (R-0975)
-    await page.locator("#bl-quote .qt").click();
-    await expect(page.locator("#bl-quote.clip")).toHaveCount(1);
-    await expect(page.locator(".ctx-card")).toHaveCount(0);
+    // a vote on every item: Next becomes Done, and Done opens the list saying the vote is in
+    for (const at of [1, 2, 3]) {
+      await expect(page.locator("#bl-next")).toHaveText("Next ›");
+      await page.locator(".opinion.pv[data-opinion]").first().click();
+      await expect(caption(page)).toContainText(`${3 - at} open`);
+      if (at < 3) await page.locator("#bl-next").click();
+    }
+    await expect(page.locator("#bl-next")).toHaveText("Done");
+    await page.locator("#bl-next").click();
+    await expect(list(page).locator(".bl-note")).toHaveText("Your vote is in. You can change any choice until the meeting.");
+    await expect(list(page).locator(".bl-check")).toHaveCount(3);
 
     const votes = sent.filter((one) => one.path.endsWith("/vote"));
-    expect(votes.map((one) => one.method)).toEqual(["PUT", "DELETE", "PUT", "DELETE"]);
+    expect(votes.map((one) => one.method)).toEqual(["PUT", "DELETE", "PUT", "PUT", "PUT"]);
     expect(votes[0].path).toBe("/items/41/vote");
     expect(votes[0].body).toMatchObject({ choice: "opinion" });
     expect(seen).toEqual([]);
-    await page.screenshot({ path: test.info().outputPath("pairing.png") });
   });
 
-  // R-0977, R-0975
+  // R-0982
+  test("LEFT OUT is an opinion of its own, and a tap on it is the drop choice, taken back either way", async ({ page }) => {
+    const seen = errors(page);
+    const sent = await review(page, { ballot: "open" });
+    await page.goto(`/app/vote/${CUT}/42`);
+    const out = page.locator(".opinion.pv-out");
+    await expect(page.locator(".pv-label").last()).toHaveText("opinion 3");
+    await expect(out.locator(".pv-tag")).toHaveText("left out");
+    await expect(out.locator(".chip")).toHaveText("1 coder");
+    await expect(page.locator("#ballot-body")).not.toContainText("left this out");
+    await out.click();
+    await expect(out).toHaveClass(/ on/);
+    await expect(page.locator("#bl-drop")).toHaveClass(/ on/);
+    await page.locator("#bl-drop").click();
+    await expect(out).not.toHaveClass(/ on/);
+    await expect(page.locator("#bl-drop")).not.toHaveClass(/ on/);
+    await page.locator("#bl-drop").click();
+    await expect(out).toHaveClass(/ on/);
+    await out.click();
+    await expect(page.locator("#bl-drop")).not.toHaveClass(/ on/);
+    const votes = sent.filter((one) => one.path.endsWith("/vote"));
+    expect(votes.map((one) => one.method)).toEqual(["PUT", "DELETE", "PUT", "DELETE"]);
+    expect(votes[0].body).toMatchObject({ choice: "drop" });
+    expect(seen).toEqual([]);
+  });
+
+  // R-0983
+  test("the ? opens How to vote, and < puts it or the list away before it leaves the ballot", async ({ page }) => {
+    const seen = errors(page);
+    await review(page, { ballot: "open" });
+    await page.goto(`/app/vote/${CUT}/41`);
+    const help = page.locator(".titlerow .bl-help");
+    const box = (await help.boundingBox())!;
+    expect([Math.round(box.width), Math.round(box.height)]).toEqual([44, 44]);
+    const icon = (await help.locator("svg").boundingBox())!;
+    expect([Math.round(icon.width), Math.round(icon.height)]).toEqual([24, 24]);
+    await help.click();
+    const how = page.locator(".bl-how");
+    await expect(how.locator(".bl-head")).toHaveText("How to vote");
+    await expect(how.locator(".bl-rule")).toHaveCount(7);
+    await expect(how).toContainText("Tap the box you agree with. Tap it again to take it back.");
+    await page.locator("#coding-back").click();
+    await expect(how).toHaveCount(0);
+    await expect(page.locator("#ballot-screen")).toBeVisible();
+    await caption(page).getByText("1 of 3 ▾").click();
+    await expect(list(page)).toBeVisible();
+    await page.locator("#coding-back").click();
+    await expect(list(page)).toHaveCount(0);
+    await expect(page.locator("#ballot-screen")).toBeVisible();
+    // with nothing open, < leaves the ballot, and the ? goes with it
+    await page.locator("#coding-back").click();
+    await expect(page.locator("#ballot-screen")).toBeHidden();
+    await expect(help).toBeHidden();
+    expect(seen).toEqual([]);
+  });
+
+  // R-0977, R-0975, R-0983
   test("an (i) on the passage and beside a box from another line opens the conversation there, only what was said", async ({ page }) => {
     const seen = errors(page);
     const sent = await review(page, { ballot: "open" });
     await page.goto(`/app/vote/${CUT}/41`);
-    await expect(page.locator("#title")).toContainText("ballot · 1 of 3");
+    await expect(caption(page)).toContainText("1 of 3 ▾");
     await placed(page);
     // no words at rest: "open in transcript" is gone and the (i)s carry none
     const body = page.locator("#ballot-body");
@@ -415,7 +471,7 @@ test.describe("the vote by pairing", () => {
     // the app's back arrow puts it away and stays on the pairing
     await page.locator("#coding-back").click();
     await expect(page.locator(".ctx-clip")).toHaveCount(0);
-    await expect(page.locator("#title")).toContainText("ballot · 1 of 3");
+    await expect(caption(page)).toContainText("1 of 3 ▾");
     await mark(55).click();
     await expect(card.locator(".ab-span")).toHaveText("line 6 of 11");
     await expect(card.locator(".ctx-box")).toContainText("Stress at the new house");
@@ -519,6 +575,71 @@ test.describe("Patrick's ballot before the vote opens", () => {
 
   test.beforeEach(() => roles("admin"));
   test.afterEach(() => roles("subscriber"));
+
+  // R-0980, R-0963, R-0972, R-0974
+  test("before the vote opens, Patrick checks the pairings on the ballot: join… and split…, the model's chip and reason, the unsure and agreed filters", async ({ page }) => {
+    const seen = errors(page);
+    const state = { ballot: "built" };
+    const sent = await review(page, state);
+    await page.goto(`/app/vote/${CUT}/41`);
+    await expect(page.locator("#bl-join")).toBeVisible();
+    await expect(page.locator("#bl-split")).toBeVisible();
+    await expect(caption(page)).toContainText("1 unsure");
+    // how sure the model was, in the title row; a tap shows its reason, which < puts away
+    const why = page.locator(".titlerow .bl-why");
+    await expect(why).toHaveText("unsure");
+    await expect(page.locator("#ballot-body")).not.toContainText(ITEMS[0].pairing_reason);
+    await why.click();
+    await expect(page.locator(".notes-card")).toContainText(ITEMS[0].pairing_reason);
+    await page.locator("#coding-back").click();
+    await expect(page.locator(".notes-card")).toHaveCount(0);
+
+    // the list: the unsure and agreed filters, "open the vote to the coders" at its top
+    await caption(page).getByText("1 unsure").click();
+    const list = page.locator(".bl-list:not(.bl-how)");
+    await expect(list.locator("[data-filter]")).toHaveText(["all", "open", "unsure", "agreed"]);
+    await expect(list.locator(".bl-row:not([hidden])")).toHaveCount(1);
+    await expect(list.locator(".bl-foot")).toHaveText("open the vote to the coders");
+    await page.locator("#coding-back").click();
+
+    // join… opens the join list; split… lists the entries and takes the one tapped out
+    await page.locator("#bl-join").click();
+    await expect(page.locator(".pv-jtop")).toContainText("Join with which pairing?");
+    await page.locator(".fs-scrim").click();
+    await page.locator("#bl-split").click();
+    await expect(page.locator("[data-split]").first()).toBeVisible();
+    await page.locator("[data-split]").first().click();
+    await expect.poll(() => sent.some((one) => one.method === "POST" && one.path === "/items")).toBe(true);
+    // he stays on the item he was on
+    await expect(page).toHaveURL(new RegExp(`/app/vote/${CUT}/41$`));
+
+    // his own vote, then the vote opened from the list: the ballot is the coders' from here on
+    await page.locator(".opinion.pv[data-opinion]").first().click();
+    await expect(page.locator(".opinion.pv.on")).toHaveCount(1);
+    await caption(page).getByText("1 of 3 ▾").click();
+    await list.locator(".bl-foot").click();
+    await expect.poll(() => sent.some((one) => one.method === "PATCH" && one.path === `/cuts/${CUT}`)).toBe(true);
+    await expect(page.locator("#bl-join")).toHaveCount(0);
+    await expect(page.locator(".titlerow .bl-why")).toHaveCount(0);
+    expect(seen).toEqual([]);
+    await page.screenshot({ path: test.info().outputPath("check.png") });
+  });
+
+  // R-0980, R-0254
+  test("once the vote is open, the admin's ballot draws none of the admin's marks", async ({ page }) => {
+    const seen = errors(page);
+    await review(page, { ballot: "open" });
+    await page.goto(`/app/vote/${CUT}/41`);
+    await expect(caption(page)).toContainText("1 of 3 ▾");
+    await expect(page.locator("#bl-join, #bl-split, .titlerow .bl-why")).toHaveCount(0);
+    await expect(caption(page)).not.toContainText("unsure");
+    await expect(page.locator("#ballot-screen")).not.toContainText(ITEMS[0].pairing_reason);
+    await caption(page).getByText("1 of 3 ▾").click();
+    const list = page.locator(".bl-list:not(.bl-how)");
+    await expect(list.locator("[data-filter]")).toHaveText(["all", "open"]);
+    await expect(list.locator(".bl-foot, .tok.mark")).toHaveCount(0);
+    expect(seen).toEqual([]);
+  });
 
   // R-0963
   test("the home-screen card never covers the bar's buttons on the ballot before or after the vote opens", async ({ page }) => {
