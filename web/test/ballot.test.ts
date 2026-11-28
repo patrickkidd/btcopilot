@@ -10,6 +10,7 @@ vi.mock("../src/api", async (real) => ({
     reason,
   })),
   split: vi.fn(async () => ({ items: [], deleted: [] })),
+  openVote: vi.fn(),
   items: vi.fn(async () => []),
   votes: vi.fn(async () => []),
 }));
@@ -954,6 +955,16 @@ describe("the ballot without the dots", () => {
     expect(api.split).toHaveBeenCalledWith(7, [{ coding_id: 1, item_id: 3 }]);
     expect(api.items).toHaveBeenCalledWith(7);
     expect(api.votes).toHaveBeenCalledWith(7);
+  });
+
+  // R-0980
+  it("shows the sentence the fixed check refused the opening of the vote with, at the top of the list", async () => {
+    const said = "Pairing 12 holds an entry that is also in pairing 14";
+    vi.mocked(api.openVote).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/7", said));
+    const { board, opened } = ballot([split2(52)], true);
+    await board.openVote();
+    expect(opened.at(-1)!.note).toBe(said);
+    expect(board.review).toBe(true);
   });
 
   // R-0980

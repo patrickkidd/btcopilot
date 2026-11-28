@@ -1883,9 +1883,17 @@ export class Ballot {
    * screen comes back as theirs, on the ballot item it was on. */
   private async openVote(): Promise<void> {
     tap(Feature.AgendaOpenVote);
-    this.list.drop();
     const here = this.onAgreed() ? this.pairings[this.from] : this.pairing();
-    await api.openVote(this.cutId);
+    try {
+      await api.openVote(this.cutId);
+    } catch (error) {
+      // the fixed check refuses a ballot it finds unsound and says why, which
+      // he reads at the top of the list he opened the vote from
+      if (!(error instanceof api.Failed && error.status === 400)) throw error;
+      this.showList("all", error.said);
+      return;
+    }
+    this.list.drop();
     toast("The vote is open");
     await this.open(this.cutId, here?.item.id ?? null);
   }
