@@ -1493,7 +1493,10 @@ export function rowOf(
   kept: number | null = null,
 ): Omit<ListRow, "in" | "chip" | "end"> {
   const boxes = pairOpinions(pairing);
-  const first = (boxes.find((one) => one.codings.includes(kept ?? -1)) ?? boxes[0])?.entries[0];
+  const box = boxes.find((one) => one.codings.includes(kept ?? -1));
+  // a box stands for every coder who wrote the same thing, each in their own
+  // words: the row reads the kept coder's
+  const first = box ? (box.twins[0]?.find((one) => one.coding_id === kept) ?? box.entries[0]) : boxes[0]?.entries[0];
   const structure = isStructure(pairing.item.item_kind);
   return {
     id: pairing.item.id,

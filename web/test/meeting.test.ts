@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as api from "../src/api";
-import { quote, type ListFill } from "../src/ballot";
+import { pairOpinions, quote, toPairing, type ListFill } from "../src/ballot";
 import { Meeting, choiceOf, markOf, seated, type Side } from "../src/meeting";
 import {
   Decision,
@@ -205,6 +205,17 @@ describe("the meeting's list", () => {
     expect(meeting.body.innerHTML).not.toContain("May 1, 1990 · moved</span>");
     meeting.showList("all");
     expect(opened[0].rows.find((row) => row.id === 1)!.title).toBe("left");
+  });
+
+  // R-0986
+  it("names a kept item's list row in the kept coder's own words when another coder wrote the same version", () => {
+    const same = told(4, ItemStatus.Decided, ["Blowout with friend", "Conflict with friend"], 1998);
+    for (const one of same.opinions) one.item.anxiety = "up";
+    const kept = { ...same, kept_coding_id: 41 };
+    expect(pairOpinions(toPairing(kept, new Map()))).toHaveLength(1);
+    const { meeting, opened } = room([kept, ...items()]);
+    meeting.showList("all");
+    expect(opened[0].rows.find((row) => row.id === 4)!.title).toBe("Conflict with friend");
   });
 
   // R-0986
