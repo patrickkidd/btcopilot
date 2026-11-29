@@ -15,7 +15,7 @@ parents until their own decision gives them.
 
 from btcopilot.review import adapter
 from btcopilot.review.models import Item
-from btcopilot.schema import ItemKind
+from btcopilot.schema import EventKind, ItemKind
 
 LINKS = {
     ItemKind.Person: {"parents": ItemKind.PairBond},
@@ -29,6 +29,7 @@ LINKS = {
     },
 }
 LISTS = ("relationshipTargets", "relationshipTriangles")
+COUPLES = {kind.value for kind in EventKind if kind.isCouple()}
 COLLECTION = {
     ItemKind.Person: "people",
     ItemKind.PairBond: "pair_bonds",
@@ -94,6 +95,28 @@ class GroundTruth:
             )
         return int(item.item_id)
 
+    def couple(self, coding_id: int, person, spouse):
+        """A couple event stands on its two people's pair-bond, which goes in
+        as a stand-in when nobody has decided it yet."""
+        pair = {str(person), str(spouse)}
+        bond = next(
+            (
+                item
+                for (kind, coding, _), item in self.holder.items()
+                if kind is ItemKind.PairBond
+                and coding == str(coding_id)
+                and any(
+                    o["coding_id"] == coding_id
+                    and {str(o["item"].get("person_a")), str(o["item"].get("person_b"))}
+                    == pair
+                    for o in item.opinions
+                )
+            ),
+            None,
+        )
+        if bond is not None:
+            self.number(bond)
+
     def link(self, kind: ItemKind, coding_id: int, value) -> int | None:
         if value is None:
             return None
@@ -122,6 +145,8 @@ class GroundTruth:
                 written[field] = [one for one in found if one is not None]
             else:
                 written[field] = self.link(to, coding_id, said)
+        if kind is ItemKind.Event and value.get("kind") in COUPLES:
+            self.couple(coding_id, value.get("person"), value.get("spouse"))
         there = self.find(kind, number) or {}
         stale = (set(there) | self.fields.get((kind, number), set())) - {"id"}
         for field in stale - set(written):

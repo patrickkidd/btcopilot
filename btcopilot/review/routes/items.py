@@ -258,9 +258,16 @@ def item_patch(item_id: int):
     except ValueError:
         raise ValueError("a decision is keep, change, unresolved or reopen")
 
+    given = body.get("value")
+    # Written first: every write into the ground truth diagram commits, so the
+    # item says nothing of this decision until its own write has gone in, and
+    # a refused one leaves it as it was [Oracle: R-0986].
+    if choice is Decision.Reopen:
+        item.decision_change_id = None
+    elif choice is not Decision.Unresolved:
+        decision.write(item, decision.values_of(item, given), user)
     item.status = DECISION_STATUS[choice]
     item.user_id = None if choice is Decision.Reopen else user.id
-    given = body.get("value")
     # Only keeping a coder's version says whose version it is; writing one out,
     # leaving it unresolved or reopening it leaves nothing lit (R-0339).
     item.kept_coding_id = (
@@ -268,12 +275,6 @@ def item_patch(item_id: int):
         if choice is Decision.Keep and isinstance(given, dict)
         else None
     )
-
-    if choice is Decision.Reopen:
-        item.decision_change_id = None
-    elif choice is not Decision.Unresolved:
-        change = decision.write(item, decision.values_of(item, given), user)
-        item.decision_change_id = change.id
 
     db.session.commit()
     return jsonify(payload(item, True))

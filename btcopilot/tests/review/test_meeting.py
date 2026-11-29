@@ -656,3 +656,98 @@ def test_a_later_cut_writes_into_the_same_ground_truth_diagram(
     assert db.session.get(Diagram, case.id).ground_truth_diagram_id == truth
     names = [p["name"] for p in ground_truth(case.id)["people"]]
     assert names.count("Ann") == 2
+
+
+def test_a_refused_first_keep_leaves_the_item_open(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    a = coded(test_user, cut, {"people": [person(1, "Ann")], "events": [shift(10, 1, "a")]})
+    b = coded(
+        test_user_2,
+        cut,
+        {"people": [person(1, "Ann")], "events": [dict(shift(10, 1, "a"), symptom=None)]},
+    )
+    open_vote(patrick, cut)
+    item = pairing_of(cut, ItemKind.Event)
+
+    refused = patrick.patch(
+        f"/review/items/{item.id}",
+        json={"choice": "keep", "value": {"coding_id": b.id}},
+    )
+    assert refused.status_code == 400
+    db.session.expire_all()
+    row = db.session.get(Item, item.id)
+    assert (row.status, row.kept_coding_id, row.item_id) == (
+        ReviewStatus.Disputed,
+        None,
+        None,
+    )
+    keep(patrick, item, a)
+    assert db.session.get(Item, item.id).status is ReviewStatus.Decided
+
+
+def couples(user, cut, first: int, day: str, married):
+    """Ann and Bo's marriage, separation and bonding, in a coder's own numbers,
+    the coders apart on the day and on whether they married."""
+    ann, bo, bond = first, first + 1, first + 2
+    return coded(
+        user,
+        cut,
+        {
+            "people": [person(ann, "Ann"), dict(person(bo, "Bo"), gender="male")],
+            "pair_bonds": [
+                {"id": bond, "person_a": ann, "person_b": bo, "married": married}
+            ],
+            "events": [
+                {"id": first + 3 + n, "kind": kind, "person": ann, "spouse": bo, "dateTime": day}
+                for n, kind in enumerate(("married", "separated", "bonded"))
+            ],
+        },
+    )
+
+
+def test_couple_events_are_kept_before_their_pair_bond(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    a = couples(test_user, cut, 1, "1991-06-01", True)
+    couples(test_user_2, cut, 50, "1992-06-01", None)
+    build(patrick, cut, by_names(db.session.get(Cut, cut.id)))
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    events = [i for i in db.session.get(Cut, cut.id).items if i.item_kind is ItemKind.Event]
+    for item in events:
+        keep(patrick, item, a)
+    stand_in = ground_truth(case.id)["pair_bonds"]
+    assert len(stand_in) == 1
+
+    bond = keep(patrick, pairing_of(cut, ItemKind.PairBond), a)
+    truth = ground_truth(case.id)
+    assert [(b["id"], b["married"]) for b in truth["pair_bonds"]] == [(bond, True)]
+    assert bond == stand_in[0]["id"]
+    pair = {bond_of["person_a"] for bond_of in truth["pair_bonds"]} | {
+        bond_of["person_b"] for bond_of in truth["pair_bonds"]
+    }
+    assert all({e["person"], e["spouse"]} == pair for e in truth["events"])
+
+
+def test_ratify_is_refused_when_a_kept_couple_events_pair_bond_is_unresolved(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986
+    a = couples(test_user, cut, 1, "1991-06-01", True)
+    couples(test_user_2, cut, 50, "1992-06-01", None)
+    build(patrick, cut, by_names(db.session.get(Cut, cut.id)))
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    for item in list(db.session.get(Cut, cut.id).items):
+        if item.status is not ReviewStatus.Disputed:
+            continue
+        if item.item_kind is ItemKind.PairBond:
+            patrick.patch(f"/review/items/{item.id}", json={"choice": "unresolved"})
+        else:
+            keep(patrick, item, a)
+
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert refused.status_code == 400
+    assert "the couple Ann and Bo was left unresolved" in refused.get_data(as_text=True)
+    assert db.session.get(Cut, cut.id).ratified_at is None

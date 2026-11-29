@@ -13,9 +13,9 @@ goes and the links to it are emptied.
 from btcopilot.extensions import db
 from btcopilot.review import adapter, snapshot
 from btcopilot.review.export import RATIFIED
-from btcopilot.review.groundtruth import COLLECTION, LINKS, LISTS, GroundTruth, extras
+from btcopilot.review.groundtruth import COUPLES, LINKS, LISTS, GroundTruth, extras
 from btcopilot.review.models import Item, ReviewStatus
-from btcopilot.schema import EventKind, ItemKind
+from btcopilot.schema import ItemKind
 
 #: The links an entry cannot stand without, so a ratify that would empty one
 #: is refused rather than leave the entry half there.
@@ -23,7 +23,6 @@ NEEDED = {
     ItemKind.PairBond: ("person_a", "person_b"),
     ItemKind.Event: ("person", "child"),
 }
-COUPLES = {kind.value for kind in EventKind if kind.isCouple()}
 
 
 def values_of(item: Item, given) -> list[tuple[int, dict]]:
@@ -72,7 +71,12 @@ def _write(item: Item, values: list[tuple[int, dict]], user):
     cut = item.cut
     truth = GroundTruth(cut, _diagram(cut, user), _voters(cut))
     truth.decide(item, values)
-    change = truth.commit(user, f"review-decision-{item.id}")
+    try:
+        change = truth.commit(user, f"review-decision-{item.id}")
+    except adapter.Invalid:
+        # the numbers this write handed out are not kept either
+        db.session.rollback()
+        raise
     item.decision_change_id = change.id
     return change
 
@@ -109,7 +113,17 @@ def ratify(cut, user):
         return
     truth = GroundTruth(cut, _diagram(cut, user), _voters(cut))
     numbers = {(i.item_kind, str(i.item_id)) for i in gone}
+    couples = {
+        frozenset(map(str, (bond.get("person_a"), bond.get("person_b")))): bond
+        for i in gone
+        if i.item_kind is ItemKind.PairBond
+        and (bond := truth.find(ItemKind.PairBond, i.item_id)) is not None
+    }
     for kind, entry in _kept(cut, truth):
+        pair = frozenset(map(str, (entry.get("person"), entry.get("spouse"))))
+        if kind is ItemKind.Event and entry.get("kind") in COUPLES and pair in couples:
+            db.session.rollback()
+            raise ValueError(_couple_refusal(truth, entry, couples[pair]))
         for field, to in LINKS[kind].items():
             said = entry.get(field)
             if field in LISTS:
@@ -175,6 +189,17 @@ def _refusal(truth: GroundTruth, kind: ItemKind, entry: dict, to, said) -> str:
     return (
         f"{what} is kept, but {who} on it was left unresolved: keep {who}, "
         "or leave that one unresolved too."
+    )
+
+
+def _couple_refusal(truth: GroundTruth, event: dict, bond: dict) -> str:
+    names = " and ".join(
+        (truth.find(ItemKind.Person, bond.get(side)) or {}).get("name") or "someone"
+        for side in ("person_a", "person_b")
+    )
+    return (
+        f"The event “{_label(event)}” is kept, but the couple {names} was left "
+        "unresolved: keep that couple, or leave that one unresolved too."
     )
 
 
