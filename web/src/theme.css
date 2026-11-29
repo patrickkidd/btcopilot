@@ -3338,6 +3338,8 @@ span.tok.mark { cursor: inherit; }
 /* On the pairing check and the vote the home-screen card stands above the
    bar, never over its buttons. */
 body:has(#ballot-screen:not([hidden])) .hs-scrim { padding-bottom: calc(16px + var(--pv-bar-h) + env(safe-area-inset-bottom)); }
+/* before the vote opens the bar has a second row of the same height */
+body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: calc(16px + 2 * var(--pv-bar-h) - 9px + env(safe-area-inset-bottom)); }
 .pv-bar:empty { display: none; }
 .pv-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 8px; }
 .pv-card { padding: 10px; gap: 8px; margin: 12px 12px 8px; }
@@ -3830,3 +3832,5 @@ body:has(#ballot-screen:not([hidden])) .hs-scrim { padding-bottom: calc(16px + v
 #ballot-screen, #meeting-screen { position: relative; }
 /* the "?" and the model's chip belong to the ballot's title row only */
 .app:has(#ballot-screen[hidden]) .titlerow > .bl-chip { display: none; }
+/* the model's reason dims the screen but "<" stays above it and closes it */
+body:has(.notes-veil.bl-reason) #coding-back { position: relative; z-index: 51; }

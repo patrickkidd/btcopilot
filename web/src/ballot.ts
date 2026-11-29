@@ -208,8 +208,13 @@ const KIND_WORDS: Record<string, string> = {
 /** What happened, never a placeholder: a noted event or a shift by its title
  * (R-0681), another kind by its description, and with neither the kind is said
  * in words (R-0318). */
+/** The version a row is named by: the one the meeting kept, once it kept one,
+ * else the first (R-0986). */
+const shown = (item: BallotItem): Opinion | undefined =>
+  item.opinions.find((one) => one.coding_id === item.kept_coding_id) ?? item.opinions[0];
+
 export function what(item: BallotItem): string {
-  const first = item.opinions[0];
+  const first = shown(item);
   const kind = String(first?.item.kind ?? "");
   return String(first?.item.title ?? first?.item.description ?? "") || KIND_WORDS[kind] || kind;
 }
@@ -218,7 +223,7 @@ export function what(item: BallotItem): string {
  * is named by (R-0318). */
 export function names(item: BallotItem): string {
   const said = what(item);
-  const who = item.opinions[0]?.person_name ?? "";
+  const who = shown(item)?.person_name ?? "";
   return who && said ? `${who} · ${said}` : who || said;
 }
 
@@ -1480,9 +1485,15 @@ export class ItemList {
   }
 }
 
-/** A pairing's row in the numbered list, in the words its first box uses. */
-export function rowOf(pairing: Pairing, number: number): Omit<ListRow, "in" | "chip" | "end"> {
-  const first = pairOpinions(pairing)[0]?.entries[0];
+/** A pairing's row in the numbered list, in the words of the box the meeting
+ * kept, or else its first box (R-0986). */
+export function rowOf(
+  pairing: Pairing,
+  number: number,
+  kept: number | null = null,
+): Omit<ListRow, "in" | "chip" | "end"> {
+  const boxes = pairOpinions(pairing);
+  const first = (boxes.find((one) => one.codings.includes(kept ?? -1)) ?? boxes[0])?.entries[0];
   const structure = isStructure(pairing.item.item_kind);
   return {
     id: pairing.item.id,
@@ -1515,7 +1526,7 @@ export const figure = (words: string, filter: string, extra = "") =>
 function reasonCard(reason: string): void {
   const veil = el(
     "div",
-    "notes-veil",
+    "notes-veil bl-reason",
     `<div class="notes-card" role="dialog" aria-label="why paired">` +
       `<div class="notes-head">why paired${closeX()}</div>` +
       `<dl><dd>${esc(reason)}</dd></dl></div>`,

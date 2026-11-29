@@ -106,7 +106,7 @@ const told = (id: number, status: ItemStatus, readings: string[], year: number):
       coding_id: id * 10 + at,
       item_id: id * 10 + at,
       coder: `coder${at}`,
-      item: { kind: "shift", description, dateTime: `${year}-05-01`, anxiety: at ? "down" : "up" },
+      item: { kind: "shift", title: description, description, dateTime: `${year}-05-01`, anxiety: at ? "down" : "up" },
     })),
   }) as unknown as BallotItem;
 
@@ -115,7 +115,7 @@ vi.stubGlobal("window", { BOOTSTRAP: { user: { coder: true } } });
 /** The meeting on stand-ins for the elements it writes into. */
 function room(items: BallotItem[]) {
   const opened: ListFill[] = [];
-  const el = () => ({ innerHTML: "", style: {}, hidden: false });
+  const el = () => ({ innerHTML: "", style: {}, hidden: false, querySelector: () => null, closest: () => null });
   const meeting = Object.assign(Object.create(Meeting.prototype), {
     stats: el(),
     view: el(),
@@ -185,6 +185,26 @@ describe("the meeting's list", () => {
       },
     });
     expect(meeting.body.innerHTML).not.toContain(refusal);
+  });
+
+  // R-0981
+  it("keeps an item's ballot number once the room has kept a version of it, even when the meeting opens after the keep", () => {
+    const kept = { ...told(1, ItemStatus.Decided, ["moved", "left"], 1990), kept_coding_id: 11 };
+    const { meeting, opened } = room([kept, ...items().slice(1)]);
+    meeting.showList("all");
+    expect(new Map(opened[0].rows.map((row) => [row.id, row.number]))).toEqual(new Map([[1, 1], [3, 2], [2, 3]]));
+    meeting.go(1);
+    expect(meeting.key.innerHTML).toContain('data-list="all">item 1 ▾</button>');
+  });
+
+  // R-0986
+  it("names a kept item by the version the room kept, not the first coder's", () => {
+    const kept = { ...told(1, ItemStatus.Decided, ["moved", "left"], 1990), kept_coding_id: 11 };
+    const { meeting, opened } = room([kept, ...items().slice(1)]);
+    expect(meeting.body.innerHTML).toContain("May 1, 1990 · left</span>");
+    expect(meeting.body.innerHTML).not.toContain("May 1, 1990 · moved</span>");
+    meeting.showList("all");
+    expect(opened[0].rows.find((row) => row.id === 1)!.title).toBe("left");
   });
 
   // R-0986

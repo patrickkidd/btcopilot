@@ -3,7 +3,6 @@ import { Feature, tap } from "./track";
 import {
   AGREED,
   CHECK,
-  ballotOrder,
   walkOrder,
   ItemList,
   figure,
@@ -203,7 +202,10 @@ export class Meeting {
   async open(cutId: number): Promise<void> {
     // Reading the same cut again — after a choice, say — keeps the seats the
     // sort gave; another cut starts its own list (R-0341).
-    if (this.cut?.id !== cutId) this.order = [];
+    if (this.cut?.id !== cutId) {
+      this.order = [];
+      this.numbers = new Map();
+    }
     const [cut, items, tallies, records] = await Promise.all([
       api.cut(cutId),
       api.namedItems(cutId),
@@ -343,11 +345,15 @@ export class Meeting {
     );
   }
 
+  /** The ballot's items 1 to N in the ballot's order, then the agreed, read
+   * from what the vote left them, never from what the room has since chosen:
+   * a kept or unresolved item keeps the number it had (R-0981). */
   private number(items: BallotItem[]): void {
-    const agreed = walkOrder(items).filter(
-      (one) => one.status === ItemStatus.Agreed && one.opinions.length > 0,
+    const written = walkOrder(items).filter((one) => one.opinions.length > 0);
+    const voted = (one: BallotItem) => one.status !== ItemStatus.Agreed;
+    [...written.filter(voted), ...written.filter((one) => !voted(one))].forEach((one, at) =>
+      this.numbers.set(one.id, at + 1),
     );
-    [...ballotOrder(items), ...agreed].forEach((one, at) => this.numbers.set(one.id, at + 1));
   }
 
   /** The item the room is on: the one put there, or the first still open. */
@@ -392,7 +398,7 @@ export class Meeting {
       note: "",
       foot: "",
       rows: seats.map((item) => ({
-        ...rowOf(toPairing(item, this.records, who), this.numbers.get(item.id) ?? 0),
+        ...rowOf(toPairing(item, this.records, who), this.numbers.get(item.id) ?? 0, item.kept_coding_id),
         in: [item.status === ItemStatus.Disputed ? "open" : ""],
         chip: item.status === ItemStatus.Agreed ? AGREED : "",
         end: item.status === ItemStatus.Agreed || item.status === ItemStatus.Disputed ? "" : CHECK,
@@ -538,7 +544,7 @@ export class Meeting {
   /** What a row is named by: an event by its date and who it is about, a person
    * by their name, a bond by both names (R-0318, R-0326). */
   private rowName(item: BallotItem): string {
-    const first = item.opinions[0];
+    const first = item.opinions.find((one) => one.coding_id === item.kept_coding_id) ?? item.opinions[0];
     if (!isStructure(item.item_kind))
       return `${when(first?.item.dateTime)} · ${names(item)}`;
     const said = structureName(item.item_kind, first?.item ?? {}, item.people);

@@ -10,7 +10,10 @@ import { need, sandboxOnly } from "./sandbox";
 /** Open the meeting on the cut that is on the table, the way the table walk
  * reaches it. */
 async function meeting(page: Page): Promise<void> {
-  await page.goto(need("table"), { waitUntil: "networkidle" });
+  // the dev server's live-reload socket never lets the network go idle, so the
+  // page is ready once its title row is drawn
+  await page.goto(need("table"), { waitUntil: "load" });
+  await expect(page.locator(".titlerow")).toBeVisible();
   await page.waitForTimeout(1200);
   if (await page.locator("#task-screen").isVisible())
     await page.locator("#task-screen .addbtn").first().click();
@@ -72,11 +75,13 @@ test.describe(() => {
     await meeting(page);
     await opened(page);
     const ids = await rowIds(page);
-    // the row furthest along whose card is on the page
+    // a row half way down the list, whose card is on the page with room
+    // enough below it to come to rest under the band (the list and the page
+    // are in one order, so the last row's card ends the page)
     const listed = await page
       .locator("#meeting-body [data-item]")
       .evaluateAll((all) => all.map((n) => Number((n as HTMLElement).dataset.item)));
-    const id = [...ids].reverse().find((one) => listed.includes(one));
+    const id = ids.filter((one) => listed.includes(one))[Math.floor(ids.length / 2)];
     expect(id).toBeDefined();
     const steps = await page.evaluate(async (item) => {
       const scroller = document.querySelector("#meeting-screen .mscroll") as HTMLElement;

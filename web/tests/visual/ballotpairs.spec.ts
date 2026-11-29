@@ -153,6 +153,7 @@ async function review(page: Page, state: { ballot: string }): Promise<Sent[]> {
     const json = (answer: unknown, status = 200) => route.fulfill({ status, json: answer });
     if (request.method() !== "GET") sent.push({ method: request.method(), path, body });
     if (path === "/codings") return json({ id: 1 });
+    if (path === "/tasks") return json({ task: null, done: [] });
     if (path === `/cuts/${CUT}` && request.method() === "PATCH") {
       state.ballot = "open";
       return json(cut(state.ballot));
@@ -264,7 +265,9 @@ test.describe("the vote by pairing", () => {
     await expect(caption(page)).toContainText("1 of 3 ▾");
     await expect(caption(page)).toContainText("3 open");
     await expect(caption(page)).not.toContainText(/now|unsure/);
-    await expect(page.locator("#ballot-screen circle")).toHaveCount(0);
+    // no strip of dots: the picture's box above the figures is empty and flat
+    await expect(page.locator("#ballot-view")).toBeEmpty();
+    expect((await page.locator("#ballot-view").boundingBox())?.height ?? 0).toBe(0);
     // the conversation's order: the move, said first, then the stepfather, then the death
     await expect(page).toHaveURL(new RegExp(`/app/vote/${CUT}/41$`));
     const depth = await page.evaluate(() => history.length);
@@ -293,7 +296,7 @@ test.describe("the vote by pairing", () => {
     expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("INPUT");
     await list(page).locator("input[type=search]").fill("2003");
     await expect(rows(page)).toHaveCount(1);
-    await list(page).locator("input[type=search]").fill("stepfather");
+    await list(page).locator("input[type=search]").fill("zebra");
     await expect(list(page).locator(".none")).toBeVisible();
     await list(page).locator("input[type=search]").fill("");
     await rows(page).nth(2).click();
@@ -613,7 +616,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
     // join… opens the join list; split… lists the entries and takes the one tapped out
     await page.locator("#bl-join").click();
     await expect(page.locator(".pv-jtop")).toContainText("Join with which pairing?");
-    await page.locator(".fs-scrim").click();
+    await page.locator(".fs-scrim:visible").click({ position: { x: 10, y: 10 } });
     await page.locator("#bl-split").click();
     await expect(page.locator("[data-split]").first()).toBeVisible();
     await page.locator("[data-split]").first().click();
