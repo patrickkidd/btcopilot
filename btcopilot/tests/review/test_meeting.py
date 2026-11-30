@@ -751,3 +751,38 @@ def test_ratify_is_refused_when_a_kept_couple_events_pair_bond_is_unresolved(
     assert refused.status_code == 400
     assert "the couple Ann and Bo was left unresolved" in refused.get_data(as_text=True)
     assert db.session.get(Cut, cut.id).ratified_at is None
+
+
+def test_the_vote_is_not_closed_again_once_the_meeting_has_decided(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0987
+    coded(test_user, cut, {"people": [person(1, "Ann")], "events": [shift(10, 1, "a")]})
+    coded(test_user_2, cut, {"people": [person(1, "Ann")], "events": []})
+    open_vote(patrick, cut)
+    decide_all(patrick, cut, choice="unresolved")
+
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": None})
+    assert refused.status_code == 400
+    assert refused.get_data(as_text=True) == (
+        "The meeting has already decided items on this ballot; reopen them at "
+        "the meeting before closing the vote."
+    )
+    assert db.session.get(Cut, cut.id).vote_opened_at is not None
+
+
+def test_a_ratified_cut_never_closes_its_vote_again(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0987
+    coded(test_user, cut, {"people": [person(1, "Ann")], "events": [shift(10, 1, "a")]})
+    coded(test_user_2, cut, {"people": [person(1, "Ann")], "events": []})
+    open_vote(patrick, cut)
+    decide_all(patrick, cut)
+    patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": None})
+    assert refused.status_code == 400
+    assert refused.get_data(as_text=True) == (
+        "This cut is ratified, so its vote cannot be closed again."
+    )

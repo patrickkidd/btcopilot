@@ -425,13 +425,14 @@ def check(cut: Cut) -> None:
 
 
 def moved(
-    cut: Cut, target: Item | None, named: list[dict], user_id: int
+    cut: Cut, target: Item | None, named: list[dict]
 ) -> tuple[list[Item], list[int]]:
     """Patrick's join or split: the entries named go into `target`, or into a
     new pairing when there is none, out of whatever pairing held them; a
-    pairing left empty is deleted. Every pairing touched is his, sure, and his
-    own votes on them are taken back, since what he voted on is no longer
-    there; every pairing is then agreed or disputed again [Oracle: R-0980]."""
+    pairing left empty is deleted. Every pairing touched is his, sure, and
+    every vote on them is taken back, his and, once a vote was opened and
+    closed again, the coders', since what they voted on is no longer there;
+    every pairing is then agreed or disputed again [Oracle: R-0980, R-0987]."""
     if ballot(cut) is not Ballot.Built:
         raise ValueError("pairings change only on a built ballot before the vote opens")
     keys = [(int(o["coding_id"]), int(o["item_id"])) for o in named]
@@ -480,8 +481,7 @@ def moved(
         item.pairing_confidence = PairingConfidence.Sure
     db.session.flush()
     Vote.query.filter(
-        Vote.review_item_id.in_([item.id for item in touched.values()]),
-        Vote.user_id == user_id,
+        Vote.review_item_id.in_([item.id for item in touched.values()])
     ).delete(synchronize_session=False)
     settle(cut)
     return list(touched.values()), deleted

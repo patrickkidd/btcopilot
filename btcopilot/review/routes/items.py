@@ -232,11 +232,11 @@ def item_create():
     if "opinions" not in body:
         pairing.start(cut, user.id)
         return jsonify({"ballot": pairing.Ballot.Building.value}), 202
-    return _moved(cut, None, body["opinions"], user), 201
+    return _moved(cut, None, body["opinions"]), 201
 
 
-def _moved(cut, target: Item | None, named: list[dict], user):
-    touched, deleted = pairing.moved(cut, target, named, user.id)
+def _moved(cut, target: Item | None, named: list[dict]):
+    touched, deleted = pairing.moved(cut, target, named)
     db.session.commit()
     return jsonify({"items": listing(touched, cut, checking=True), "deleted": deleted})
 
@@ -252,7 +252,7 @@ def item_patch(item_id: int):
     body = request.get_json() or {}
     if item.cut.vote_opened_at is None:
         # Before the vote opens a PATCH is Patrick's join (R-0963).
-        return _moved(item.cut, item, body.get("opinions") or [], user)
+        return _moved(item.cut, item, body.get("opinions") or [])
     try:
         choice = Decision(body.get("choice"))
     except ValueError:

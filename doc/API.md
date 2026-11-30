@@ -265,8 +265,15 @@ disputed from the moment the ballot is built, and again after every join or spli
 compared by who they are through the people pairings. On a built ballot before the vote opens
 he alone votes, changes and takes back his votes (every coder is refused, "that vote is not
 open", until he opens it), and his votes stand as his coder's vote once it opens. A join or a
-split deletes his own votes on the pairings it changes, the ones it merges into, splits off or
+split deletes every vote on the pairings it changes, the ones it merges into, splits off or
 empties, and on no other.
+
+Patrick can close an open vote again [Oracle: R-0987]: the ballot is then exactly as before it was
+first opened (his alone to vote, join and split on, the reasons and marks his alone, every coder
+refused "that vote is not open"), and every vote cast stays stored. A join or a split while it is
+closed deletes every coder's votes on the pairings it changes, so a coder whose vote there was
+deleted has that item open again once the vote reopens. Opening again is opening as above.
+Closing is refused once any item of the cut has a meeting decision or the cut is ratified.
 
 | | |
 |---|---|
@@ -276,6 +283,7 @@ empties, and on no other.
 | `GET /review/items?cut_id=<id>` | as before (`voting_payload`); each item adds `lines`, how many lines the cut holds, and every `line` (each opinion's and the item's) adds `number`, its place among the cut's own lines counted from 1 (null outside the cut), since a cut's statement ids skip; the join list's first section is the pairings whose passage is within three lines of this one's [Oracle: R-0974]; each opinion is one entry, plus `toward_names` (names of its relationship targets in that coder's copy); before open, admin only, each item adds `pairing_reason` and `pairing_confidence` (`sure`, `likely`, `unsure`), and so does each item a join or split answers; after open nobody gets them, and coders never do (R-0254, R-0980) |
 | `GET /review/cuts/<id>/lines` | the cut's conversation behind the (i) on the vote and on Patrick's look over the pairings: `{count, lines: [{id, number, who, client, text}]}`, the person's and the coach's statements of the cut only, never a coder's scribe thread, note or anything a coder wrote; `number` as the ballot's `line.number`, `count` the cut's line count; every statement of the cut is listed as stored, a message stored twice twice [Oracle: R-0978]; readable by whoever reads the cut's items (Patrick throughout, a coder whose coding is done once the vote is open), otherwise refused [Oracle: R-0977] |
 | `PATCH /review/cuts/<id>` | `{vote_opened_at}`: needs `ballot` `built`, runs the fixed check again (the vote does not open if it fails), sets each item agreed or disputed again, people compared by who they are through the people pairings; a person's name is never a difference, their last name is [Oracle: R-0968]; no rebuild |
+| `PATCH /review/cuts/<id>` | `{vote_opened_at: null}`, admin: closes the open vote again; answers the cut with `vote_opened_at` null and `ballot` `built`; no vote is deleted. Refused with 400 and one plain sentence as the whole body (`text/plain`): "that vote is not open" when it is not open; "The meeting has already decided items on this ballot; reopen them at the meeting before closing the vote." once an item is kept, changed or marked unresolved; "This cut is ratified, so its vote cannot be closed again." after ratify [Oracle: R-0987] |
 | `PUT /review/items/<id>/vote` | open to every coder from the vote's opening until the cut is ratified, and to Patrick alone on a built ballot before that; for an opinion the page groups entries by `coding_id` and merges identical versions, and sends any one `coding_id` of the picked opinion |
 | `DELETE /review/items/<id>/vote` | the caller's own vote taken back, the second tap on a pick or a drop; whenever the PUT is open to the caller, else 400 as the PUT answers; 204 [Oracle: R-0965] |
 

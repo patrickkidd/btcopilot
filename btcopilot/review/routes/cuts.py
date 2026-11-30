@@ -16,7 +16,7 @@ from btcopilot.review import (
     decision,
     snapshot,
 )
-from btcopilot.review.models import Cut
+from btcopilot.review.models import Cut, ReviewStatus
 from btcopilot.review.routes import (
     admin,
     bp,
@@ -27,6 +27,9 @@ from btcopilot.review.routes import (
     session_name,
 )
 from btcopilot.review.routes.codings import _client, _who
+
+# What the meeting leaves on an item once it has chosen for it.
+DECIDED = (ReviewStatus.Decided, ReviewStatus.Unresolved)
 
 
 def payload(cut: Cut) -> dict:
@@ -178,6 +181,9 @@ def cut_patch(cut_id: int):
         pairing.settle(cut)
         cut.vote_opened_at = adapter.utcnow()
         snapshot.recompute(cut)
+    elif "vote_opened_at" in body:
+        admin()
+        _close(cut)
 
     if body.get("ratified_at"):
         user = admin()
@@ -216,6 +222,22 @@ def cut_delete(cut_id: int):
     db.session.delete(cut)
     db.session.commit()
     return jsonify({"id": cut_id})
+
+
+def _close(cut: Cut):
+    """Patrick takes the opening back: the ballot is his alone again, to vote,
+    join and split on, and every vote cast stays. Never once the meeting has
+    decided anything on it [Oracle: R-0987]."""
+    if cut.vote_opened_at is None:
+        raise ValueError("that vote is not open")
+    if cut.ratified_at is not None:
+        raise ValueError("This cut is ratified, so its vote cannot be closed again.")
+    if any(item.status in DECIDED for item in cut.items):
+        raise ValueError(
+            "The meeting has already decided items on this ballot; reopen them at "
+            "the meeting before closing the vote."
+        )
+    cut.vote_opened_at = None
 
 
 def _tell(cut: Cut):

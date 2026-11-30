@@ -2267,6 +2267,21 @@ Not ruled by Patrick; each is the coordinator's call and can be reversed.
 - The two events on one person's diagram dated 1 January 1970 and marked approximate are left as
   they are, because that person said the year 1970 in their conversation.
 
+## 2026-11-30: FD-393 — how the admin closes the vote again (R-0987)
+
+Not ruled by Patrick; the coordinator's calls, each following a rule he approved, and each can be
+reversed.
+
+- Closing is the reverse update of the field that opens it (`PATCH /review/cuts/<id>` with
+  `vote_opened_at` null), not a new verb endpoint; only the admin may.
+- Closing deletes no vote; while closed everything is as before the first opening (coders refused,
+  the admin votes, joins and splits, the model's reason and mark go to the admin alone).
+- A join or a split deletes every coder's votes on the pairings it changes and no others, the
+  approved rule that a join or split clears the vote on what it changes, applied to everyone's
+  votes now that coders' votes can exist at that moment.
+- Closing is refused once any item has a meeting decision or the cut is ratified.
+- Opening again is opening as before: the fixed check runs and the votes still stored count.
+
 ## 2026-11-28: FD-393 — screen text Patrick dictates lives in the app, referenced by its ruling
 
 Not ruled by Patrick; the coordinator's call, and it can be reversed.

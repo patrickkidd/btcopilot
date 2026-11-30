@@ -739,3 +739,170 @@ def test_a_coders_vote_is_in_only_once_every_item_has_a_vote(
 
     coder.put(f"/review/items/{first.id}/vote", json={"choice": "drop"})
     assert routes.voted(cut, coder.user)
+
+
+def close_vote(patrick, cut):
+    return patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": None})
+
+
+def drop_all(voter, cut):
+    for item in routes.open_items(db.session.get(Cut, cut.id)):
+        voter.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
+
+
+def test_closing_the_vote_again_keeps_every_vote(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987
+    two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    drop_all(coder, cut)
+    drop_all(patrick, cut)
+    before = Vote.query.count()
+
+    closed = close_vote(patrick, cut)
+    assert closed.status_code == 200
+    assert closed.get_json()["vote_opened_at"] is None
+    assert Vote.query.count() == before
+
+
+def test_only_patrick_closes_the_vote_and_only_an_open_one(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987
+    two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    assert close_vote(coder, cut).status_code != 200
+    assert db.session.get(Cut, cut.id).vote_opened_at is not None
+    assert close_vote(patrick, cut).status_code == 200
+    again = close_vote(patrick, cut)
+    assert again.status_code == 400
+    assert again.get_data(as_text=True) == "that vote is not open"
+
+
+def test_while_closed_again_only_patrick_votes_and_reads_the_reasons(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987, R-0980, R-0254
+    two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    close_vote(patrick, cut)
+    item = routes.open_items(db.session.get(Cut, cut.id))[0]
+
+    refused = coder.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
+    assert refused.status_code == 400
+    assert refused.get_data(as_text=True) == "that vote is not open"
+    own = patrick.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
+    assert own.status_code == 200
+    rows = patrick.get(f"/review/items?cut_id={cut.id}").get_json()
+    assert all(r["pairing_reason"] and r["pairing_confidence"] for r in rows)
+    assert coder.get(f"/review/items?cut_id={cut.id}").get_json() == []
+
+
+def three_events(test_user, test_user_2, cut):
+    """Ann's worry, written by both coders; a fight by one, a move by the other."""
+    a = coded(
+        test_user,
+        cut,
+        {
+            "people": [person(1, "Ann")],
+            "events": [shift(10, 1, "worried"), shift(11, 1, "fought")],
+        },
+    )
+    b = coded(
+        test_user_2,
+        cut,
+        {
+            "people": [person(5, "Ann")],
+            "events": [shift(20, 5, "worried"), shift(21, 5, "moved", "2021-06-01")],
+        },
+    )
+    return a, b
+
+
+def event_of(cut, item_id) -> Item:
+    return next(
+        i
+        for i in Item.query.filter_by(cut_id=cut.id, item_kind=ItemKind.Event)
+        if item_id in {o["item_id"] for o in i.opinions}
+    )
+
+
+def test_a_split_while_closed_again_takes_back_every_vote_on_what_it_changed_only(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987, R-0980
+    a, b = three_events(test_user, test_user_2, cut)
+    build(patrick, cut)
+    worried = event_of(cut, 10)
+    patrick.patch(
+        f"/review/items/{worried.id}",
+        json={
+            "opinions": [
+                {"coding_id": a.id, "item_id": 10},
+                {"coding_id": b.id, "item_id": 20},
+                {"coding_id": b.id, "item_id": 21},
+            ]
+        },
+    )
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    drop_all(coder, cut)
+    drop_all(patrick, cut)
+    kept = {v.id for v in Vote.query.all() if v.review_item_id != worried.id}
+    assert kept and len(kept) < Vote.query.count()
+    close_vote(patrick, cut)
+
+    split = patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 21}]},
+    )
+    assert split.status_code == 201
+    assert {v.id for v in Vote.query.all()} == kept
+    assert db.session.get(Item, worried.id).status is ReviewStatus.Agreed
+
+
+def test_a_join_while_closed_again_takes_back_the_coders_votes_too(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987, R-0980
+    a, b = three_events(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    drop_all(coder, cut)
+    worried, moved, fought = (event_of(cut, n) for n in (10, 21, 11))
+    untouched = {v.id for v in Vote.query.filter_by(review_item_id=fought.id)}
+    assert untouched
+    close_vote(patrick, cut)
+
+    joined = patrick.patch(
+        f"/review/items/{worried.id}",
+        json={
+            "opinions": [
+                {"coding_id": a.id, "item_id": 10},
+                {"coding_id": b.id, "item_id": 20},
+                {"coding_id": b.id, "item_id": 21},
+            ]
+        },
+    )
+    assert joined.get_json()["deleted"] == [moved.id]
+    assert {v.id for v in Vote.query.all()} == untouched
+
+
+def test_opening_again_counts_the_votes_that_remain(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987, R-0981
+    a, b = two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    drop_all(coder, cut)
+    assert routes.voted(db.session.get(Cut, cut.id), coder.user)
+    close_vote(patrick, cut)
+    patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 20}]},
+    )
+
+    opened = patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    assert opened.status_code == 200
+    cut = db.session.get(Cut, cut.id)
+    assert routes.unvoted(cut, coder.user.id)[0] == 2
+    assert not routes.voted(cut, coder.user)
