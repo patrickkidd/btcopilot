@@ -1706,6 +1706,7 @@ export class Ballot {
   private render(): void {
     const pairing = this.pairing();
     this.titleChip(pairing);
+    this.handlers.onTitle("Ballot");
     if (!pairing) {
       const none = this.shut && !this.review ? "that vote is not open" : "Nothing left to vote on.";
       this.screen.body.innerHTML = `<div class="none">${none}</div>`;
@@ -1713,7 +1714,6 @@ export class Ballot {
       this.screen.bar.innerHTML = "";
       return;
     }
-    this.handlers.onTitle("Ballot");
     const left = this.pairings.filter((one) => !this.mine.has(one.item.id)).length;
     this.screen.view.innerHTML = "";
     this.screen.view.style.height = "0px";
