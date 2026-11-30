@@ -777,7 +777,7 @@ def test_only_patrick_closes_the_vote_and_only_an_open_one(
     assert close_vote(patrick, cut).status_code == 200
     again = close_vote(patrick, cut)
     assert again.status_code == 400
-    assert again.get_data(as_text=True) == "that vote is not open"
+    assert again.get_data(as_text=True) == "The vote is not open."
 
 
 def test_while_closed_again_only_patrick_votes_and_reads_the_reasons(
@@ -791,7 +791,7 @@ def test_while_closed_again_only_patrick_votes_and_reads_the_reasons(
 
     refused = coder.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
     assert refused.status_code == 400
-    assert refused.get_data(as_text=True) == "that vote is not open"
+    assert refused.get_data(as_text=True) == "The vote is not open."
     own = patrick.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
     assert own.status_code == 200
     rows = patrick.get(f"/review/items?cut_id={cut.id}").get_json()

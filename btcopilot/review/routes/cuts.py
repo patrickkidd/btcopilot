@@ -229,7 +229,7 @@ def _close(cut: Cut):
     join and split on, and every vote cast stays. Never once the meeting has
     decided anything on it [Oracle: R-0987]."""
     if cut.vote_opened_at is None:
-        raise ValueError("that vote is not open")
+        raise ValueError("The vote is not open.")
     if cut.ratified_at is not None:
         raise ValueError("This cut is ratified, so its vote cannot be closed again.")
     if any(item.status in DECIDED for item in cut.items):

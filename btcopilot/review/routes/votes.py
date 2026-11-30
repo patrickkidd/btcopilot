@@ -41,7 +41,7 @@ def vote_put(item_id: int):
     user = coder()
     item = item_or_404(item_id)
     if not _votes_open(item.cut, user):
-        raise ValueError("that vote is not open")
+        raise ValueError("The vote is not open.")
     if item not in open_items(item.cut):
         raise ValueError("that item is not on the ballot")
     body = request.get_json() or {}
@@ -64,7 +64,7 @@ def vote_delete(item_id: int):
     user = coder()
     item = item_or_404(item_id)
     if not _votes_open(item.cut, user):
-        raise ValueError("that vote is not open")
+        raise ValueError("The vote is not open.")
     Vote.query.filter_by(review_item_id=item.id, user_id=user.id).delete()
     db.session.commit()
     return "", 204
