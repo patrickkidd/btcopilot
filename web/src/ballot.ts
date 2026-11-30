@@ -1576,6 +1576,8 @@ export class Ballot {
   private how: HowTo;
   /** Only an open ballot answers taps on its screen. */
   private live = false;
+  /** The vote is not open, so a coder has nothing to vote on (R-0987). */
+  private shut = false;
 
   constructor(
     private screen: PairScreen,
@@ -1644,7 +1646,8 @@ export class Ballot {
     this.cutId = cutId;
     this.session = cut.session;
     this.ratified = cut.ratified_at !== null;
-    this.review = isAdmin() && cut.vote_opened_at === null && !this.ratified;
+    this.shut = cut.vote_opened_at === null && !this.ratified;
+    this.review = isAdmin() && this.shut;
     this.records = new Map(records.map((one) => [one.coding_id, one]));
     this.place(items);
     this.mine = new Map(votes.map((vote) => [vote.review_item_id, vote]));
@@ -1704,7 +1707,8 @@ export class Ballot {
     const pairing = this.pairing();
     this.titleChip(pairing);
     if (!pairing) {
-      this.screen.body.innerHTML = `<div class="none">Nothing left to vote on.</div>`;
+      const none = this.shut && !this.review ? "that vote is not open" : "Nothing left to vote on.";
+      this.screen.body.innerHTML = `<div class="none">${none}</div>`;
       this.screen.caption.innerHTML = "";
       this.screen.bar.innerHTML = "";
       return;

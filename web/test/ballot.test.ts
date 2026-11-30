@@ -1014,6 +1014,17 @@ describe("the ballot without the dots", () => {
   });
 
   // R-0987
+  it("tells a coder who opens the ballot while the vote is closed that it is not open, and nothing else", async () => {
+    const { board, screen } = ballot([], false);
+    vi.mocked(api.cut).mockResolvedValueOnce({ session: "Ann, 3 March", ratified_at: null, vote_opened_at: null } as never);
+    await board.open(7);
+    expect(screen.body.innerHTML).toBe('<div class="none">that vote is not open</div>');
+    expect(screen.caption.innerHTML).toBe("");
+    expect(screen.bar.innerHTML).toBe("");
+    expect(board.review).toBe(false);
+  });
+
+  // R-0987
   it("keeps the sentence a refused closing gave at the top of the list", async () => {
     const said = "The meeting has decided an item, so the vote stays open";
     vi.mocked(api.closeVote).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/7", said));
