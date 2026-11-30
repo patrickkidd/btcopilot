@@ -906,3 +906,27 @@ def test_opening_again_counts_the_votes_that_remain(
     cut = db.session.get(Cut, cut.id)
     assert routes.unvoted(cut, coder.user.id)[0] == 2
     assert not routes.voted(cut, coder.user)
+
+
+def test_a_refused_reopening_leaves_the_ballot_built_with_its_votes(
+    patrick, coder, test_user, test_user_2, cut, flask_app
+):
+    # R-0987, R-0961
+    coded(test_user, cut, {"people": [person(1, "Ann")], "events": [shift(10, 1, "a")]})
+    open_vote(patrick, cut)
+    drop_all(patrick, cut)
+    votes = Vote.query.count()
+    close_vote(patrick, cut)
+    coded(test_user_2, cut, {"people": [person(5, "Ann")]})
+
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+    assert refused.status_code == 400
+    assert refused.get_data(as_text=True) == (
+        f"The vote did not open: the coding by {adapter.initials(test_user_2)} was "
+        "finished after the ballot was built, so it is not on this ballot."
+    )
+    cut = db.session.get(Cut, cut.id)
+    assert cut.vote_opened_at is None
+    assert pairing.ballot(cut) is pairing.Ballot.Built
+    assert Vote.query.count() == votes
+    assert Observation.query.filter_by(kind=ObservationKind.PairingCheck).count() == 1

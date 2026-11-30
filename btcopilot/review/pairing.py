@@ -239,7 +239,7 @@ def stored(cut: Cut, groups: list[tuple], versions: dict) -> None:
     db.session.commit()
 
 
-def failed(cut: Cut, turn_id: str, detail: dict) -> None:
+def observed(cut: Cut, turn_id: str, detail: dict) -> None:
     db.session.add(
         Observation(
             diagram_id=cut.diagram_id,
@@ -248,8 +248,12 @@ def failed(cut: Cut, turn_id: str, detail: dict) -> None:
             detail=dict(detail, cut_id=cut.id),
         )
     )
-    cut.pairing_agent = dict(cut.pairing_agent, state=State.Failed)
     db.session.commit()
+
+
+def failed(cut: Cut, turn_id: str, detail: dict) -> None:
+    cut.pairing_agent = dict(cut.pairing_agent, state=State.Failed)
+    observed(cut, turn_id, detail)
     _log.warning(f"Cut {cut.id}: the ballot failed: {detail}")
 
 
@@ -414,14 +418,29 @@ def entries_of(cut: Cut) -> list[list[tuple]]:
 
 def check(cut: Cut) -> None:
     """The fixed check over the cut's pairings as they stand, before the vote
-    opens: a coding finished after the pairings were built fails it, and the
-    ballot is failed until it is built again."""
-    found = problems(
-        entries_of(cut), listed(snapshot.done_codings(cut)), voter_ids(cut)
+    opens. A failure is observed and refuses the opening, and changes nothing
+    else: the ballot stays built and shut with every vote on it, a failed
+    ballot being only a build that failed [Oracle: R-0961, R-0987]."""
+    codings = snapshot.done_codings(cut)
+    groups = entries_of(cut)
+    found = problems(groups, listed(codings), voter_ids(cut))
+    if not found:
+        return
+    observed(cut, f"pairing-{cut.id}-open", found)
+    on = {key[0] for keys in groups for key in keys}
+    late = [c for c in codings if c.id in {k[0] for k in found.get("missing", [])} - on]
+    if late:
+        names = ", ".join(
+            adapter.initials(db.session.get(adapter.User, c.user_id)) for c in late
+        )
+        raise CheckFailed(
+            f"The vote did not open: the coding by {names} was finished after the "
+            "ballot was built, so it is not on this ballot."
+        )
+    raise CheckFailed(
+        "The vote did not open: the ballot's pairings no longer hold every "
+        "coder's versions."
     )
-    if found:
-        failed(cut, f"pairing-{cut.id}-open", found)
-        raise CheckFailed("the pairings no longer hold every coder's versions")
 
 
 def moved(

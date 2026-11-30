@@ -2267,6 +2267,17 @@ Not ruled by Patrick; each is the coordinator's call and can be reversed.
 - The two events on one person's diagram dated 1 January 1970 and marked approximate are left as
   they are, because that person said the year 1970 in their conversation.
 
+## 2026-11-30: FD-393 — a refused opening of the vote changes nothing (R-0987)
+
+Not ruled by Patrick; the coordinator's call, and it can be reversed.
+
+- When the fixed check refuses an opening (first or again), the vote stays shut, the check's row
+  still goes to the observations table, the answer is one plain sentence naming what is wrong (a
+  coding finished after the ballot was built is named by its coder's initials), and the ballot
+  stays built with every vote, so Patrick can still read it, join, split and vote. "Failed" stays
+  what it means for a build that failed. What happens to such a late coding (left off this ballot,
+  or a rebuild that loses the votes) is Patrick's decision and is not built.
+
 ## 2026-11-30: FD-393 — how the admin closes the vote again (R-0987)
 
 Not ruled by Patrick; the coordinator's calls, each following a rule he approved, and each can be
