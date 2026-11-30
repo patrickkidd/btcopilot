@@ -651,6 +651,16 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await expect(list.locator("[data-filter]")).toHaveText(["all", "open", "unsure", "agreed"]);
     await list.locator(".bl-foot").filter({ hasText: "open the vote to the coders" }).click();
     await expect(page.locator("#bl-join")).toHaveCount(0);
+
+    // R-0987, R-0980: with the vote open, Next meeting still takes him to the ballot, where he can close it
+    await leave(seen, () => page.goto("/app/"));
+    await page.locator("#account").click();
+    await page.locator(".sn-pane.in .sn-row", { hasText: "Next meeting" }).click();
+    await expect(page.locator(".tb-meet")).toBeVisible();
+    await page.locator(".tb-pairs").click();
+    await caption(page).getByText(/ of 3 ▾/).click();
+    await list.locator(".bl-foot").filter({ hasText: "close the vote to the coders" }).click();
+    await expect(page.locator("#bl-join")).toBeVisible();
     expect(seen).toEqual([]);
     await page.screenshot({ path: test.info().outputPath("check.png") });
   });

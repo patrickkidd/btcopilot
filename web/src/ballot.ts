@@ -1708,7 +1708,7 @@ export class Ballot {
     this.titleChip(pairing);
     this.handlers.onTitle("Ballot");
     if (!pairing) {
-      const none = this.shut && !this.review ? "that vote is not open" : "Nothing left to vote on.";
+      const none = this.shut && !this.review ? "The vote is not open." : "Nothing left to vote on.";
       this.screen.body.innerHTML = `<div class="none">${none}</div>`;
       this.screen.caption.innerHTML = "";
       this.screen.bar.innerHTML = "";

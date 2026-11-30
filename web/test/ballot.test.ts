@@ -1020,7 +1020,7 @@ describe("the ballot without the dots", () => {
     board.handlers.onTitle = (title: string) => titled.push(title);
     vi.mocked(api.cut).mockResolvedValueOnce({ session: "Ann, 3 March", ratified_at: null, vote_opened_at: null } as never);
     await board.open(7);
-    expect(screen.body.innerHTML).toBe('<div class="none">that vote is not open</div>');
+    expect(screen.body.innerHTML).toBe('<div class="none">The vote is not open.</div>');
     expect(screen.caption.innerHTML).toBe("");
     expect(screen.bar.innerHTML).toBe("");
     expect(board.review).toBe(false);
@@ -1041,10 +1041,10 @@ describe("the ballot without the dots", () => {
 
   // R-0987
   it("shows a coder why a vote closed since the ballot was read was refused, and leaves the box unlit", async () => {
-    vi.mocked(api.castVote).mockRejectedValueOnce(new api.Failed(400, "PUT /items/56/vote", "that vote is not open"));
+    vi.mocked(api.castVote).mockRejectedValueOnce(new api.Failed(400, "PUT /items/56/vote", "The vote is not open."));
     const { board, screen, opened } = ballot([split2(56)], false);
     await board.vote(VoteChoice.Opinion, { coding_id: 1 });
-    expect(opened.at(-1)!.note).toBe("that vote is not open");
+    expect(opened.at(-1)!.note).toBe("The vote is not open.");
     expect(board.mine.has(56)).toBe(false);
     expect(lit(screen.body.innerHTML)).toBe(false);
   });

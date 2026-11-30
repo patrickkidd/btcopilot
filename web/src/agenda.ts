@@ -50,6 +50,10 @@ export interface AgendaHandlers {
 const BUILDING_MS = 5000;
 
 /** What a cut's row says of its ballot, by where the pairings stand (R-0961). */
+/** Patrick reaches the ballot from its row while it is built, before the
+ * vote opens and while it is open, so he can close it again (R-0980, R-0987). */
+const REVIEWABLE = [BallotState.Built, BallotState.Open];
+
 const BALLOT_WORDS: Record<BallotState, string> = {
   [BallotState.None]: "",
   [BallotState.Building]: "building the ballot",
@@ -446,7 +450,7 @@ export class Agenda {
       this.cutLines(cut) +
       (said ? `<div class="sn-s">${said}</div>` : "") +
       `</div>${off}</div>` +
-      (cut.ballot === BallotState.Built
+      (REVIEWABLE.includes(cut.ballot) && cut.ratified_at === null
         ? `<button class="nudge go tb-pairs" type="button" data-cut="${cut.id}">` +
           `review the ballot</button>`
         : "")
