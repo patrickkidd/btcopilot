@@ -90,6 +90,7 @@ class Feature(enum.StrEnum):
     AgendaTakeOff = "agenda_take_off"
     AgendaNudge = "agenda_nudge"
     AgendaOpenVote = "agenda_open_vote"
+    AgendaCloseVote = "agenda_close_vote"
     AgendaResult = "agenda_result"
     AgendaBuildBallot = "agenda_build_ballot"
     PairingJoinNear = "pairing_join_near"
