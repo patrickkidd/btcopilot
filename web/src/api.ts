@@ -603,6 +603,9 @@ export const setMeetingDate = (cutId: number, meetingDate: string) =>
 export const openVote = (cutId: number) =>
   ask<Cut>("PATCH", `/cuts/${cutId}`, { vote_opened_at: true });
 
+export const closeVote = (cutId: number) =>
+  ask<Cut>("PATCH", `/cuts/${cutId}`, { vote_opened_at: false });
+
 /** Off the agenda again, which only works before anyone has started. */
 export const offAgenda = (cutId: number) =>
   ask<{ id: number }>("DELETE", `/cuts/${cutId}`);

@@ -155,7 +155,7 @@ async function review(page: Page, state: { ballot: string }): Promise<Sent[]> {
     if (path === "/codings") return json({ id: 1 });
     if (path === "/tasks") return json({ task: null, done: [] });
     if (path === `/cuts/${CUT}` && request.method() === "PATCH") {
-      state.ballot = "open";
+      state.ballot = body.vote_opened_at ? "open" : "built";
       return json(cut(state.ballot));
     }
     if (path === `/cuts/${CUT}`) return json(cut(state.ballot));
@@ -579,7 +579,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
   test.beforeEach(() => roles("admin"));
   test.afterEach(() => roles("subscriber"));
 
-  // R-0980, R-0963, R-0972, R-0974
+  // R-0980, R-0963, R-0972, R-0974, R-0987
   test("before the vote opens, Patrick checks the pairings on the ballot: join… and split…, the model's chip and reason, the unsure and agreed filters", async ({ page }) => {
     const seen = errors(page);
     const state = { ballot: "built" };
@@ -632,11 +632,30 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await expect.poll(() => sent.some((one) => one.method === "PATCH" && one.path === `/cuts/${CUT}`)).toBe(true);
     await expect(page.locator("#bl-join")).toHaveCount(0);
     await expect(page.locator(".titlerow .bl-why")).toHaveCount(0);
+
+    // R-0987: closed again from the same place in the list, his tools come back; then opened again
+    await caption(page).getByText("1 of 3 ▾").click();
+    const close = list.locator(".bl-foot");
+    await expect(close).toHaveText("close the vote to the coders");
+    expect(Math.min(...Object.values((await close.boundingBox())!).slice(2))).toBeGreaterThanOrEqual(44);
+    await close.click();
+    await expect.poll(() => sent.filter((one) => one.method === "PATCH").map((one) => one.body)).toEqual([
+      { vote_opened_at: true },
+      { vote_opened_at: false },
+    ]);
+    await expect(page.locator(".toast").filter({ hasText: "The vote is closed" })).toBeVisible();
+    await expect(page.locator("#bl-join")).toBeVisible();
+    await expect(page.locator("#bl-split")).toBeVisible();
+    await expect(page.locator(".titlerow .bl-why")).toHaveText("unsure");
+    await caption(page).getByText("1 of 3 ▾").click();
+    await expect(list.locator("[data-filter]")).toHaveText(["all", "open", "unsure", "agreed"]);
+    await list.locator(".bl-foot").filter({ hasText: "open the vote to the coders" }).click();
+    await expect(page.locator("#bl-join")).toHaveCount(0);
     expect(seen).toEqual([]);
     await page.screenshot({ path: test.info().outputPath("check.png") });
   });
 
-  // R-0980, R-0254
+  // R-0980, R-0254, R-0987
   test("once the vote is open, the admin's ballot draws none of the admin's marks", async ({ page }) => {
     const seen = errors(page);
     await review(page, { ballot: "open" });
@@ -648,7 +667,9 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await caption(page).getByText("1 of 3 ▾").click();
     const list = page.locator(".bl-list:not(.bl-how)");
     await expect(list.locator("[data-filter]")).toHaveText(["all", "open"]);
-    await expect(list.locator(".bl-foot, .tok.mark")).toHaveCount(0);
+    await expect(list.locator(".tok.mark")).toHaveCount(0);
+    // R-0987: his one tool while the vote is open is closing it again
+    await expect(list.locator(".bl-foot")).toHaveText("close the vote to the coders");
     expect(seen).toEqual([]);
   });
 

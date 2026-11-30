@@ -11,6 +11,9 @@ vi.mock("../src/api", async (real) => ({
   })),
   split: vi.fn(async () => ({ items: [], deleted: [] })),
   openVote: vi.fn(),
+  closeVote: vi.fn(),
+  cut: vi.fn(),
+  records: vi.fn(async () => []),
   items: vi.fn(async () => []),
   votes: vi.fn(async () => []),
 }));
@@ -965,6 +968,71 @@ describe("the ballot without the dots", () => {
     await board.openVote();
     expect(opened.at(-1)!.note).toBe(said);
     expect(board.review).toBe(true);
+  });
+
+  const asAdmin = async (run: () => unknown) => {
+    window.BOOTSTRAP.user!.admin = true;
+    try {
+      await run();
+    } finally {
+      window.BOOTSTRAP.user!.admin = false;
+    }
+  };
+  const lit = (html: string) => html.includes('pv on" data-opinion=');
+
+  // R-0987
+  it("pins close the vote in open the vote's place for the admin once the vote is open, and never for a coder", async () => {
+    const coder = ballot([split2(53)], false);
+    coder.board.showList("all");
+    expect(coder.opened[0].foot).toBe("");
+    await asAdmin(() => {
+      const before = ballot([split2(53)], true);
+      before.board.showList("all");
+      const open = ballot([split2(53)], false);
+      open.board.showList("all");
+      expect(open.opened[0].foot).toBe(before.opened[0].foot.replace("open the vote", "close the vote"));
+      expect(open.opened[0].foot).toContain(">close the vote to the coders</button>");
+      expect(open.opened[0].filters.map(([key]) => key)).toEqual(["all", "open"]);
+    });
+  });
+
+  // R-0987
+  it("closes the vote and brings back Patrick's checking, with his own votes still lit", async () => {
+    await asAdmin(async () => {
+      const { board, screen } = ballot([split2(54)], false, [voted(54)]);
+      vi.mocked(api.cut).mockResolvedValueOnce({ session: "Ann, 3 March", ratified_at: null, vote_opened_at: null } as never);
+      vi.mocked(api.items).mockResolvedValueOnce([split2(54)]);
+      vi.mocked(api.votes).mockResolvedValueOnce([voted(54)]);
+      board.showList("all");
+      await board.closeVote();
+      expect(api.closeVote).toHaveBeenCalledWith(7);
+      expect(toast).toHaveBeenCalledWith("The vote is closed");
+      expect(board.review).toBe(true);
+      expect(screen.bar.innerHTML).toContain('id="bl-join"');
+      expect(lit(screen.body.innerHTML)).toBe(true);
+    });
+  });
+
+  // R-0987
+  it("keeps the sentence a refused closing gave at the top of the list", async () => {
+    const said = "The meeting has decided an item, so the vote stays open";
+    vi.mocked(api.closeVote).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/7", said));
+    await asAdmin(async () => {
+      const { board, opened } = ballot([split2(55)], false);
+      await board.closeVote();
+      expect(opened.at(-1)!.note).toBe(said);
+      expect(board.review).toBe(false);
+    });
+  });
+
+  // R-0987
+  it("shows a coder why a vote closed since the ballot was read was refused, and leaves the box unlit", async () => {
+    vi.mocked(api.castVote).mockRejectedValueOnce(new api.Failed(400, "PUT /items/56/vote", "that vote is not open"));
+    const { board, screen, opened } = ballot([split2(56)], false);
+    await board.vote(VoteChoice.Opinion, { coding_id: 1 });
+    expect(opened.at(-1)!.note).toBe("that vote is not open");
+    expect(board.mine.has(56)).toBe(false);
+    expect(lit(screen.body.innerHTML)).toBe(false);
   });
 
   // R-0980

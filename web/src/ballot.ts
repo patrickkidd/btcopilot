@@ -1,7 +1,7 @@
 import * as api from "./api";
 import { Feature, tap } from "./track";
 import { asWritten, drawn, tokenize } from "./chips";
-import { closeX, esc, el, stepBtn, type Title } from "./dom";
+import { closeX, esc, el, isAdmin, stepBtn, type Title } from "./dom";
 import { INFO } from "./notes";
 import { toast } from "./toast";
 import {
@@ -1368,6 +1368,11 @@ class HowTo {
   }
 }
 
+/** The button pinned at the top of Patrick's list: before the vote it opens
+ * it to the coders, and while it is open it closes it again (R-0987). */
+const voteButton = (how: "open" | "close") =>
+  `<button class="btn primary bl-foot" type="button" data-foot="1">${how} the vote to the coders</button>`;
+
 /** The numbered list of a ballot or a meeting: it comes down from under the
  * title as the conversation does, closed with its cross; a search that hides
  * and shows rows in place without raising the keyboard, filter chips, and one
@@ -1583,7 +1588,7 @@ export class Ballot {
     this.list = new ItemList(
       screen.view,
       (id) => this.step(this.all().findIndex((one) => one.item.id === id)),
-      () => void this.openVote(),
+      () => void (this.review ? this.openVote() : this.closeVote()),
     );
     screen.body.addEventListener("click", (clicked) => this.onTap(clicked));
     screen.bar.addEventListener("click", (clicked) => this.onTap(clicked));
@@ -1639,7 +1644,7 @@ export class Ballot {
     this.cutId = cutId;
     this.session = cut.session;
     this.ratified = cut.ratified_at !== null;
-    this.review = cut.vote_opened_at === null && !this.ratified;
+    this.review = isAdmin() && cut.vote_opened_at === null && !this.ratified;
     this.records = new Map(records.map((one) => [one.coding_id, one]));
     this.place(items);
     this.mine = new Map(votes.map((vote) => [vote.review_item_id, vote]));
@@ -1732,9 +1737,7 @@ export class Ballot {
       ],
       filter,
       note,
-      foot: review
-        ? `<button class="btn primary bl-foot" type="button" data-foot="1">open the vote to the coders</button>`
-        : "",
+      foot: review ? voteButton("open") : isAdmin() && !this.ratified ? voteButton("close") : "",
       rows: this.all().map((pairing, at) => {
         const { item } = pairing;
         const sure = confidence(item);
@@ -1866,10 +1869,18 @@ export class Ballot {
               one.codings.includes(Number(had.value?.coding_id)) &&
               one.codings.includes(Number(value?.coding_id)),
           )));
-    if (again) {
-      await api.unvote(item.id);
-      this.mine.delete(item.id);
-    } else this.mine.set(item.id, await api.castVote(item.id, choice, value, this.reason()));
+    try {
+      if (again) {
+        await api.unvote(item.id);
+        this.mine.delete(item.id);
+      } else this.mine.set(item.id, await api.castVote(item.id, choice, value, this.reason()));
+    } catch (error) {
+      // a vote Patrick has closed since this ballot was read is refused, and
+      // the coder reads why at the top of the list (R-0987)
+      if (!(error instanceof api.Failed && error.status === 400)) throw error;
+      this.showList("all", error.said);
+      return;
+    }
     this.render();
   }
 
@@ -1909,6 +1920,24 @@ export class Ballot {
     }
     this.list.drop();
     toast("The vote is open");
+    await this.open(this.cutId, here?.item.id ?? null);
+  }
+
+  /** Patrick closes the vote again: his screen comes back to checking the
+   * pairings, every vote already cast kept (R-0987). */
+  private async closeVote(): Promise<void> {
+    tap(Feature.AgendaCloseVote);
+    const here = this.pairing();
+    try {
+      await api.closeVote(this.cutId);
+    } catch (error) {
+      // the meeting has decided an item, or the cut is ratified
+      if (!(error instanceof api.Failed && error.status === 400)) throw error;
+      this.showList("all", error.said);
+      return;
+    }
+    this.list.drop();
+    toast("The vote is closed");
     await this.open(this.cutId, here?.item.id ?? null);
   }
 
