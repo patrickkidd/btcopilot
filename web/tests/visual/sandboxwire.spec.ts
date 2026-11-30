@@ -129,7 +129,10 @@ test.describe(() => {
         head: document.getElementById("meeting-stats")!.getBoundingClientRect().bottom - top,
         beneath: first.getBoundingClientRect().top < band.getBoundingClientRect().bottom,
         held: band.contains(document.querySelector('#meeting-key [data-list="all"]')),
-        dots: document.querySelectorAll("#meeting-screen circle").length,
+        // no strip of dots: the picture's box above the figures is empty and flat;
+        // the cards' own diagrams below draw circles of their own
+        strip: document.getElementById("meeting-view")!.childElementCount,
+        flat: document.getElementById("meeting-view")!.getBoundingClientRect().height,
       };
     });
     expect(at.scrolled).toBeGreaterThan(100);
@@ -137,6 +140,7 @@ test.describe(() => {
     expect(at.head).toBeLessThanOrEqual(1);
     expect(at.beneath).toBe(true);
     expect(at.held).toBe(true);
-    expect(at.dots).toBe(0);
+    expect(at.strip).toBe(0);
+    expect(at.flat).toBe(0);
   });
 });
