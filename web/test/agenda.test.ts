@@ -40,9 +40,24 @@ it("keeps review the ballot on the cut's row while the ballot is built, before a
 });
 
 // R-0994, R-0992
-it("says opening the vote on Next meeting while the vote opens, with no button to open it again", () => {
+it("adds no line or button under the coders while the vote opens, the cut's row saying so", () => {
   const step = agendaOf([{ ballot: BallotState.Opening }, { ballot: BallotState.Built }]).step();
-  expect(step).toBe(`<div class="plnote">opening the vote</div>`);
+  expect(step).toBe("");
+});
+
+// R-0994
+it("keeps the cut's row on the agenda while the vote opens, reading opening the vote, with no buttons", () => {
+  const cut = { id: 2, owner: "Dana", started: true, ballot: BallotState.Opening, ratified_at: null };
+  const body = { innerHTML: "" };
+  Object.assign(agendaOf([cut]), { body, coders: [], ratified: [], next: null }).render();
+  const page = body.innerHTML;
+  expect(page).toContain(
+    `<div class="sn-row push tb-cut" data-cut="2"><div class="sn-m"><div class="sn-t">Dana</div>` +
+      `<div class="sn-s"></div><div class="sn-s">opening the vote</div></div></div>`,
+  );
+  expect(page.match(/opening the vote/g)).toHaveLength(1);
+  expect(page).not.toMatch(/tb-pairs|tb-vote|tb-build/);
+  expect(page).not.toContain("Nothing is on the agenda yet.");
 });
 
 // R-0994, R-0992

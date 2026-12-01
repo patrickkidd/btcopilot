@@ -60,7 +60,7 @@ const BALLOT_WORDS: Record<BallotState, string> = {
   [BallotState.Building]: "building the ballot",
   [BallotState.Built]: "the ballot is built",
   [BallotState.Failed]: "the ballot did not build",
-  [BallotState.Opening]: "",
+  [BallotState.Opening]: "opening the vote",
   [BallotState.Open]: "",
 };
 
@@ -307,8 +307,9 @@ export class Agenda {
   }
 
   /** The one button under the coders: build the ballots, then once every one
-   * is built, open the vote; while one builds or the vote opens, neither; a
-   * failed opening says so over the button (R-0992). */
+   * is built, open the vote; while one builds, neither; while the vote opens,
+   * nothing, the cut's row saying so; a failed opening says so over the
+   * button (R-0992, R-0994). */
   private step(): string {
     if (this.cuts.every((cut) => cut.ballot === BallotState.Open))
       return `<div class="plnote">The vote is open.</div>`;
@@ -316,8 +317,7 @@ export class Agenda {
       return `<button class="nudge tb-build" type="button">build the ballot</button>`;
     if (this.cuts.some((cut) => cut.ballot === BallotState.Building))
       return `<div class="plnote">building the ballot</div>`;
-    if (this.cuts.some((cut) => cut.ballot === BallotState.Opening))
-      return `<div class="plnote">opening the vote</div>`;
+    if (this.cuts.some((cut) => cut.ballot === BallotState.Opening)) return "";
     return (
       (this.cuts.some((cut) => cut.vote_open_failed)
         ? `<div class="plnote">The vote did not open.</div>`
