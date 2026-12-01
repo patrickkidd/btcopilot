@@ -2294,3 +2294,7 @@ the coding screen included. R-0979: the date catch-up re-dates the scribe's own 
 coding copies from the birth dates (commits 54e6a2ef, a1f8d2c0, 5897e695). A couple event's opinion
 card on the ballot names both people and writes them as a couple (commits 5991c686, 56d2fa78). The
 work was resumed in a new session after the first ran out of room.
+
+## 2026-12-01: FD-393 released to production, the date catch-up run, the old votes deleted
+
+The release workflow released FD-393 at commit beea6886 from the ticket branch at 02:01 UTC (run 46557919537); PR 168 stays an open draft. The migration 1b00000000c7 added diagrams.ground_truth_diagram_id. After a second backup the date catch-up ran from 03:32 to 03:44 UTC: the first plan covered 58 events on 7 diagrams, one apply wrote 55 events, and a second plan for the 3 events not written covered them, its apply writing 1 more. End state: 56 events written, 1 cleared, 2 left as they were, none holding a stand-in date; 59 model calls on claude-opus-5-5, $3.04. At 03:42 UTC the 182 votes on the first cut (cast 2026-10-29 after its vote opened 2026-10-28, which Patrick called a mistake) were deleted with `review votes delete 2 --yes`, and the vote was un-opened; the 184 old ballot items stay until the ballot is built. Not done: the ballot for the first cut is not built on production. Commit cff2a3f7 lets the scribe's eval cases run on the scribe's production model; one run passed 9 of 9 on gemini-3.8-flash, 22 calls, $0.11. Details are in STATE.md under FD-393.

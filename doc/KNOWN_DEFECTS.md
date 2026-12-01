@@ -50,3 +50,10 @@ Cause unknown, predates FD-381, no fix attempted.
 | R-0487 | 1629 of 1665 live write calls had their item in the turn's change rows (2856 of 2953 on the 2026-11-16 dump). | the cause found |
 | R-0487 | 127 turn events from 44 turns (20 to 28 October) are carried by no statement and no coder's note (2026-11-16 dump). | the cause found |
 | — | Deleting a session whose lines a cut starts or ends on fails with a server error (the cut's foreign key), seen by the migration gate on the 2026-11-16 dump. | a decision: whether that session can be deleted, and what happens to the cut |
+
+## Found 2026-12-01 on production
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0979 | In the date catch-up, when the model's reread asks to clear an event's date and sets its certainty in the same write, the event tool refuses the write with its stand-in message and the event keeps its stand-in date, counted "failed when planned". Seen on 1 of 58 events on 2026-12-01; a second plan completed it. | a fix in the catch-up or the event tool |
+| — | `flask admin run -- review votes delete <cut>` with no `--yes` prints only the gate's preview and the help, never the command's own listing of what it would delete; with `--yes` it deletes in the same run. The count to check before deleting has to come from a read-only query. | the preview to list the votes, or the gate to run the command's own dry run |

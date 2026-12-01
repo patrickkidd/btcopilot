@@ -33,9 +33,13 @@ takes it. What changed in these two tickets, per topic in [TOPICS.md](TOPICS.md)
   thread per open page). **Deferred:** FD-392, the baseline pattern between two people
   (T-21; R-0948 is on hold as drawn).
 
-## FD-393 — on the branch, not released (2026-11-21)
+## FD-393 — released to production from the branch (2026-12-01)
 
-No release has run from FD-393; another branch holds the deploy lock.
+On 2026-12-01 at 02:01 UTC the release workflow (run 46557919537) released FD-393 at commit beea6886 to production, from the ticket branch. PR 168 is open, a draft, not merged. Production runs image tag fd-393-gbeea688 on the app, worker, shadow and beat containers, healthy. The deploy lock names FD-393. The branch's one migration ran (alembic version 1b00000000c7, adds diagrams.ground_truth_diagram_id). Backup before the release: /root/backups/prod-2026-12-01-pre-beea688.dump. Commit cff2a3f7 (the scribe's eval cases can run on the scribe's production model) is pushed and not on production.
+
+- **Done on production, 2026-12-01.** The date catch-up ran, 03:32 to 03:44 UTC, after a second backup (/root/backups/prod-2026-12-01-pre-redate.dump). The plan covered 58 events on 7 diagrams of 4 users, 55 of them on coding diagrams: 31 held a stand-in date, 23 were the scribe's own estimate, 4 were dated before the birth of their person. One apply wrote 55 events, cleared 1 after a refused estimate and left 3 as they were; one plan more covered the 3 and its apply wrote 1 event. End state: 56 events written, 1 cleared, 2 left as they were; no event the catch-up covers holds a stand-in date. 59 model calls on claude-opus-5-5 under purpose backfill, $3.04. The five re-dates Patrick approved on 2026-11-30 are stored as approved. Undo: `flask admin run -- diagrams redate undo <plan path> --yes`; the plans are in the instance folder under redate-plans.
+- **Done on production, the old votes.** The first cut (review cut id 2) had 182 votes from one coder, cast on 2026-10-29 after its vote was opened on 2026-10-28. Patrick called that a mistake and said to delete them. On 2026-12-01 at 03:42 UTC `review votes delete 2 --yes` deleted them and emptied review_cuts.vote_opened_at, so the vote is not open. review_votes holds 0 rows. The 184 old ballot items stay until the ballot is built.
+- **Scribe eval cases.** One run on 2026-12-01: 9 of 9 cases passed on gemini-3.8-flash, 22 calls, $0.11.
 
 - **Date catch-up** (`flask admin diagrams redate`). In coding copies that are not deleted it also
   re-dates events dated before the birth of the person they are about and the scribe's own date
@@ -46,9 +50,7 @@ No release has run from FD-393; another branch holds the deploy lock.
   years, 25 in the four finished coding copies of the first cut); an independent comparison of every
   diagram before and after found only those events changed, and only in their date fields; the
   first cut's ballot built from that copy has 109 pairings.
-- **Open.** Patrick's walk of the look over the pairings and of the vote on that copy; the open
-  questions about the ballot screens; before any release, the 182 votes already cast on the first
-  cut on production.
+- **Open.** The ballot for the first cut is not built on production: Patrick builds it from Next meeting ("build the ballot"), checks it, votes, then opens the vote to the coders. The meeting, which writes kept opinions into the ground truth diagram, has not been used on production. The open questions about the ballot screens.
 
 ## FD-381 — hand-over of 2026-10-15 (merged as PR 161; kept for reference)
 
