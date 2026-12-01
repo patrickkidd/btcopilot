@@ -1564,7 +1564,6 @@ export class Ballot {
   /** The ballot item the screen came from when it is on an agreed pairing. */
   private from = 0;
   private cutId = 0;
-  /** Pairings whose coders' own words are shown whole. */
   private sheet: PairSheet;
   private list: ItemList;
   private chip = el("div", "bl-chip");
