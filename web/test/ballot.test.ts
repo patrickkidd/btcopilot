@@ -832,7 +832,7 @@ function ballot(items: BallotItem[], review: boolean, votes: Vote[] = []) {
     records: new Map(),
     mine: new Map(votes.map((one) => [one.review_item_id, one])),
     screen,
-    handlers: { onTitle() {}, onMoved() {} },
+    handlers: { onTitle() {}, onMoved() {}, onOpening: vi.fn() },
     context: { drop() {}, tapped: () => false, up: false, close: vi.fn() },
     list: { open: (fill: ListFill) => opened.push(fill), up: false, close: vi.fn(), drop() {} },
     how: { up: false, close: vi.fn(), drop() {} },
@@ -1090,6 +1090,19 @@ describe("the ballot without the dots", () => {
     await board.openVote();
     expect(opened.at(-1)!.note).toBe(said);
     expect(board.review).toBe(true);
+  });
+
+  // R-0994
+  it("goes back to Next meeting once the vote is opening, and stays on the ballot with the sentence when refused", async () => {
+    const said = "the vote is opening";
+    vi.mocked(api.openVote).mockRejectedValueOnce(new api.Failed(409, "PATCH /cuts/7", said));
+    const { board, opened } = ballot([split2(52)], true);
+    await board.openVote();
+    expect(opened.at(-1)!.note).toBe(said);
+    expect(board.handlers.onOpening).not.toHaveBeenCalled();
+    vi.mocked(api.openVote).mockResolvedValueOnce({} as never);
+    await board.openVote();
+    expect(board.handlers.onOpening).toHaveBeenCalledOnce();
   });
 
   const asAdmin = async (run: () => unknown) => {

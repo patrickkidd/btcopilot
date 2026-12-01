@@ -505,6 +505,7 @@ const ballot = new Ballot(
       screenAt = voteAt(voting!.cutId);
       sync();
     },
+    onOpening: () => void ballotBack(),
   },
   context,
 );

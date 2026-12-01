@@ -50,6 +50,8 @@ export interface BallotHandlers {
   onTitle(title: string | Title): void;
   /** Another pairing is on screen. */
   onMoved(): void;
+  /** The vote is opening in the background: back to Next meeting. */
+  onOpening(): void;
 }
 
 /** The fields an opinion can differ from the others by, in the order they read. */
@@ -1891,22 +1893,21 @@ export class Ballot {
     this.step(found < 0 ? Math.min(here + 1, this.pairings.length - 1) : found);
   }
 
-  /** Patrick opens the vote: the ballot is the coders' from here on, and his
-   * screen comes back as theirs, on the ballot item it was on. */
+  /** Patrick opens the vote: it opens in the background, and his screen goes
+   * back to Next meeting, which says so while it runs (R-0994). */
   private async openVote(): Promise<void> {
     tap(Feature.AgendaOpenVote);
-    const here = this.onAgreed() ? this.pairings[this.from] : this.pairing();
     try {
       await api.openVote(this.cutId);
     } catch (error) {
       // the fixed check refuses a ballot it finds unsound and says why, which
       // he reads at the top of the list he opened the vote from
-      if (!(error instanceof api.Failed && error.status === 400)) throw error;
+      if (!(error instanceof api.Failed && [400, 409].includes(error.status))) throw error;
       this.showList("all", error.said);
       return;
     }
     this.list.drop();
-    await this.open(this.cutId, here?.item.id ?? null);
+    this.handlers.onOpening();
   }
 
   /** Patrick closes the vote again: his screen comes back to checking the
