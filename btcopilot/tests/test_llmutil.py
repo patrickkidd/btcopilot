@@ -188,11 +188,17 @@ class Client:
 
 def test_structured_calls_read_the_local_models_answer(anthropic_env):
     # R-0507
-    anthropic_env.setattr(llmutil, "_extraction_anthropic_client", Client)
+    anthropic_env.setattr(llmutil, "_structured_anthropic_client", Client)
     parsed = asyncio.run(
         llmutil.claude_structured("prompt", Named, "qwen3:8b", {}, 100)
     )
     assert parsed.value == Named(name="Harold")
+
+
+def test_the_structured_call_for_claude_reads_the_key_the_box_has(anthropic_env):
+    # R-0961
+    client = llmutil._structured_anthropic_client()
+    assert client.api_key == "anthropic-key"
 
 
 def test_sonnet_5_5_costs_what_sonnet_5_costs():
@@ -255,7 +261,7 @@ def test_the_structured_call_sends_the_schema_as_the_output_format(anthropic_env
     anthropic_env.setenv(SETTING, Provider.Anthropic.value)
     sent: list[dict] = []
     anthropic_env.setattr(
-        llmutil, "_extraction_anthropic_client", lambda: AsyncSeen(sent)
+        llmutil, "_structured_anthropic_client", lambda: AsyncSeen(sent)
     )
 
     def structured(model: str) -> dict:
@@ -298,7 +304,7 @@ def test_the_local_model_gets_the_schema_in_the_prompt(anthropic_env):
     anthropic_env.setenv(llmutil.LOCAL_MODEL, "qwen3:8b")
     sent: list[dict] = []
     anthropic_env.setattr(
-        llmutil, "_extraction_anthropic_client", lambda: AsyncSeen(sent)
+        llmutil, "_structured_anthropic_client", lambda: AsyncSeen(sent)
     )
     with pytest.raises(Sent):
         asyncio.run(
@@ -326,7 +332,7 @@ def test_an_answer_that_is_not_the_json_asked_for_is_unreadable(anthropic_env):
             )
             self.beta.messages.message = said.model_copy(update={"content": [text]})
 
-    anthropic_env.setattr(llmutil, "_extraction_anthropic_client", Prose)
+    anthropic_env.setattr(llmutil, "_structured_anthropic_client", Prose)
     with pytest.raises(llmutil.Unreadable):
         asyncio.run(llmutil.claude_structured("prompt", Named, "qwen3:8b", {}, 100))
 
@@ -345,7 +351,7 @@ def test_the_local_models_json_in_a_markdown_fence_is_read(anthropic_env):
     # R-0856
     anthropic_env.setenv(llmutil.LOCAL_URL, "http://127.0.0.1:11434")
     anthropic_env.setenv(llmutil.LOCAL_MODEL, "qwen3:8b")
-    anthropic_env.setattr(llmutil, "_extraction_anthropic_client", Fenced)
+    anthropic_env.setattr(llmutil, "_structured_anthropic_client", Fenced)
     parsed = asyncio.run(
         llmutil.claude_structured("prompt", Named, "qwen3:8b", {}, 100)
     )
@@ -355,7 +361,7 @@ def test_the_local_models_json_in_a_markdown_fence_is_read(anthropic_env):
 def test_claudes_json_in_a_markdown_fence_is_unreadable(anthropic_env):
     # R-0856
     anthropic_env.setenv(SETTING, Provider.Anthropic.value)
-    anthropic_env.setattr(llmutil, "_extraction_anthropic_client", Fenced)
+    anthropic_env.setattr(llmutil, "_structured_anthropic_client", Fenced)
     haiku = "claude-haiku-4-5-20251001"
     with pytest.raises(llmutil.Unreadable):
         asyncio.run(llmutil.claude_structured("prompt", Named, haiku, {}, 100))

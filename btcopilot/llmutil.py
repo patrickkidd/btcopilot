@@ -525,12 +525,12 @@ LOCAL_URL = "BTCOPILOT_LOCAL_URL"
 LOCAL_MODEL = "BTCOPILOT_LOCAL_MODEL"
 
 
-def anthropic_args(key: str = "ANTHROPIC_API_KEY") -> dict:
+def anthropic_args() -> dict:
     """The client's endpoint and key: the local server's, else Anthropic's."""
     url = os.environ.get(LOCAL_URL)
     if url:
         return {"base_url": url, "api_key": "local"}
-    return {"api_key": os.environ[key]}
+    return {"api_key": os.environ["ANTHROPIC_API_KEY"]}
 
 
 def local_model() -> str | None:
@@ -579,11 +579,11 @@ def anthropic_client(**options) -> anthropic.Anthropic | anthropic.AnthropicBedr
 
 
 def async_anthropic_client(
-    key: str = "ANTHROPIC_API_KEY", **options
+    **options,
 ) -> anthropic.AsyncAnthropic | anthropic.AsyncAnthropicBedrock:
     if _bedrock():
         return anthropic.AsyncAnthropicBedrock(aws_region=region(), **options)
-    return anthropic.AsyncAnthropic(**anthropic_args(key), **options)
+    return anthropic.AsyncAnthropic(**anthropic_args(), **options)
 
 
 def _anthropic_client():
@@ -592,13 +592,12 @@ def _anthropic_client():
     )
 
 
-ANTHROPIC_EXTRACTION_TIMEOUT = 600  # seconds
+ANTHROPIC_STRUCTURED_TIMEOUT = 600  # seconds
 
 
-def _extraction_anthropic_client():
+def _structured_anthropic_client():
     return async_anthropic_client(
-        "ANTHROPIC_EXTRACTION_API_KEY",
-        timeout=ANTHROPIC_EXTRACTION_TIMEOUT,
+        timeout=ANTHROPIC_STRUCTURED_TIMEOUT,
         max_retries=ANTHROPIC_MAX_RETRIES,
     )
 
@@ -890,7 +889,7 @@ async def claude_structured(prompt, response_format, model, schema, limit):
         value = json.loads(message["content"][0]["text"])
         return Parsed(from_dict(response_format, value), Spent(), Served(message["model"]))
 
-    client = _extraction_anthropic_client()
+    client = _structured_anthropic_client()
     resolved_model = wire_model(model)
     async with client.beta.messages.stream(
         model=resolved_model,
