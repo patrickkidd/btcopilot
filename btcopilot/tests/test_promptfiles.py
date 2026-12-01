@@ -51,6 +51,7 @@ def rendered(module, names) -> dict:
     out["scribe_prompt/record"] = module.scribe_prompt(record=RECORD)
     out["tool_meanings"] = {str(k): v for k, v in module.tool_meanings().items()}
     out["generic_name"] = module.generic_name("Marcus", module.Role.Father)
+    out["choices"] = module.files().text("choices", lines=TRANSCRIPT, items=RECORD)
     return out
 
 
@@ -148,6 +149,13 @@ def test_the_scribe_gives_every_date_its_certainty(public):
     assert "Whenever you add an event or change its date, always give its date_certainty" in prompt
     assert "certain when the coder gave the exact day" in prompt
     assert "approximate when they gave only the month" in prompt
+
+
+def test_the_choices_prompt_carries_the_lines_and_the_lettered_items(public):
+    # R-0992, R-0996
+    prompt = public.files().text("choices", lines=TRANSCRIPT, items=RECORD)
+    assert TRANSCRIPT in prompt and RECORD in prompt
+    assert "{A}" in prompt and "item_id" in prompt
 
 
 def test_a_prompt_renders_the_fragments_it_includes(tmp_path):

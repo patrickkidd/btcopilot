@@ -709,6 +709,42 @@ Whether nudging is on, and when the agenda was last nudged.
 |---|---|
 | `--json` | Print JSON, not a table. |
 
+### `flask admin review statuses`
+
+Recompute whether each item of a ballot not yet open is agreed or disputed by the one rule the ballot now uses: agreed when its versions read the same on screen and no coder left it out [Oracle: R-0995]. plan, apply, undo. Back the database up before apply.
+
+### `flask admin review statuses apply <path>`
+
+Write the plan's statuses and remove its votes, once per plan; an item whose status or cut moved since the plan is left as it was.
+
+Changes something: needs `--yes`.
+
+| Argument | What it is |
+|---|---|
+| `path` | required |
+| `--json` | Print JSON, not a table. |
+
+### `flask admin review statuses plan`
+
+Every item whose status the rule changes, on every cut whose vote is not open and which is not ratified, and the votes on each item going agreed, which apply removes with it. Writes nothing to the database.
+
+| Argument | What it is |
+|---|---|
+| `--plans` | Where the plan is saved; left out, review-statuses in the instance folder. |
+| `--new` | Start a new plan, not the unapplied one. |
+| `--json` | Print JSON, not a table. |
+
+### `flask admin review statuses undo <path>`
+
+Put back every status the plan's apply wrote and every vote it removed, with their own ids, once.
+
+Changes something: needs `--yes`.
+
+| Argument | What it is |
+|---|---|
+| `path` | required |
+| `--json` | Print JSON, not a table. |
+
 ### `flask admin review votes`
 
 The coders' votes on a cut's ballot.

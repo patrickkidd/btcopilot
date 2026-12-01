@@ -3,11 +3,13 @@
 import datetime
 
 from flask import abort, jsonify, request
+from werkzeug.exceptions import Conflict
 
 from btcopilot.extensions import db
 from btcopilot.models import Diagram
 from btcopilot.review import (
     adapter,
+    choices,
     divergence,
     export,
     notify,
@@ -50,6 +52,7 @@ def payload(cut: Cut) -> dict:
     data["started"] = len(cut.codings) > 0
     data["pairing_agent"] = pairing.agent(cut)
     data["ballot"] = pairing.ballot(cut).value
+    data["vote_open_failed"] = pairing.opening(cut) is pairing.Opening.Failed
     return data
 
 
@@ -173,14 +176,17 @@ def cut_patch(cut_id: int):
         admin()
         if cut.vote_opened_at is not None:
             raise ValueError("that vote is already open")
+        if pairing.ballot(cut) is pairing.Ballot.Opening:
+            raise Conflict("the vote is opening")
         # Opening is the second step: the pairings are built and looked over
-        # first, and opening never builds them again (R-0963).
+        # first, and opening never builds them again (R-0963); the job that
+        # writes the open vote's text opens it (R-0994).
         if pairing.ballot(cut) is not pairing.Ballot.Built:
             raise ValueError("the ballot's pairings are not built yet")
         pairing.check(cut)
         pairing.settle(cut)
-        cut.vote_opened_at = adapter.utcnow()
-        snapshot.recompute(cut)
+        choices.start(cut, admin().id)
+        return jsonify(payload(cut)), 202
     elif "vote_opened_at" in body:
         admin()
         _close(cut)
@@ -238,6 +244,8 @@ def _close(cut: Cut):
             "the meeting before closing the vote."
         )
     cut.vote_opened_at = None
+    for item in cut.items:
+        item.choices_description = None
 
 
 def _tell(cut: Cut):

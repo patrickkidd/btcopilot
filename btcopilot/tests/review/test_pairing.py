@@ -15,10 +15,8 @@ from btcopilot.review.models import Cut, Item, ReviewStatus, Vote, VoteChoice
 from btcopilot.review.models.item import PairingConfidence
 from btcopilot.review.pairing import Answer, Entry, Pairing
 from btcopilot.schema import ItemKind
-from btcopilot.tests.review.conftest import coded, ground_truth, person, shift
+from btcopilot.tests.review.conftest import QUEUE, coded, ground_truth, person, shift
 
-# The queue, stood in for: the job runs where it is sent.
-QUEUE = Mock(send_task=lambda name, args, kwargs: pairing.built(*args, **kwargs))
 
 
 def words(kind, item) -> tuple:
@@ -902,7 +900,7 @@ def test_opening_again_counts_the_votes_that_remain(
     )
 
     opened = patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
-    assert opened.status_code == 200
+    assert opened.status_code == 202
     cut = db.session.get(Cut, cut.id)
     assert routes.unvoted(cut, coder.user.id)[0] == 2
     assert not routes.voted(cut, coder.user)

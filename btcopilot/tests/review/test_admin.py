@@ -8,7 +8,8 @@ from btcopilot.extensions import db
 from btcopilot.models import Change, Diagram
 from btcopilot.review.models import Coding, Cut, Item, Note, ReviewStatus, Vote, VoteChoice
 from btcopilot.schema import ItemKind
-from btcopilot.tests.review.conftest import coded
+from btcopilot.tests.review.conftest import coded, person, shift
+from btcopilot.tests.review.test_pairing import build
 
 
 def invoke(flask_app, *args):
@@ -250,3 +251,84 @@ def test_votes_delete_refuses_a_ratified_cut(flask_app, test_user_2, cut):
     assert result.exit_code != 0
     assert f"cut {cut.id} was ratified" in result.output
     assert Vote.query.count() == 2
+
+
+def stale(patrick, test_user, test_user_2, cut) -> Item:
+    """A built ballot with one item the old rule left disputed though its
+    versions read the same on screen, and a vote on it."""
+    worse = dict(shift(10, 1, "worried"), title="Worse")
+    bad = dict(shift(20, 5, "worried"), title="Not good")
+    coded(test_user, cut, {"people": [person(1, "Ann")], "events": [worse]})
+    coded(test_user_2, cut, {"people": [person(5, "Ann")], "events": [bad]})
+    build(patrick, cut)
+    item = Item.query.filter_by(cut_id=cut.id, item_kind=ItemKind.Event).one()
+    item.status = ReviewStatus.Disputed
+    db.session.add(
+        Vote(review_item_id=item.id, user_id=test_user.id, choice=VoteChoice.Drop)
+    )
+    db.session.commit()
+    return item
+
+
+def statuses(flask_app, *args):
+    return invoke(flask_app, "run", "--", "review", "statuses", *args, "--yes")
+
+
+def plan(flask_app, tmp_path):
+    return invoke(flask_app, "review", "statuses", "plan", "--plans", str(tmp_path), "--json")
+
+
+def first_json(output: str):
+    return json.JSONDecoder().raw_decode(output)[0]
+
+
+def test_statuses_plan_apply_and_undo_bring_a_built_ballot_to_the_one_rule(
+    flask_app, patrick, test_user, test_user_2, cut, tmp_path
+):
+    # R-0995
+    item = stale(patrick, test_user, test_user_2, cut)
+    vote_id = Vote.query.one().id
+
+    planned = plan(flask_app, tmp_path)
+    assert planned.exit_code == 0, planned.output
+    rows = first_json(planned.output)
+    assert [(r["item"], r["before"], r["after"]) for r in rows] == [
+        (item.id, "disputed", "agreed")
+    ]
+    path = rows[0]["plan"]
+    assert db.session.get(Item, item.id).status is ReviewStatus.Disputed
+
+    applied = statuses(flask_app, "apply", path)
+    assert applied.exit_code == 0, applied.output
+    assert (
+        "1 items changed on 1 cuts (1 agreed, 0 disputed); 1 votes removed; "
+        "0 left as they were"
+    ) in applied.output
+    db.session.expire_all()
+    assert db.session.get(Item, item.id).status is ReviewStatus.Agreed
+    assert Vote.query.count() == 0
+    assert statuses(flask_app, "apply", path).exit_code != 0
+
+    undone = statuses(flask_app, "undo", path)
+    assert undone.exit_code == 0, undone.output
+    db.session.expire_all()
+    assert db.session.get(Item, item.id).status is ReviewStatus.Disputed
+    assert [v.id for v in Vote.query.all()] == [vote_id]
+
+
+def test_statuses_apply_leaves_an_item_that_moved_since_the_plan(
+    flask_app, patrick, test_user, test_user_2, cut, tmp_path
+):
+    # R-0995
+    item = stale(patrick, test_user, test_user_2, cut)
+    planned = plan(flask_app, tmp_path)
+    path = first_json(planned.output)[0]["plan"]
+    db.session.get(Item, item.id).status = ReviewStatus.Agreed
+    db.session.commit()
+
+    applied = statuses(flask_app, "apply", path)
+    assert applied.exit_code == 0, applied.output
+    assert [r["left"] for r in first_json(applied.output)] == [
+        "its status or cut moved since the plan"
+    ]
+    assert Vote.query.count() == 1
