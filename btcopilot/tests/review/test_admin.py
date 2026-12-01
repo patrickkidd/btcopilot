@@ -296,12 +296,16 @@ def test_statuses_plan_apply_and_undo_bring_a_built_ballot_to_the_one_rule(
         (item.id, "disputed", "agreed")
     ]
     path = rows[0]["plan"]
+    assert (
+        "1 item would change on 1 cut (1 agreed, 0 disputed); 1 vote would be "
+        f"removed; 0 left as they were in {path}"
+    ) in planned.output
     assert db.session.get(Item, item.id).status is ReviewStatus.Disputed
 
     applied = statuses(flask_app, "apply", path)
     assert applied.exit_code == 0, applied.output
     assert (
-        "1 items changed on 1 cuts (1 agreed, 0 disputed); 1 votes removed; "
+        "1 item changed on 1 cut (1 agreed, 0 disputed); 1 vote removed; "
         "0 left as they were"
     ) in applied.output
     db.session.expire_all()

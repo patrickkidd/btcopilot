@@ -325,7 +325,7 @@ def statuses_plan(plans, fresh):
     path.write_text(
         json.dumps({"made": made, "items": changed, "votes": cast}, indent=2)
     )
-    line = f"{summary(changed, cast)} in {path}"
+    line = f"{summary(changed, cast, planned=True)} in {path}"
     click.get_current_context().call_on_close(lambda: click.echo(line, err=True))
     return ["cut", "item", "before", "after", "plan"], [dict(r, plan=str(path)) for r in changed]
 
@@ -341,13 +341,21 @@ def vote_row(vote: Vote) -> dict:
     }
 
 
-def summary(changed: list[dict], cast: list[dict], left: int = 0) -> str:
+def summary(
+    changed: list[dict], cast: list[dict], left: int = 0, planned: bool = False
+) -> str:
     agreed = sum(r["after"] == ReviewStatus.Agreed for r in changed)
+    change, remove = ("would change", "would be removed") if planned else ("changed", "removed")
     return (
-        f"{len(changed)} items changed on {len({r['cut'] for r in changed})} cuts"
+        f"{counted(len(changed), 'item')} {change} on"
+        f" {counted(len({r['cut'] for r in changed}), 'cut')}"
         f" ({agreed} agreed, {len(changed) - agreed} disputed);"
-        f" {len(cast)} votes removed; {left} left as they were"
+        f" {counted(len(cast), 'vote')} {remove}; {left} left as they were"
     )
+
+
+def counted(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
 def unapplied(folder: pathlib.Path) -> pathlib.Path | None:

@@ -109,6 +109,6 @@ def test_the_open_votes_text_names_each_choice_by_letter_and_takes_no_side():
     for choice in parsed.value.choices:
         print(choice.item_id, choice.text)
     wanted = {item["id"]: [o["letter"] for o in item["options"]] for item in ITEMS}
-    assert choices.problems(parsed.value, wanted) == {}
+    assert choices.broken(parsed.value, wanted) == {}
     said = [(c.item_id, BANNED.findall(c.text)) for c in parsed.value.choices]
     assert [s for s in said if s[1]] == []

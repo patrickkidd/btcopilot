@@ -4,13 +4,15 @@ sentences on what the item is about and what sets each lettered box apart; a
 job on the worker, after which the vote is open [Oracle: R-0992, R-0993,
 R-0994].
 
-A fixed check holds every text to two sentences naming each of its item's
-boxes once, by letter, in the order shown. A failure is one observation on the
-cut's diagram and leaves the ballot built and shut, as before the tap; the call
-is never made again until Patrick taps again.
+A fixed check holds every text to what the screen needs: some text, naming
+each of its item's boxes once, by letter, in the order shown, and no other
+brace. The items whose text fails are asked again once, in one more call; if
+any still fails, nothing is stored and the ballot stays built and shut, as
+before the tap. Any failing text is one observation on the cut's diagram.
 """
 
 import dataclasses
+import enum
 import json
 import logging
 import re
@@ -39,8 +41,15 @@ TASK = "review_choices"
 WRITER = Writer(model="claude-sonnet-5-5", effort="high")
 LIMIT = 64000
 KIND = {ItemKind.Person: "person", ItemKind.PairBond: "couple", ItemKind.Event: "event"}
-SENTENCES = re.compile(r"(?<=[.!?])\s+")
 LETTERS = re.compile(r"\{([A-Z])\}")
+
+
+class Broke(enum.StrEnum):
+    Missing = "no text"
+    Repeated = "two texts"
+    Empty = "empty"
+    Letters = "letters not the item's, once each in order"
+    Brace = "a brace that is not a letter"
 
 
 @dataclasses.dataclass
@@ -122,19 +131,21 @@ def _written(cut: Cut, user_id: int, turn_id: str) -> None:
     texts = {}
     if balloted:
         meter = Metered(user_id, cut.diagram_id, turn_id, Purpose.Choices)
-        answer = meter.structured(
-            prompt(cut, balloted, drawn),
-            Answer,
-            SCHEMA,
-            LIMIT,
-            model=WRITER.model,
-            effort=WRITER.effort,
-        )
-        found = problems(answer, {i.id: letters(drawn[i.id]) for i in balloted})
-        if found:
-            pairing.opening_failed(cut, turn_id, found)
-            return
-        texts = {c.item_id: c.text.strip() for c in answer.choices}
+        wanted = {i.id: letters(drawn[i.id]) for i in balloted}
+        first = written_by(meter, cut, balloted, drawn)
+        failing = broken(first, wanted)
+        texts = stood(first, wanted, failing)
+        if failing:
+            again = [i for i in balloted if i.id in failing]
+            asked = {i.id: wanted[i.id] for i in again}
+            second = written_by(meter, cut, again, drawn)
+            still = broken(second, asked)
+            texts |= stood(second, asked, still)
+            detail = {"failed": failed(first, failing, second, still)}
+            if still:
+                pairing.opening_failed(cut, turn_id, detail)
+                return
+            pairing.observed(cut, turn_id, dict(detail, step=pairing.NAME_CHOICES))
     for item in items:
         item.choices_description = texts.get(item.id)
     cut.vote_opened_at = adapter.utcnow()
@@ -144,6 +155,44 @@ def _written(cut: Cut, user_id: int, turn_id: str) -> None:
     }
     db.session.commit()
     _log.info(f"Cut {cut.id}: the vote is open, {len(texts)} texts written")
+
+
+def written_by(
+    meter: Metered, cut: Cut, items: list[Item], drawn: dict[int, pairing.Boxes]
+) -> Answer:
+    return meter.structured(
+        prompt(cut, items, drawn),
+        Answer,
+        SCHEMA,
+        LIMIT,
+        model=WRITER.model,
+        effort=WRITER.effort,
+    )
+
+
+def stood(answer: Answer, wanted: dict, failing: dict) -> dict[int, str]:
+    return {
+        c.item_id: c.text.strip()
+        for c in answer.choices
+        if c.item_id in wanted and c.item_id not in failing
+    }
+
+
+def failed(first: Answer, failing: dict, second: Answer, still: dict) -> list:
+    """Each failing item's text and the rule it broke, and whether the repair
+    fixed it; when it did not, the second text and its rule too."""
+    said = {c.item_id: c.text for c in first.choices}
+    again = {c.item_id: c.text for c in second.choices}
+    return [
+        {
+            "item_id": i,
+            "text": said.get(i),
+            "broke": broke,
+            "repaired": i not in still,
+        }
+        | ({"again": again.get(i), "again_broke": still[i]} if i in still else {})
+        for i, broke in failing.items()
+    ]
 
 
 def letters(boxes: pairing.Boxes) -> list[str]:
@@ -206,32 +255,28 @@ def cited(item: Item, turns: dict, statements: list) -> str | None:
     return f"[line {line.id}] {who}: “{line.text or ''}”"
 
 
-def problems(answer: Answer, wanted: dict[int, list[str]]) -> dict:
-    """What breaks the fixed check: an item with no text or with two, a text
-    for an item not on the ballot, and a text that is not two sentences
-    naming its item's letters once each, in order, as {A}. Empty when every
-    text stands."""
-    given = [c.item_id for c in answer.choices]
-    found = {
-        "missing": [i for i in wanted if i not in given],
-        "unknown": [i for i in given if i not in wanted],
-        "repeated": sorted({i for i in given if given.count(i) > 1}),
-        "malformed": [
-            c.item_id
-            for c in answer.choices
-            if c.item_id in wanted and not reads(c.text, wanted[c.item_id])
-        ],
-    }
-    return {k: v for k, v in found.items() if v}
+def broken(answer: Answer, wanted: dict[int, list[str]]) -> dict[int, Broke]:
+    """Each item on the ballot whose text fails the fixed check, with the rule
+    it broke; empty when every text stands. A text for an item not asked
+    about is never stored."""
+    given: dict[int, list[str]] = {}
+    for c in answer.choices:
+        given.setdefault(c.item_id, []).append(c.text)
+    found = {i: rule(given.get(i, []), wanted[i]) for i in wanted}
+    return {i: r for i, r in found.items() if r}
 
 
-def reads(text: str, wanted: list[str]) -> bool:
-    parts = SENTENCES.split(text.strip())
+def rule(texts: list[str], wanted: list[str]) -> Broke | None:
+    if not texts:
+        return Broke.Missing
+    if len(texts) > 1:
+        return Broke.Repeated
+    text = texts[0].strip()
+    if not text:
+        return Broke.Empty
+    if LETTERS.findall(text) != wanted:
+        return Broke.Letters
     plain = LETTERS.sub("", text)
-    return (
-        len(parts) == 2
-        and all(p and p[-1] in ".!?" for p in parts)
-        and LETTERS.findall(text) == wanted
-        and "{" not in plain
-        and "}" not in plain
-    )
+    if "{" in plain or "}" in plain:
+        return Broke.Brace
+    return None

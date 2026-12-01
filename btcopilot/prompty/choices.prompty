@@ -7,7 +7,7 @@ inputs:
   items:
     type: string
 ---
-Each item of the ballot below cites one line of a conversation and offers options, each in a box marked with a letter. For each item write two short sentences: the first says what the cited line is about, the second names every option by its letter, written in braces as {A}, {B}, in the order given, with what sets it apart. Do not say which option is right.
+Each item of the ballot below cites one line of a conversation and offers options, each in a box marked with a letter. For each item write two short sentences: the first says what the cited line is about, the second names every option by its letter, written in braces as {A}, {B}, in the order given, with what sets it apart. Use exactly the letters the item gives, each once, and no other: an option shown as "left out" is named left out by its own letter, and an item with no such option has no left-out letter. Do not say which option is right.
 
 Answer with one entry per item: its id as item_id, and the two sentences as text.
 

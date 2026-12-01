@@ -108,30 +108,96 @@ def test_the_prompt_gives_each_item_its_cited_line_and_its_boxes_by_letter(
     assert "turn 0" in asked[0]
 
 
-def test_a_text_that_breaks_the_fixed_check_leaves_the_vote_shut_and_is_observed(
+def test_a_text_that_still_breaks_after_the_one_repair_leaves_the_vote_shut(
     patrick, coder, test_user, test_user_2, cut
 ):
-    # R-0992, R-0994
+    # R-0994, R-0992
     two_codings(test_user, test_user_2, cut)
     build(patrick, cut)
     item = disputed(cut)
-    meter, asked = answering(
-        Answer([Choice(item.id, "Option 1 is the likely one, {A}.")])
-    )
+    meter, asked = answering(Answer([Choice(item.id, "Option 1 is the one, {A}.")]))
 
     with patch.object(choices, "Metered", meter):
         assert opened(patrick, cut).status_code == 202
     read = patrick.get(f"/review/cuts/{cut.id}").get_json()
     assert (read["ballot"], read["vote_open_failed"]) == ("built", True)
     assert db.session.get(Cut, cut.id).vote_opened_at is None
+    assert {i.choices_description for i in Item.query.filter_by(cut_id=cut.id)} == {
+        None
+    }
     seen = Observation.query.filter_by(kind=ObservationKind.PairingCheck).one()
     assert seen.detail["step"] == "choices"
-    assert seen.detail["malformed"] == [item.id]
-    assert len(asked) == 1
+    assert seen.detail["failed"] == [
+        {
+            "item_id": item.id,
+            "text": "Option 1 is the one, {A}.",
+            "broke": choices.Broke.Letters,
+            "repaired": False,
+            "again": "Option 1 is the one, {A}.",
+            "again_broke": choices.Broke.Letters,
+        }
+    ]
+    assert len(asked) == 2
 
     assert opened(patrick, cut).status_code == 202
     read = patrick.get(f"/review/cuts/{cut.id}").get_json()
     assert (read["ballot"], read["vote_open_failed"]) == ("open", False)
+
+
+def test_the_items_whose_text_fails_are_asked_again_once_and_the_repair_opens(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0994, R-0992
+    two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    item = disputed(cut)
+    tries = []
+
+    def answered(cut_row):
+        tries.append(1)
+        good = plain(cut_row)
+        if len(tries) == 1:
+            return Answer(
+                [
+                    Choice(c.item_id, "Ann worried. {A} differs, {E} is left out.")
+                    if c.item_id == item.id
+                    else c
+                    for c in good.choices
+                ]
+            )
+        return Answer([c for c in good.choices if c.item_id == item.id])
+
+    meter, asked = answering(answered)
+    with patch.object(choices, "Metered", meter):
+        assert opened(patrick, cut).status_code == 202
+    assert patrick.get(f"/review/cuts/{cut.id}").get_json()["ballot"] == "open"
+    assert len(asked) == 2
+    balloted = [i for i in Item.query.filter_by(cut_id=cut.id) if i.choices_description]
+    assert [f'"id": {i.id},' in asked[1] for i in balloted].count(True) == 1
+    assert f'"id": {item.id},' in asked[1]
+    seen = Observation.query.filter_by(kind=ObservationKind.PairingCheck).one()
+    assert seen.detail["failed"] == [
+        {
+            "item_id": item.id,
+            "text": "Ann worried. {A} differs, {E} is left out.",
+            "broke": choices.Broke.Letters,
+            "repaired": True,
+        }
+    ]
+
+
+def test_a_ballot_whose_texts_all_stand_is_asked_once_and_observes_nothing(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0994
+    two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    meter, asked = answering(plain)
+
+    with patch.object(choices, "Metered", meter):
+        opened(patrick, cut)
+    assert len(asked) == 1
+    assert Observation.query.count() == 0
 
 
 def test_a_call_that_breaks_gives_the_opening_up_and_is_never_retried(
@@ -218,25 +284,29 @@ def test_a_ballot_with_nothing_disputed_opens_with_no_call(
     assert db.session.get(Cut, cut.id).vote_opened_at is not None
 
 
-def test_the_fixed_check_holds_each_text_to_two_sentences_naming_its_letters():
+def test_the_fixed_check_holds_each_text_to_its_letters_once_in_order():
     # R-0992, R-0996
     wanted = {1: ["A", "B"], 2: ["A", "B", "C"]}
+    other = (2, "It names Ann. {A} one, {B} two, {C} left out.")
 
     def found(*texts):
-        return choices.problems(Answer([Choice(i, t) for i, t in texts]), wanted)
+        return choices.broken(Answer([Choice(i, t) for i, t in texts]), wanted)
 
     good = "Ann moved. {A} is a shift in 1994, {B} is left out."
-    assert found((1, good), (2, "It names Ann. {A} one, {B} two, {C} left out.")) == {}
-    assert found((1, good)) == {"missing": [2]}
-    assert found((1, good), (2, good), (9, good))["unknown"] == [9]
-    assert found((1, good), (1, good), (2, good))["repeated"] == [1]
+    assert found((1, good), other) == {}
+    assert found((1, 'She said "go home." {A} is a shift, {B} left out.'), other) == {}
+    assert found((1, "{A} is a shift. {B} is left out. Ann moved."), other) == {}
+    assert found((1, good)) == {2: choices.Broke.Missing}
+    assert found((1, good), other, (9, good)) == {}
+    assert found((1, good), (1, good), other) == {1: choices.Broke.Repeated}
+    assert found((1, "  "), other) == {1: choices.Broke.Empty}
     for bad in (
-        "{A} is a shift, {B} is left out.",
         "Ann moved. {B} is left out, {A} is a shift.",
-        "Ann moved. {A} is a shift. {B} is left out.",
-        "Ann moved. {A} is a shift, {B} is {left} out.",
         "Ann moved. {A} is a shift, {A} again, {B} is left out.",
+        "Ann moved. {A} is a shift, {B} is one, {C} is left out.",
+        "Ann moved. {A} is a shift.",
     ):
-        assert found(
-            (1, bad), (2, "It names Ann. {A} one, {B} two, {C} left out.")
-        ) == {"malformed": [1]}
+        assert found((1, bad), other) == {1: choices.Broke.Letters}
+    assert found((1, "Ann moved. {A} is a shift, {B} is {left} out."), other) == {
+        1: choices.Broke.Brace
+    }
