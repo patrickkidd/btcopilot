@@ -243,6 +243,14 @@ async function leave(seen: string[], go: () => Promise<unknown>): Promise<void> 
 
 const caption = (page: Page) => page.locator("#ballot-caption");
 
+/** The way Patrick reaches the ballot: Next meeting from the account menu, then the cut's "review the ballot". */
+async function fromNextMeeting(page: Page): Promise<void> {
+  await page.goto("/app/");
+  await page.locator("#account").click();
+  await page.locator(".sn-pane.in .sn-row", { hasText: "Next meeting" }).click();
+  await page.locator(".tb-pairs").click();
+}
+
 /** Every entry of one kind on screen shows the same places, and each place is
  * accented in every card of that kind or in none (R-0967). */
 async function samePlaces(page: Page): Promise<void> {
@@ -601,12 +609,12 @@ test.describe("Patrick's ballot before the vote opens", () => {
   test.beforeEach(() => roles("admin"));
   test.afterEach(() => roles("subscriber"));
 
-  // R-0980, R-0963, R-0972, R-0974, R-0987, R-0991
+  // R-0980, R-0963, R-0972, R-0974, R-0987, R-0991, R-0994
   test("before the vote opens, Patrick checks the pairings on the ballot: join… and split…, the model's chip and reason, the unsure and agreed filters", async ({ page }) => {
     const seen = errors(page);
     const state = { ballot: "built" };
     const sent = await review(page, state);
-    await page.goto(`/app/vote/${CUT}/41`);
+    await fromNextMeeting(page);
     await expect(page.locator("#bl-join")).toBeVisible();
     await expect(page.locator("#bl-split")).toBeVisible();
     await expect(caption(page)).toContainText("1 unsure");
@@ -652,6 +660,9 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await caption(page).getByText("1 of 3 ▾").click();
     await list.locator(".bl-foot").click();
     await expect.poll(() => sent.some((one) => one.method === "PATCH" && one.path === `/cuts/${CUT}`)).toBe(true);
+    // R-0994: the open button leaves the ballot for Next meeting, which he enters the ballot from again
+    await expect(page.locator(".tb-meet")).toBeVisible();
+    await page.locator(".tb-pairs").click();
     await expect(page.locator("#bl-join")).toHaveCount(0);
     await expect(page.locator(".titlerow .bl-why")).toHaveCount(0);
 
@@ -672,6 +683,8 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await caption(page).getByText("1 of 3 ▾").click();
     await expect(list.locator("[data-filter]")).toHaveText(["all", "open", "unsure", "agreed"]);
     await list.locator(".bl-foot").filter({ hasText: "open the vote to the coders" }).click();
+    await expect(page.locator(".tb-meet")).toBeVisible();
+    await page.locator(".tb-pairs").click();
     await expect(page.locator("#bl-join")).toHaveCount(0);
 
     // R-0987, R-0980: with the vote open, Next meeting still takes him to the ballot, where he can close it
@@ -708,7 +721,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await page.locator("#bl-next").click();
     await page.locator("#bl-next").click();
     await expect(page.locator(".bl-card .note")).toHaveCount(0);
-    await caption(page).getByText("1 of 3 ▾").click();
+    await caption(page).getByText("3 of 3 ▾").click();
     const list = page.locator(".bl-list:not(.bl-how)");
     await expect(list.locator("[data-filter]")).toHaveText(["all", "open"]);
     await expect(list.locator(".tok.mark")).toHaveCount(0);
