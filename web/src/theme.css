@@ -3355,7 +3355,8 @@ body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: c
 .opinion.pv.many .pv-words { padding: 0 9px 6px; }
 .pv-same { color: var(--faint); }
 .pv-diff { color: var(--data); font-weight: 600; }
-.pv-words { font: 400 13px/18px var(--sans); color: var(--faint); overflow-wrap: anywhere; }
+.pv-words { font: 400 13px/18px var(--sans); color: var(--faint); }
+.pv-words, .bl-card .note { overflow-wrap: anywhere; }
 .opinion.pv.on .pv-words { color: var(--faint); }
 .pv-l1 { display: flex; justify-content: space-between; gap: 8px; font: 400 13px/18px var(--mono); }
 .pv-tag { font: 500 11px/18px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }

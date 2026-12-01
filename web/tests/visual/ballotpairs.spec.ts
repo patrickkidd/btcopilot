@@ -44,7 +44,7 @@ const ITEMS = [
     not_coded: 0,
     people: [],
     line: LONG,
-    pairing_reason: "The same move into the stepfather's house, told four ways.",
+    pairing_reason: `The same move into the stepfather's house, told four ways. ${"moved".repeat(44)}`,
     pairing_confidence: "unsure",
     opinions: [
       { coding_id: 1, item_id: 11, person_name: "Dana Reyes", line: line(55, "It was tense there."), item: event({ anxiety: "up", title: "Stress at the new house" }) },
@@ -604,7 +604,9 @@ test.describe("Patrick's ballot before the vote opens", () => {
       expect(await paint(why.locator(".tok"))).toEqual(await paint(caption(page).getByText("1 unsure")));
     }
     await page.emulateMedia({ colorScheme: "light" });
-    await expect(page.locator(".bl-card > .quote + .note")).toHaveText(ITEMS[0].pairing_reason);
+    const note = page.locator(".bl-card > .quote + .note");
+    await expect(note).toHaveText(ITEMS[0].pairing_reason);
+    expect(await note.evaluate((n) => n.scrollWidth <= n.clientWidth)).toBe(true);
     await why.click();
     await expect(page.locator(".notes-card")).toHaveCount(0);
 
