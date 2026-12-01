@@ -1510,13 +1510,10 @@ export function rowOf(
   };
 }
 
-/** A pairing's chip: how sure the model was, or "agreed"; in the title row it
- * opens the model's reason. */
-export function sureChip(item: BallotItem, tag: "span" | "button", agreed = false): string {
+/** A pairing's chip: how sure the model was, or "agreed". */
+export function sureChip(item: BallotItem, tag: "row" | "title", agreed = false): string {
   const pill = agreed ? AGREED : sureMark(item);
-  return tag === "span"
-    ? pill
-    : `<button class="bl-why" type="button" aria-label="why paired">${pill}</button>`;
+  return tag === "row" ? pill : `<span class="bl-why">${pill}</span>`;
 }
 
 /** The agreed mark of a list row: the word, in the app's agreed colour. */
@@ -1526,22 +1523,6 @@ export const AGREED = `<span class="tok mark c-sure">agreed</span>`;
 /** The figures under the title, each a control opening the list. */
 export const figure = (words: string, filter: string, extra = "") =>
   `<button class="tok bl-fig${extra}" type="button" data-list="${filter}">${esc(words)}</button>`;
-
-/** The pairing call's reason, in a small card of its own over the screen. */
-function reasonCard(reason: string): void {
-  const veil = el(
-    "div",
-    "notes-veil bl-reason",
-    `<div class="notes-card" role="dialog" aria-label="why paired">` +
-      `<div class="notes-head">why paired${closeX()}</div>` +
-      `<dl><dd>${esc(reason)}</dd></dl></div>`,
-  );
-  veil.addEventListener("click", (clicked) => {
-    const target = clicked.target as Element;
-    if (target === veil || target.closest(".cardx")) veil.remove();
-  });
-  document.querySelector(".app")!.append(veil);
-}
 
 export class Ballot {
   private session = "";
@@ -1597,9 +1578,6 @@ export class Ballot {
       if (this.live && (changed.target as Element).id === "bl-say")
         void this.say((changed.target as HTMLInputElement).value);
     });
-    this.chip.addEventListener("click", (clicked) => {
-      if ((clicked.target as Element).closest(".bl-why")) reasonCard(this.pairing()?.item.pairing_reason ?? "");
-    });
     this.sheet.sheet.addEventListener("click", (clicked) => {
       const row = (clicked.target as Element).closest<HTMLElement>("[data-join]");
       if (row) void this.join(Number(row.dataset.join), row.closest<HTMLElement>("[data-section]")!.dataset.section as Section);
@@ -1616,9 +1594,7 @@ export class Ballot {
 
   /** "<" puts away what is open over the ballot, and says whether it did. */
   back(): boolean {
-    const veil = document.querySelector(".notes-veil");
-    if (veil) veil.remove();
-    else if (this.how.up) this.how.close();
+    if (this.how.up) this.how.close();
     else if (this.list.up) this.list.close();
     else if (this.context.up) this.context.close();
     else return false;
@@ -1691,7 +1667,7 @@ export class Ballot {
   private titleChip(pairing: Pairing | null): void {
     const row = document.querySelector(".titlerow");
     const html =
-      pairing && this.review && this.live ? sureChip(pairing.item, "button", this.onAgreed()) : "";
+      pairing && this.review && this.live ? sureChip(pairing.item, "title", this.onAgreed()) : "";
     this.chip.innerHTML = html;
     if (this.live && row && !this.help.isConnected) row.querySelector("#title")!.after(this.help);
     if (html && row && !this.chip.isConnected) this.help.after(this.chip);
@@ -1749,7 +1725,7 @@ export class Ballot {
                 this.mine.has(item.id) ? "" : "open",
                 review && sure === Confidence.Unsure ? "unsure" : "",
               ],
-          chip: done ? AGREED : review ? sureChip(item, "span") : "",
+          chip: done ? AGREED : review ? sureChip(item, "row") : "",
           end: this.mine.has(item.id) ? CHECK : "",
         };
       }),
@@ -1769,6 +1745,7 @@ export class Ballot {
     return (
       `<div class="bl-card pv-card">` +
       (pairing.line ? passage(pairing.line) : "") +
+      (item.pairing_reason ? `<div class="note">${esc(item.pairing_reason)}</div>` : "") +
       opinionCards(
         opinions,
         lit >= 0 ? lit : null,

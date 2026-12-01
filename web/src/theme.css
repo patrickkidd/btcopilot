@@ -3824,12 +3824,9 @@ body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: c
 .titlerow .bl-chip { flex: none; display: flex; align-items: center; }
 .titlerow .bl-chip .tok.bl-why { padding: 0 10px; }
 .pv-bar .btn:disabled { opacity: 0.35; cursor: default; }
-.bl-why { height: 44px; display: flex; align-items: center; padding: 0 4px; border: 0; background: none; cursor: pointer; }
-.bl-why .tok.mark { cursor: pointer; }
+.bl-why { height: 44px; display: flex; align-items: center; padding: 0 4px; }
 .ctx-head > .bl-foot { width: 100%; min-height: 44px; }
 /* the list and How to vote come down over the ballot or the meeting only */
 #ballot-screen, #meeting-screen { position: relative; }
 /* the "?" and the model's chip belong to the ballot's title row only */
 .app:has(#ballot-screen[hidden]) .titlerow > .bl-chip { display: none; }
-/* the model's reason dims the screen but "<" stays above it and closes it */
-body:has(.notes-veil.bl-reason) #coding-back { position: relative; z-index: 51; }

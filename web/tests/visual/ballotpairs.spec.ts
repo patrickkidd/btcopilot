@@ -161,7 +161,12 @@ async function review(page: Page, state: { ballot: string }): Promise<Sent[]> {
     if (path === `/cuts/${CUT}`) return json(cut(state.ballot));
     if (path === `/cuts/${CUT}/lines`) return json(TALK);
     if (path.startsWith("/cuts")) return json([cut(state.ballot)]);
-    if (path.startsWith("/items?")) return json(ITEMS);
+    if (path.startsWith("/items?"))
+      return json(
+        state.ballot === "open"
+          ? ITEMS.map((one) => ({ ...one, pairing_reason: null, pairing_confidence: null }))
+          : ITEMS,
+      );
     if (path === "/items" && body.opinions)
       return json({
         items: [{ ...ITEMS[0], opinions: ITEMS[0].opinions.filter((one) => one.item_id !== body.opinions[0].item_id) }, { ...ITEMS[0], id: 44, pairing_confidence: "sure", opinions: ITEMS[0].opinions.filter((one) => one.item_id === body.opinions[0].item_id) }],
@@ -579,7 +584,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
   test.beforeEach(() => roles("admin"));
   test.afterEach(() => roles("subscriber"));
 
-  // R-0980, R-0963, R-0972, R-0974, R-0987
+  // R-0980, R-0963, R-0972, R-0974, R-0987, R-0991
   test("before the vote opens, Patrick checks the pairings on the ballot: join… and split…, the model's chip and reason, the unsure and agreed filters", async ({ page }) => {
     const seen = errors(page);
     const state = { ballot: "built" };
@@ -588,7 +593,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await expect(page.locator("#bl-join")).toBeVisible();
     await expect(page.locator("#bl-split")).toBeVisible();
     await expect(caption(page)).toContainText("1 unsure");
-    // how sure the model was, in the title row; a tap shows its reason, which < puts away
+    // how sure the model was, in the title row; its reason is under the cited chat statement, and a tap on the chip opens nothing
     const why = page.locator(".titlerow .bl-why");
     await expect(why).toHaveText("unsure");
     // the item's unsure is the colour of the "1 unsure" figure, in light and in dark
@@ -599,10 +604,8 @@ test.describe("Patrick's ballot before the vote opens", () => {
       expect(await paint(why.locator(".tok"))).toEqual(await paint(caption(page).getByText("1 unsure")));
     }
     await page.emulateMedia({ colorScheme: "light" });
-    await expect(page.locator("#ballot-body")).not.toContainText(ITEMS[0].pairing_reason);
+    await expect(page.locator(".bl-card > .quote + .note")).toHaveText(ITEMS[0].pairing_reason);
     await why.click();
-    await expect(page.locator(".notes-card")).toContainText(ITEMS[0].pairing_reason);
-    await page.locator("#coding-back").click();
     await expect(page.locator(".notes-card")).toHaveCount(0);
 
     // the list: the unsure and agreed filters, "open the vote to the coders" at its top

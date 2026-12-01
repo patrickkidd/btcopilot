@@ -907,6 +907,41 @@ describe("the ballot without the dots", () => {
     }
   });
 
+  const described = (item: BallotItem): BallotItem =>
+    ({
+      ...item,
+      pairing_reason: "Likely the same move, told twice.",
+      line: { statement_id: 4, who: "Coach", text: "When did you move?", number: 1 },
+    }) as BallotItem;
+
+  // R-0991
+  it("draws the model's description on Patrick's check before the vote opens, with no tap and no label, under the cited chat statement and above opinion 1, agreed items too", () => {
+    for (const item of [described(split2(61)), described(agreed(62))]) {
+      const html = ballot([item], true).screen.body.innerHTML;
+      const note = html.indexOf('<div class="note">Likely the same move, told twice.</div>');
+      expect(note).toBeGreaterThan(html.indexOf("When did you move?"));
+      expect(note).toBeLessThan(html.indexOf("opinion 1"));
+      expect(html).not.toContain("why paired");
+    }
+  });
+
+  // R-0991
+  it("keeps the certainty chip in the title row as a mark that opens nothing", () => {
+    const told = split2(63, { pairing_confidence: Confidence.Unsure } as Partial<BallotItem>);
+    expect(ballot([told], true).board.chip.innerHTML).toBe(
+      '<span class="bl-why"><span class="tok mark c-unsure">unsure</span></span>',
+    );
+  });
+
+  // R-0991, R-0254
+  it("draws no description on the open vote, whose items the server sends without one", () => {
+    const item = described(split2(64));
+    expect(ballot([item], true).screen.body.innerHTML).toContain('<div class="note">');
+    const open = ballot([{ ...item, pairing_reason: undefined }], false).screen.body.innerHTML;
+    expect(open).toContain("When did you move?");
+    expect(open).not.toContain('<div class="note">');
+  });
+
   // R-0981
   it("turns Next into Done only when every item has a vote, and Done opens the list saying the vote is in", () => {
     expect(ballot([split2(94), split2(95)], false, [voted(94)]).screen.bar.innerHTML).toContain("Next ›");
@@ -941,10 +976,9 @@ describe("the ballot without the dots", () => {
 
   // R-0980, R-0254
   it("draws a coder no mark of how sure the model was, no reason, no unsure figure and no unsure or agreed filter", () => {
-    const told = split2(98, { pairing_confidence: Confidence.Unsure, pairing_reason: "the same move" } as Partial<BallotItem>);
+    const told = split2(98, { pairing_confidence: Confidence.Unsure } as Partial<BallotItem>);
     const { board, screen, opened } = ballot([told, agreed(99)], false);
     expect(screen.caption.innerHTML).not.toContain("unsure");
-    expect(screen.body.innerHTML).not.toContain("the same move");
     expect(board.chip.innerHTML).toBe("");
     board.showList("all");
     expect(opened[0].filters.map(([key]) => key)).toEqual(["all", "open"]);
