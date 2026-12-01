@@ -277,9 +277,9 @@ describe("a pairing on the vote", () => {
       opinion(3, 3, { kind: "shift", dateTime: "2015-09-01", datePrecision: "month", anxiety: "up" }),
     ]);
     const opinions = pairOpinions(toPairing(item, new Map()));
-    const noted = opinionCards(opinions.filter((one) => one.entries[0].kind === "noted"), null, false);
+    const noted = opinionCards(opinions.filter((one) => one.entries[0].kind === "noted"), null);
     expect(noted).not.toMatch(/recorded/);
-    const html = opinionCards(opinions, null, false);
+    const html = opinionCards(opinions, null);
     expect(html).toContain('<span class="pv-tag pv-diff">noted</span>');
     expect(html).toContain("no functioning recorded");
     expect(html.match(/no functioning recorded/g)).toHaveLength(1);
@@ -294,7 +294,7 @@ describe("a pairing on the vote", () => {
       opinion(2, 2, { kind: "bonded", dateTime: "2006-01-01", person: 1, spouse: 5, relationshipTargets: [] }),
     ]);
     const records = new Map([[1, record(1, "Emily")], [2, record(2, "Em")]]);
-    const html = opinionCards(pairOpinions(toPairing(item, records)), null, false);
+    const html = opinionCards(pairOpinions(toPairing(item, records)), null);
     expect(html).not.toContain("pv-arrow");
     expect(html).toContain('<span class="pv-diff">Ada &amp; Emily</span>');
     expect(html).toContain('<span class="pv-diff">Ada &amp; Em</span>');
@@ -349,13 +349,24 @@ describe("a pairing on the vote", () => {
       { kind: "noted", person: 3, dateTime: "1950-01-01", datePrecision: "year", dateCertainty: "approximate", title: "Moved to Anchorage" },
       new Map(),
       whoOf([item]),
-      false,
     );
     expect(html).toContain("your opinion");
     expect(html).toContain('<span class="pv-tag pv-diff">noted</span>');
     expect(html).toContain("1950");
     expect(html).toContain("Ann");
     expect(html).not.toMatch(/Jan|something noted|recorded/);
+  });
+
+  // R-0990
+  it("shows every opinion's own words whole, wrapped, never cut to one line", () => {
+    const long = "Packed up the house in one weekend and drove north without telling anyone where";
+    const item = { ...pairing(11, [opinion(1, 1, { ...moved, title: long }), opinion(2, 2, { ...moved, title: long, anxiety: "down" })]), people: [{ id: 3, name: "Ann" }] };
+    const shown = toPairing(item, new Map());
+    const html =
+      opinionCards(pairOpinions(shown), null) +
+      ownCard(shown, { kind: "noted", person: 3, dateTime: "1950-01-01", title: long }, new Map(), whoOf([item]));
+    expect(html.match(/<div class="pv-words">Packed up/g)).toHaveLength(3);
+    expect(html).not.toContain("clip");
   });
 
   // R-0968
@@ -381,7 +392,7 @@ describe("a pairing on the vote", () => {
       opinion(2, 2, { ...moved, anxiety: "down", relationshipTargets: [7] }, { toward_names: ["Jim"] }),
     ]);
     const seen = toPairing(item, new Map());
-    const html = opinionCards(pairOpinions(seen), null, false);
+    const html = opinionCards(pairOpinions(seen), null);
     expect(html).toContain('<span class="chip pv-diff">anxiety ↑</span>');
     expect(html).toContain('<span class="pv-same">1994</span>');
     expect(html).toContain('<span class="pv-diff">Jim</span>');
@@ -394,7 +405,7 @@ describe("a pairing on the vote", () => {
   it("accents nothing inside one opinion, even where a coder's own entries differ", () => {
     const item = pairing(4, [opinion(1, 1, moved), opinion(1, 2, { ...moved, anxiety: "down" })]);
     const seen = toPairing(item, new Map());
-    const html = opinionCards(pairOpinions(seen), null, false);
+    const html = opinionCards(pairOpinions(seen), null);
     expect(html).not.toContain("pv-diff");
   });
 
@@ -405,7 +416,7 @@ describe("a pairing on the vote", () => {
       opinion(2, 2, moved),
       opinion(2, 3, { ...moved, kind: "noted", anxiety: "down" }),
     ]);
-    const html = opinionCards(pairOpinions(toPairing(item, new Map())), null, false);
+    const html = opinionCards(pairOpinions(toPairing(item, new Map())), null);
     expect(html).toContain('<span class="pv-tag pv-diff">1 shift</span>');
     expect(html).toContain('<span class="pv-tag pv-diff">2 events</span>');
     expect(html.match(/<span class="pv-tag pv-diff">shift<\/span>/g)).toHaveLength(1);
@@ -423,12 +434,12 @@ describe("a pairing on the vote", () => {
       ...pairing(43, [mother(1, 2, "Julia's mother"), mother(1, 3, "Anthony's mother"), mother(2, 2, "Jim's first wife")]),
       item_kind: ItemKind.Person,
     };
-    const html = opinionCards(pairOpinions(toPairing(item, new Map())), null, false);
+    const html = opinionCards(pairOpinions(toPairing(item, new Map())), null);
     expect(html).toContain('<span class="pv-tag pv-diff">2 people</span>');
     expect(html).toContain('<span class="pv-tag pv-diff">1 person</span>');
     expect(html).not.toContain("separate");
     const even = { ...item, opinions: [mother(1, 2, "Julia's mother"), mother(2, 2, "Jim's first wife")] };
-    expect(opinionCards(pairOpinions(toPairing(even, new Map())), null, false)).not.toMatch(/>1 person</);
+    expect(opinionCards(pairOpinions(toPairing(even, new Map())), null)).not.toMatch(/>1 person</);
   });
 
   // R-0961, R-0965
@@ -456,7 +467,7 @@ describe("a pairing on the vote", () => {
     );
     const opinions = pairOpinions(seen);
     expect(opinions).toHaveLength(1);
-    expect(opinionCards(opinions, null, false)).not.toContain("pv-diff");
+    expect(opinionCards(opinions, null)).not.toContain("pv-diff");
   });
 
   // R-0967, R-0968
@@ -475,7 +486,7 @@ describe("a pairing on the vote", () => {
     const records = new Map([1, 2, 3, 4].map((id) => [id, record]));
     const opinions = pairOpinions(toPairing(item, records));
     expect(opinions).toHaveLength(2);
-    const html = opinionCards(opinions, null, false);
+    const html = opinionCards(opinions, null);
     expect(html.match(/<span class="pv-same">Emily<\/span>/g)).toHaveLength(2);
     expect(html).not.toContain("Patrick's partner");
     expect(html.match(/chip pv-diff">no gender recorded</g)).toHaveLength(1);
@@ -515,7 +526,7 @@ describe("a pairing on the vote", () => {
     ]);
     const who = whoOf([her, jim, couple, moved]);
     const cards = (item: BallotItem) =>
-      opinionCards(pairOpinions(toPairing(item, records, who)), null, false);
+      opinionCards(pairOpinions(toPairing(item, records, who)), null);
 
     const herCards = pairOpinions(toPairing(her, records, who));
     expect(herCards).toHaveLength(1);
@@ -560,7 +571,7 @@ describe("a pairing on the vote", () => {
     ]);
     const opinions = pairOpinions(toPairing(item, records, who));
     expect(opinions).toHaveLength(2);
-    const html = opinionCards(opinions, null, false);
+    const html = opinionCards(opinions, null);
     expect(html).toMatch(/chip pv-diff">born to (Louann|LouAnn) &amp; Wally</);
     expect(html).toContain('chip pv-diff">no parents recorded<');
     expect(html).not.toMatch(/chip pv-same">born to/);
@@ -581,7 +592,7 @@ describe("a pairing on the vote", () => {
       item_kind: ItemKind.Person,
     };
     const opinions = pairOpinions(toPairing(item, new Map()));
-    const html = opinionCards(opinions, null, false);
+    const html = opinionCards(opinions, null);
     expect(html.match(/class="opinion /g)).toHaveLength(opinions.length);
     const box = html.split('class="opinion ').find((one) => one.includes(">3 people</span>"))!;
     expect(box).toMatch(/^tap pv many"/);
@@ -597,7 +608,7 @@ describe("a pairing on the vote", () => {
     expect(opinions).toHaveLength(2);
     const merged = opinions.findIndex((one) => one.codings.length === 2);
     const lit = (chosen: string[]) =>
-      opinionCards(opinions, null, false, new Set(chosen)).includes(`pv on" data-opinion="${merged}"`);
+      opinionCards(opinions, null, new Set(chosen)).includes(`pv on" data-opinion="${merged}"`);
     expect(lit(["1:1", "2:2"])).toBe(true);
     expect(lit(["1:1"])).toBe(false);
   });
@@ -621,7 +632,7 @@ describe("a pairing on the vote", () => {
     ]);
     const who = whoOf([her, moved]);
     const cards = (item: BallotItem) =>
-      opinionCards(pairOpinions(toPairing(item, new Map(), who)), null, false);
+      opinionCards(pairOpinions(toPairing(item, new Map(), who)), null);
     for (const name of given)
       expect(cards(her)).toContain(`<span class="pv-same">${name.replace("'", "&#39;")}</span>`);
     expect(cards(her).match(/Jim&#39;s first wife/g)).toHaveLength(1);
@@ -657,13 +668,13 @@ describe("where a code was said, behind an (i)", () => {
     const shown = toPairing(pairing(1, [at(1, 1, 9), at(2, 2, 9), at(3, 3, 12, { anxiety: "down" })]), new Map());
     const opinions = pairOpinions(shown);
     const other = opinions.findIndex((one) => one.codings.includes(3));
-    expect(marks(opinionCards(opinions, null, false, new Set(), shown.line!.statement_id))).toEqual([[12, other]]);
+    expect(marks(opinionCards(opinions, null, new Set(), shown.line!.statement_id))).toEqual([[12, other]]);
   });
 
   // R-0977
   it("puts no (i) beside any box when every box was written from the passage's line", () => {
     const shown = toPairing(pairing(2, [at(1, 1, 9), at(2, 2, 9, { anxiety: "down" })]), new Map());
-    expect(marks(opinionCards(pairOpinions(shown), null, false, new Set(), 9))).toEqual([]);
+    expect(marks(opinionCards(pairOpinions(shown), null, new Set(), 9))).toEqual([]);
   });
 
   // R-0977
@@ -675,7 +686,7 @@ describe("where a code was said, behind an (i)", () => {
     const opinions = pairOpinions(shown);
     const several = opinions.findIndex((one) => one.entries.length > 1);
     const rows = opinions[several].entries.map((entry) => entry.line!.statement_id).filter((id) => id !== 9);
-    expect(marks(opinionCards(opinions, null, false, new Set(), 9))).toEqual(rows.map((id) => [id, several]));
+    expect(marks(opinionCards(opinions, null, new Set(), 9))).toEqual(rows.map((id) => [id, several]));
     expect(rows).toHaveLength(2);
   });
 
@@ -686,7 +697,7 @@ describe("where a code was said, behind an (i)", () => {
       new Map(),
     );
     const opinions = pairOpinions(shown);
-    const html = opinionCards(opinions, null, false, new Set(), 9);
+    const html = opinionCards(opinions, null, new Set(), 9);
     const several = opinions.findIndex((one) => one.entries.length > 1);
     const box = html.split('class="opinion ').find((one) => one.includes(`data-opinion="${several}"`))!;
     expect(box.match(/class="ctx-is bl-rowi"/g)).toHaveLength(2);
@@ -718,7 +729,7 @@ describe("where a code was said, behind an (i)", () => {
     const opinions = pairOpinions(shown);
     const other = opinions.findIndex((one) => one.codings.includes(2));
     const talk = { count: 12, lines: [9, 12].map((id) => ({ id, number: id, who: "Ann", client: true, text: `line ${id}` })) };
-    const boxed = contextMarkup(talk, 12, opinionCard(opinions, other, false, true), line);
+    const boxed = contextMarkup(talk, 12, opinionCard(opinions, other, false), line);
     expect(boxed).toContain('<div class="ctx-box"><div class="opinion tap pv"');
     expect(boxed).toContain('<div class="pv-words">Moved far away from the whole family</div>');
     expect(contextMarkup(talk, 9, "", line)).not.toContain("ctx-box");
@@ -732,11 +743,11 @@ describe("where a code was said, behind an (i)", () => {
     );
     const opinions = pairOpinions(shown);
     const several = opinions.findIndex((one) => one.entries.length > 1);
-    const head = opinionCard(opinions, several, false, true, 15);
+    const head = opinionCard(opinions, several, false, 15);
     expect(head.match(/class="pv-entry"/g)).toHaveLength(1);
     expect(head).toContain("Moved out");
     expect(head).not.toContain("Stayed up");
-    expect(opinionCard(opinions, several, false, true).match(/class="pv-entry"/g)).toHaveLength(3);
+    expect(opinionCard(opinions, several, false).match(/class="pv-entry"/g)).toHaveLength(3);
   });
 
   // R-0977

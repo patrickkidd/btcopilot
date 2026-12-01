@@ -741,10 +741,10 @@ function entryRows(entry: PairEntry, differs: Set<string>, row = false, count = 
 }
 
 /** What the coder wrote in their own words, read under the fields. */
-const ownWords = (entry: PairEntry, whole: boolean) => {
+const ownWords = (entry: PairEntry) => {
   const said = [entry.title, entry.desc !== entry.title ? entry.desc : ""].filter(Boolean);
   return said.length
-    ? `<div class="pv-words${whole ? "" : " clip"}">${esc(said.join(" · "))}</div>`
+    ? `<div class="pv-words">${esc(said.join(" · "))}</div>`
     : "";
 };
 
@@ -824,7 +824,6 @@ export function opinionCard(
   opinions: PairOpinion[],
   index: number,
   lit: boolean,
-  whole: boolean,
   line: number | null = null,
   passage?: number | null,
   out = false,
@@ -846,7 +845,7 @@ export function opinionCard(
           `${many(one) ? rowLines(one.twins[at], index, passage) : ""}</div>`,
       )
       .join("") +
-    one.entries.map((entry) => ownWords(entry, whole)).join("") +
+    one.entries.map(ownWords).join("") +
     `</div>`
   );
 }
@@ -860,7 +859,6 @@ export function opinionCard(
 export function opinionCards(
   opinions: PairOpinion[],
   lit: number | null,
-  whole: boolean,
   chosen: Set<string> = new Set(),
   passage?: number | null,
   out: { coders: number; on: boolean } | null = null,
@@ -871,7 +869,7 @@ export function opinionCards(
       .map(
         (one, index) =>
           label(one, index, passage) +
-          opinionCard(opinions, index, lit === index || boxed(one, chosen), whole, null, passage, out !== null),
+          opinionCard(opinions, index, lit === index || boxed(one, chosen), null, passage, out !== null),
       )
       .join("") +
     (out ? `<div class="pv-label">opinion ${opinions.length + 1}</div>${outBox(out.coders, out.on)}` : "") +
@@ -886,7 +884,6 @@ export function ownCard(
   value: Record<string, unknown>,
   records: Map<number, CodingRecord>,
   who: Who,
-  whole: boolean,
 ): string {
   const { item } = pairing;
   const coding = item.opinions[0]?.coding_id ?? -1;
@@ -910,7 +907,7 @@ export function ownCard(
   return (
     `<div class="pv-label">your opinion</div>` +
     `<div class="opinion pv on"><div class="pv-entry">${entryRows(entry, differs)}</div>` +
-    `${ownWords(entry, whole)}</div>`
+    `${ownWords(entry)}</div>`
   );
 }
 
@@ -1032,7 +1029,7 @@ export class Context {
     const { box } = button.dataset;
     tap(box === undefined ? Feature.LineFromPassage : Feature.LineFromBox);
     const line = Number(button.dataset.line);
-    const drawn = box === undefined ? "" : opinionCard(pairOpinions(pairing), Number(box), false, true, line);
+    const drawn = box === undefined ? "" : opinionCard(pairOpinions(pairing), Number(box), false, line);
     void this.open(cutId, line, drawn);
     return true;
   }
@@ -1568,7 +1565,6 @@ export class Ballot {
   private from = 0;
   private cutId = 0;
   /** Pairings whose coders' own words are shown whole. */
-  private full = new Set<number>();
   private sheet: PairSheet;
   private list: ItemList;
   private chip = el("div", "bl-chip");
@@ -1769,7 +1765,7 @@ export class Ballot {
     const lit = opinions.findIndex((one) => one.codings.includes(coding ?? -1));
     const own =
       vote?.choice === VoteChoice.Change && vote.value
-        ? ownCard(pairing, vote.value, this.records, this.who, this.full.has(item.id))
+        ? ownCard(pairing, vote.value, this.records, this.who)
         : "";
     return (
       `<div class="bl-card pv-card">` +
@@ -1777,7 +1773,6 @@ export class Ballot {
       opinionCards(
         opinions,
         lit >= 0 ? lit : null,
-        this.full.has(item.id),
         new Set(),
         pairing.line?.statement_id ?? null,
         item.not_coded ? { coders: item.not_coded, on: vote?.choice === VoteChoice.Drop } : null,
@@ -1824,10 +1819,7 @@ export class Ballot {
     const { item } = pairing;
     const opinion = target.closest<HTMLElement>(".opinion[data-opinion]");
     if (this.context.tapped(target, this.cutId, pairing)) return;
-    if (target.closest(".pv-words.clip")) {
-      this.full.add(item.id);
-      this.render();
-    } else if (this.onAgreed() && (opinion || target.closest("[data-out], #bl-drop, #bl-change"))) return;
+    if (this.onAgreed() && (opinion || target.closest("[data-out], #bl-drop, #bl-change"))) return;
     else if (opinion) {
       const picked = pairOpinions(pairing)[Number(opinion.dataset.opinion)];
       void this.vote(VoteChoice.Opinion, { coding_id: picked.codings[0] });
