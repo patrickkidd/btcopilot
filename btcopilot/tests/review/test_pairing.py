@@ -930,3 +930,223 @@ def test_a_refused_reopening_leaves_the_ballot_built_with_its_votes(
     assert pairing.ballot(cut) is pairing.Ballot.Built
     assert Vote.query.count() == votes
     assert Observation.query.filter_by(kind=ObservationKind.PairingCheck).count() == 1
+
+
+MOVED = {
+    "kind": "shift",
+    "dateTime": "1994-01-01",
+    "datePrecision": "year",
+    "dateCertainty": "approximate",
+    "anxiety": "up",
+    "title": "Moved",
+}
+
+
+def seen_by(copies: dict, people: list[Item] = ()) -> pairing.Seen:
+    """What the boxes are read against, without a database: each coder's copy
+    of the diagram, and the people pairings."""
+    return pairing.Seen(
+        copies,
+        {
+            (o["coding_id"], str(o["item_id"])): item.id
+            for item in people
+            for o in item.opinions
+        },
+        {item.id: pairing.most_given(item, copies) for item in people},
+    )
+
+
+def drawn(item_id, kind, opinions, copies=None, people=()) -> pairing.Boxes:
+    copies = copies or {o[0]: {"people": [], "pair_bonds": []} for o in opinions}
+    item = Item(
+        id=item_id,
+        item_kind=kind,
+        opinions=[{"coding_id": c, "item_id": i, "item": v} for c, i, v in opinions],
+    )
+    own = [item] if kind is ItemKind.Person else []
+    return pairing.boxes(item, seen_by(copies, [*people, *own]))
+
+
+def grouped(boxes: pairing.Boxes) -> list[list[tuple]]:
+    return [
+        sorted(k for k, letter in boxes.of.items() if letter == box)
+        for box in boxes.versions
+    ]
+
+
+def test_the_shuffle_puts_each_box_where_the_page_always_has():
+    # R-0996, R-0252
+    vectors = {
+        1: ([0, 1], [2, 0, 1], [3, 1, 0, 2]),
+        234: ([0, 1], [2, 0, 1], [3, 1, 0, 2]),
+        249: ([0, 1], [2, 0, 1], [3, 0, 1, 2]),
+        256: ([1, 0], [1, 2, 0], [1, 2, 3, 0]),
+        279: ([1, 0], [2, 0, 1], [3, 2, 0, 1]),
+        1000: ([0, 1], [1, 0, 2], [2, 0, 1, 3]),
+    }
+    for seed, orders in vectors.items():
+        assert tuple(pairing.shuffled(list(range(n)), seed) for n in (2, 3, 4)) == orders
+
+
+def test_versions_that_read_the_same_share_a_box_whatever_their_words(flask_app):
+    # R-0995, R-0965
+    noted = {"kind": "noted", "dateTime": "1994-01-01", "datePrecision": "year"}
+    boxes = drawn(
+        14,
+        ItemKind.Event,
+        [
+            (1, 10, dict(MOVED, title="Moved in")),
+            (2, 20, dict(MOVED, title="Into the stepfather's house")),
+            (3, 30, MOVED),
+            (3, 31, dict(noted, title="Moved")),
+        ],
+    )
+    assert sorted(grouped(boxes)) == [[(1, 10), (2, 20)], [(3, 30), (3, 31)]]
+    assert boxes.same[(1, 10)] == boxes.same[(2, 20)] == boxes.same[(3, 30)]
+    assert boxes.same[(3, 31)] != boxes.same[(3, 30)]
+    assert boxes.left_out is None
+
+
+def test_the_boxes_are_lettered_in_the_screens_order_and_the_left_out_box_last(
+    flask_app,
+):
+    # R-0996
+    copies = {c: {"people": []} for c in (1, 2, 3, 4)}
+    boxes = drawn(
+        279,
+        ItemKind.Event,
+        [
+            (1, 1, dict(MOVED, anxiety="up")),
+            (2, 2, dict(MOVED, anxiety="down")),
+            (3, 3, dict(MOVED, anxiety="up")),
+        ],
+        copies,
+    )
+    assert list(boxes.versions) == ["A", "B"]
+    assert boxes.of == {(3, 3): "A", (1, 1): "A", (2, 2): "B"}
+    assert boxes.left_out == "C"
+
+
+def test_a_noted_event_beside_a_shift_differs_by_its_kind_alone(flask_app):
+    # R-0965, R-0967
+    month = {"dateTime": "2015-09-01", "datePrecision": "month"}
+    boxes = drawn(
+        5,
+        ItemKind.Event,
+        [
+            (1, 1, dict(month, kind="noted")),
+            (2, 2, dict(month, kind="shift", anxiety="down", functioning="up")),
+            (3, 3, dict(month, kind="shift", anxiety="up")),
+        ],
+    )
+    assert len(boxes.versions) == 3
+    entries = {e.coding_id: e for es in boxes.versions.values() for e in es}
+    assert ("functioning", "no functioning recorded") in entries[3].values
+    assert entries[1].values == []
+
+
+def test_parents_in_either_order_and_names_that_differ_read_the_same(flask_app):
+    # R-0995, R-0968
+    def record(a, b, louann):
+        return {
+            "people": [
+                {"id": 1, "name": "Wally"},
+                {"id": 2, "name": louann},
+                {"id": 3, "name": "Kid"},
+            ],
+            "pair_bonds": [{"id": 7, "person_a": a, "person_b": b}],
+        }
+
+    def parent(item_id, person_id, name):
+        return Item(
+            id=item_id,
+            item_kind=ItemKind.Person,
+            opinions=[
+                {"coding_id": c, "item_id": person_id, "item": {"name": name}}
+                for c in (1, 2)
+            ],
+        )
+
+    kid = {"id": 3, "name": "Kid", "gender": "male", "parents": 7}
+    boxes = drawn(
+        5,
+        ItemKind.Person,
+        [(1, 3, kid), (2, 3, dict(kid, name="The boy"))],
+        {1: record(1, 2, "Louann"), 2: record(2, 1, "LouAnn")},
+        [parent(20, 1, "Wally"), parent(21, 2, "Louann")],
+    )
+    assert len(boxes.versions) == 1 and boxes.left_out is None
+
+
+def test_a_gender_some_coders_left_unrecorded_is_its_own_box(flask_app):
+    # R-0967, R-0995
+    def emily(gender):
+        return {"id": 9, "name": "Emily", "gender": gender, "parents": None}
+
+    boxes = drawn(
+        8,
+        ItemKind.Person,
+        [
+            (1, 9, emily(None)),
+            (2, 9, emily("female")),
+            (3, 9, emily(None)),
+            (4, 9, emily("female")),
+        ],
+    )
+    assert sorted(grouped(boxes)) == [[(1, 9), (3, 9)], [(2, 9), (4, 9)]]
+
+
+def test_a_box_is_worded_as_the_screen_shows_it(flask_app):
+    # R-0996, R-0992
+    copies = {
+        1: {"people": [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}]},
+        2: {"people": []},
+    }
+    left = dict(
+        MOVED,
+        person=1,
+        relationship="defined-self",
+        relationshipTargets=[2],
+        description="Left home",
+    )
+    boxes = drawn(3, ItemKind.Event, [(1, 1, left)], copies)
+    assert pairing.worded(boxes.versions["A"]) == (
+        "SHIFT\n1994\nAnn → Bo\nanxiety ↑\n"
+        "relationship · defined self\nMoved · Left home"
+    )
+    assert boxes.left_out == "B"
+
+
+def test_an_item_whose_versions_fill_one_box_with_none_left_out_is_agreed(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0995
+    worse = dict(shift(10, 1, "worried"), title="Worse")
+    bad = dict(shift(20, 5, "worried"), title="Not good")
+    coded(test_user, cut, {"people": [person(1, "Ann")], "events": [worse]})
+    coded(test_user_2, cut, {"people": [person(5, "Ann")], "events": [bad]})
+    build(patrick, cut)
+
+    rows = Item.query.filter_by(cut_id=cut.id).all()
+    assert {i.status for i in rows} == {ReviewStatus.Agreed}
+    read = patrick.get(f"/review/items?cut_id={cut.id}").get_json()
+    event = next(r for r in read if r["item_kind"] == "event")
+    assert [o["box"] for o in event["opinions"]] == ["A", "A"]
+    assert len({o["same"] for o in event["opinions"]}) == 1
+    assert event["left_out_box"] is None
+
+
+def test_every_opinion_carries_its_box_and_the_item_its_left_out_box(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0996
+    two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+
+    read = patrick.get(f"/review/items?cut_id={cut.id}").get_json()
+    moved = next(
+        r for r in read if r["item_kind"] == "event" and len(r["opinions"]) == 1
+    )
+    assert moved["opinions"][0]["box"] == "A"
+    assert moved["left_out_box"] == "B"
+    assert "choices_description" not in moved

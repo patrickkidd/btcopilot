@@ -63,6 +63,10 @@ class Item(db.Model, ModelMixin):
         Enum(PairingConfidence, values_callable=lambda e: [x.value for x in e]),
         nullable=True,
     )
+    #: The open vote's text on this item's choices, naming each box by its
+    #: letter; written when the vote opens, for every reader of the open vote
+    #: (R-0993, R-0994).
+    choices_description = Column(Text, nullable=True)
 
     cut = relationship("Cut", back_populates="items")
     votes = relationship("Vote", back_populates="item", cascade="all, delete-orphan")

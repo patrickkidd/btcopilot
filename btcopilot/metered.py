@@ -93,11 +93,18 @@ class Metered:
         schema: dict | None = None,
         limit: int | None = None,
         model: str | None = None,
+        effort: str | None = None,
     ):
+        named = {} if effort is None else {"effort": effort}
         started = self._begin()
         with self._billed(started):
             parsed = gemini_structured_sync(
-                prompt, response_format, model=model, schema=schema, limit=limit
+                prompt,
+                response_format,
+                model=model,
+                schema=schema,
+                limit=limit,
+                **named,
             )
         self._write(parsed.served, parsed.spent, started, 0)
         return parsed.value

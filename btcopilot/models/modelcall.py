@@ -27,6 +27,7 @@ class Purpose(enum.StrEnum):
     Transcribe = "transcribe"
     Import = "import"
     Pairing = "pairing"
+    Choices = "choices"
 
 
 class ModelCall(db.Model, ModelMixin):

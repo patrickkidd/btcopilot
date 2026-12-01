@@ -54,7 +54,7 @@ def test_a_refused_turn_is_written_down_with_what_it_spent(discussion):
 
 def test_an_unreadable_structured_answer_is_written_down(discussion, monkeypatch):
     # R-0628
-    def unreadable(prompt, response_format, schema=None, limit=None, model=None):
+    def unreadable(prompt, response_format, **kwargs):
         raise Unreadable("not JSON", Served("gemini-3.1-flash-lite"), SPENT)
 
     monkeypatch.setattr("btcopilot.metered.gemini_structured_sync", unreadable)
@@ -109,7 +109,9 @@ def test_a_failed_gemini_answer_carries_what_it_spent(monkeypatch, text, finish,
 
 def test_the_pairing_call_is_priced_and_free_on_the_subscription(discussion, monkeypatch):
     # R-0962
-    def answered(prompt, response_format, schema=None, limit=None, model=None):
+    def answered(
+        prompt, response_format, schema=None, limit=None, model=None, effort=None
+    ):
         return llmutil.Parsed({}, Spent(), Served(model))
 
     monkeypatch.setattr("btcopilot.metered.gemini_structured_sync", answered)
@@ -119,3 +121,18 @@ def test_the_pairing_call_is_priced_and_free_on_the_subscription(discussion, mon
     assert pricing.price("claude-fable-5-2") == pricing.Price(
         Decimal("8.00"), Decimal("40.00"), Decimal("10.00"), Decimal("0.20")
     )
+
+
+def test_a_structured_call_carries_the_effort_its_caller_names(discussion, monkeypatch):
+    # R-0994
+    asked = []
+
+    def answered(prompt, response_format, **kwargs):
+        asked.append(kwargs.get("effort"))
+        return llmutil.Parsed({}, Spent(), Served("claude-sonnet-5-5"))
+
+    monkeypatch.setattr("btcopilot.metered.gemini_structured_sync", answered)
+    meter = Metered(discussion.user_id, discussion.diagram_id, "t1", Purpose.Choices)
+    meter.structured("prompt", dict, model="claude-sonnet-5-5", effort="medium")
+    meter.structured("prompt", dict, model="claude-sonnet-5-5")
+    assert asked == ["medium", None]

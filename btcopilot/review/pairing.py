@@ -11,13 +11,17 @@ and leaves the ballot failed. Only Patrick joins or splits a pairing, before
 the vote opens (R-0963). The coach's replay is read too, so the result screen
 can say where it differed, but it is never checked or counted (R-0254).
 
-An item is agreed only when every coder wrote it once and their versions
-match, a person matched to a person through the people pairings and a couple
-through the couple pairings, never by each copy's own numbers.
+Each coder's version is put in a lettered box as the vote's screen draws it:
+versions that read the same on screen share a box, people compared by the
+people pairings they are in, never by each copy's own numbers. An item is
+agreed when its versions fill one box and no coder left it out, by that one
+rule for every ballot [Oracle: R-0995, R-0996].
 """
 
 import dataclasses
 import enum
+import math
+from collections import Counter
 import hashlib
 import json
 import logging
@@ -33,12 +37,13 @@ from btcopilot.models import Observation, ObservationKind, Purpose
 from btcopilot.review import adapter, snapshot
 from btcopilot.review.models import Cut, Item, ReviewStatus, Vote
 from btcopilot.review.models.item import PairingConfidence
-from btcopilot.schema import ItemKind, asdict
+from btcopilot.schema import DateCertainty, DatePrecision, EventKind, ItemKind, asdict
 
 _log = logging.getLogger(__name__)
 
 TASK = "review_pairings"
 NAME = "pairing"
+NAME_CHOICES = "choices"
 MODEL = "claude-fable-5-2"
 LIMIT = 64000
 LOST = "the pairing job stopped before it finished: its worker is gone"
@@ -59,12 +64,37 @@ COLLECTION = {
     ItemKind.PairBond: "pair_bonds",
     ItemKind.Event: "events",
 }
-# What a version holds that is not what it says: its own number, the coder's
-# own words, which two coders never write alike, and a person's name, only a
-# provisional handle on who they are (R-0968).
-UNSAID = ("id", "name", "notes", "confidence", "dateEvidence")
-PEOPLE_FIELDS = ("person", "spouse", "child", "person_a", "person_b")
-PEOPLE_LISTS = ("relationshipTargets", "relationshipTriangles")
+OPENING = "opening"
+LOST_OPENING = "the job that opens the vote stopped before it finished: its worker is gone"
+# The vote's screen, as web/src/ballot.ts draws a box: its places in the order
+# they read, what an empty one says, and how a date is said.
+ARROWS = {"up": "\u2191", "down": "\u2193", "same": "="}
+SHIFTS = ("symptom", "anxiety", "functioning")
+PLACES = (*SHIFTS, "relationship", "last_name", "gender", "parents", "married")
+LINES = ("who", "toward")
+NOT_RECORDED = {
+    "who": "no person recorded",
+    "toward": "no one recorded",
+    "symptom": "no symptom recorded",
+    "anxiety": "no anxiety recorded",
+    "functioning": "no functioning recorded",
+    "relationship": "no relationship recorded",
+    "last_name": "no last name recorded",
+    "gender": "no gender recorded",
+}
+PARTNER_KINDS = {
+    EventKind.Bonded.value,
+    EventKind.Married.value,
+    EventKind.Separated.value,
+    EventKind.Divorced.value,
+}
+GUESSED = {DateCertainty.Approximate.value, DateCertainty.Unknown.value}
+STAND_IN = re.compile(r"^(1900-|0001-|1970-01-01)")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+NO_DATE = "no date yet"
+STRUCTURE = {ItemKind.Person: "person", ItemKind.PairBond: "couple"}
+MANY = {"person": "people", "couple": "couples"}
+LEFT_OUT = "left out"
 
 
 class State(enum.StrEnum):
@@ -78,7 +108,16 @@ class Ballot(enum.StrEnum):
     Building = "building"
     Built = "built"
     Failed = "failed"
+    Opening = "opening"
     Open = "open"
+
+
+class Opening(enum.StrEnum):
+    """Where the job that opens the vote stands, kept on the cut's
+    pairing_agent under `opening` until the vote is open."""
+
+    Opening = "opening"
+    Failed = "failed"
 
 
 @dataclasses.dataclass
@@ -142,6 +181,10 @@ def ballot(cut: Cut) -> Ballot:
     rewrite is."""
     if cut.vote_opened_at is not None:
         return Ballot.Open
+    if opening(cut) is Opening.Opening:
+        if adapter.job_holder(opening_held(cut.id)) is not None:
+            return Ballot.Opening
+        opening_failed(cut, f"choices-{cut.id}-lost", {"error": LOST_OPENING})
     state = (cut.pairing_agent or {}).get("state")
     if state == State.Building and adapter.job_holder(held(cut.id)) is None:
         failed(cut, f"pairing-{cut.id}-lost", {"error": LOST})
@@ -151,6 +194,24 @@ def ballot(cut: Cut) -> Ballot:
 
 def held(cut_id: int) -> str:
     return f"cut:{cut_id}:pairing"
+
+
+def opening_held(cut_id: int) -> str:
+    return f"cut:{cut_id}:choices"
+
+
+def opening(cut: Cut) -> Opening | None:
+    found = (cut.pairing_agent or {}).get(OPENING)
+    return Opening(found) if found else None
+
+
+def opening_failed(cut: Cut, turn_id: str, detail: dict) -> None:
+    """The opening given up: the ballot is built and shut again, as before the
+    tap, and the failure is one observation; nothing is tried again until
+    Patrick taps again [Oracle: R-0994]."""
+    cut.pairing_agent = dict(cut.pairing_agent, **{OPENING: Opening.Failed})
+    observed(cut, turn_id, dict(detail, step=NAME_CHOICES))
+    _log.warning(f"Cut {cut.id}: the vote did not open: {detail}")
 
 
 def agent(cut: Cut) -> dict | None:
@@ -170,7 +231,7 @@ def start(cut: Cut, user_id: int) -> None:
     """The pairing job, started; it replaces the cut's items when it finishes.
     Never while the vote is open or a vote stands on the cut's items: those
     votes are the coders' and nothing deletes them on the way."""
-    if ballot(cut) in (Ballot.Open, Ballot.Building):
+    if ballot(cut) in (Ballot.Open, Ballot.Opening, Ballot.Building):
         raise Conflict(f"the ballot is {ballot(cut).value}")
     voted = Vote.query.join(Item).filter(Item.cut_id == cut.id).count()
     if voted:
@@ -318,13 +379,18 @@ def reworded(reason: str, names) -> str:
     return NUMBERED.sub(put(ONE_CODER), reason)
 
 
-def prompt(cut: Cut, codings, versions, names: dict[int, str]) -> str:
-    lines = [
-        (s.id, (s.speaker.name if s.speaker else None) or "Someone", s.text or "")
+def transcript(cut: Cut) -> str:
+    """The cut's lines as a model call reads them, each by its statement id."""
+    return "\n".join(
+        f"[line {s.id}] {(s.speaker.name if s.speaker else None) or 'Someone'}: "
+        f"{s.text or ''}"
         for s in adapter.statements_between(
             cut.diagram_id, cut.start_statement_id, cut.end_statement_id
         )
-    ]
+    )
+
+
+def prompt(cut: Cut, codings, versions, names: dict[int, str]) -> str:
     voters = voter_ids(cut)
     written = [
         block(
@@ -341,7 +407,7 @@ def prompt(cut: Cut, codings, versions, names: dict[int, str]) -> str:
         )
         for coding in codings
     ]
-    return render(lines, written)
+    return render(transcript(cut), written)
 
 
 def block(label: str, voter: bool, versions: dict[ItemKind, list[dict]]) -> dict:
@@ -359,11 +425,9 @@ def said(item: dict, line: int | None) -> dict:
     return dict({k: v for k, v in item.items() if v not in (None, [], "")}, line=line)
 
 
-def render(lines: list[tuple], written: list[dict]) -> str:
+def render(lines: str, written: list[dict]) -> str:
     return adapter.prompt_text(
-        NAME,
-        lines="\n".join(f"[line {n}] {who}: {text}" for n, who, text in lines),
-        codings=json.dumps(written, indent=1, ensure_ascii=False),
+        NAME, lines=lines, codings=json.dumps(written, indent=1, ensure_ascii=False)
     )
 
 
@@ -507,60 +571,386 @@ def moved(
 
 
 def settle(cut: Cut) -> None:
-    """Each pairing agreed or disputed, people and couples compared by who
-    they are."""
-    voters = voter_ids(cut)
+    """Each pairing agreed or disputed by its boxes alone [Oracle: R-0995]."""
     items = Item.query.filter_by(cut_id=cut.id).all()
-    who = tokens(items, ItemKind.Person)
-    bonds = tokens(items, ItemKind.PairBond)
+    found = seen(cut, items)
     for item in items:
-        item.status = status(item, voters, who, bonds)
+        drawn = boxes(item, found)
+        one = len(drawn.versions) == 1 and drawn.left_out is None
+        item.status = ReviewStatus.Agreed if one else ReviewStatus.Disputed
     db.session.flush()
 
 
-def tokens(items: list[Item], kind: ItemKind) -> dict[tuple[int, int], int]:
-    """Each coder's person (or couple) by the pairing it is in: two coders'
-    numbers for the same person map to the one pairing's id."""
-    return {
-        (o["coding_id"], o["item_id"]): item.id
-        for item in items
-        if item.item_kind is kind
-        for o in item.opinions or []
+@dataclasses.dataclass
+class Seen:
+    """What a box is read against: each coder's copy of the diagram, by
+    coding, and each coder's person by the people pairing it is in, with the
+    name most coders gave that pairing."""
+
+    copies: dict[int, dict]
+    who: dict[tuple[int, str], int]
+    names: dict[int, str]
+
+
+def seen(cut: Cut, items: list[Item]) -> Seen:
+    copies = {
+        c.id: adapter.record_of(adapter.diagram_of(c.diagram_id))
+        for c in snapshot.voters(cut)
     }
+    people = [i for i in items if i.item_kind is ItemKind.Person]
+    return Seen(
+        copies,
+        {
+            (o["coding_id"], str(o["item_id"])): item.id
+            for item in people
+            for o in item.opinions or []
+            if o["coding_id"] in copies
+        },
+        {item.id: most_given(item, copies) for item in people},
+    )
 
 
-def status(item: Item, voters: set[int], who: dict, bonds: dict) -> ReviewStatus:
-    """Agreed when every coder wrote it once and the same way. What the coach
-    wrote is on the row but never decides it (R-0254)."""
-    theirs = [o for o in item.opinions or [] if o["coding_id"] in voters]
-    coders = [o["coding_id"] for o in theirs]
-    if not theirs or sorted(coders) != sorted(voters):
-        return ReviewStatus.Disputed
-    said = [comparable(o, who, bonds) for o in theirs]
-    if all(one == said[0] for one in said[1:]):
-        return ReviewStatus.Agreed
-    return ReviewStatus.Disputed
+def most_given(item: Item, copies: dict) -> str:
+    """The name the most coders gave a person; on a tie, the first stored
+    (R-0968)."""
+    coders: dict[str, set[int]] = {}
+    for o in item.opinions or []:
+        name = text(o["item"].get("name"))
+        if o["coding_id"] in copies and name:
+            coders.setdefault(name, set()).add(o["coding_id"])
+    best = ""
+    for name, by in coders.items():
+        if len(by) > len(coders.get(best, ())):
+            best = name
+    return best
 
 
-def comparable(opinion: dict, who: dict, bonds: dict) -> dict:
-    coding_id = opinion["coding_id"]
+@dataclasses.dataclass
+class Shown:
+    """One coder's entry as a box draws it: fields by place, and what a place
+    is compared by when it is not its words."""
 
-    def person(value):
-        return who.get((coding_id, value), ("unpaired", coding_id, value))
+    coding_id: int
+    item_id: int
+    kind: str
+    date: str
+    end: str
+    prec: str
+    cert: str
+    who: str
+    toward: str
+    title: str
+    desc: str
+    values: list[tuple[str, str]]
+    keys: dict[str, str]
 
-    found = {}
-    for key, value in opinion["item"].items():
-        if key in UNSAID:
-            continue
-        if value is not None and key in PEOPLE_FIELDS:
-            value = person(value)
-        elif key in PEOPLE_LISTS:
-            value = sorted(map(str, (person(v) for v in value or [])))
-        elif key == "parents" and value is not None:
-            value = bonds.get((coding_id, value), ("unpaired", coding_id, value))
-        found[key] = value
-    if opinion["item"].keys() >= {"person_a", "person_b"}:
-        found["person_a"], found["person_b"] = sorted(
-            map(str, (found["person_a"], found["person_b"]))
+
+@dataclasses.dataclass
+class Boxes:
+    """An item's boxes in the order the screen draws them: each letter with
+    the entries its box draws, each entry's letter and what it reads as, and
+    the letter of the box for the coders who left it out, if any did."""
+
+    versions: dict[str, list[Shown]]
+    of: dict[tuple[int, int], str]
+    same: dict[tuple[int, int], str]
+    left_out: str | None
+
+
+def boxes(item: Item, found: Seen) -> Boxes:
+    """Versions that read the same on screen are one box; the boxes are
+    lettered in the screen's order: the coders by id, shuffled by the item's
+    id, each box where its first version falls (R-0252, R-0965, R-0996)."""
+    theirs = [o for o in item.opinions or [] if o["coding_id"] in found.copies]
+    count = Counter(o["coding_id"] for o in theirs)
+    built = [shown(item.item_kind, o, found, count[o["coding_id"]] == 1) for o in theirs]
+    by: dict[int, list[Shown]] = {}
+    for one in same_places(built):
+        by.setdefault(one.coding_id, []).append(one)
+    versions: dict[str, list[Shown]] = {}
+    of, same, keyed = {}, {}, {}
+    for entries in shuffled([by[c] for c in sorted(by)], item.id):
+        key = "‖".join(sorted(sameness(e) for e in entries))
+        if key not in keyed:
+            keyed[key] = letter(len(keyed))
+            versions[keyed[key]] = entries
+        for e in entries:
+            of[(e.coding_id, e.item_id)] = keyed[key]
+            same[(e.coding_id, e.item_id)] = hashlib.sha256(
+                sameness(e).encode()
+            ).hexdigest()[:12]
+    left = len(found.copies) > len(by)
+    return Boxes(versions, of, same, letter(len(keyed)) if left else None)
+
+
+def shuffled(items: list, seed: int) -> list:
+    """The page's fixed shuffle, in the same floating point, so a box falls
+    where the page has always put it."""
+    state = math.fmod(seed * 2654435761.0, 2147483648.0)
+    out = list(items)
+    for at in range(len(out) - 1, 0, -1):
+        state = math.fmod(state * 1103515245.0 + 12345.0, 2147483648.0)
+        other = math.floor(state / 2147483648.0 * (at + 1))
+        out[at], out[other] = out[other], out[at]
+    return out
+
+
+def text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def couple(a: str, b: str) -> str:
+    return " & ".join(sorted([a, b]))
+
+
+def called(found: Seen, named: bool, coding: int, person, own):
+    """A coder's person as every box names them: their pairing's name, or the
+    coder's own; a coder's several entries keep their own names (R-0970)."""
+    pairing = found.who.get((coding, str(person)))
+    return (found.names.get(pairing, "") if named and pairing is not None else "") or own
+
+
+def someone(found: Seen, coding: int, ids: list, names: list) -> str:
+    """The people a version names, as the pairings they are in, in one order;
+    a person in no pairing is known only by name."""
+    said = []
+    for at, person in enumerate(ids):
+        pairing = found.who.get((coding, str(person)))
+        own = names[at] if at < len(names) and names[at] is not None else ""
+        said.append(f"={own}" if pairing is None else f"#{pairing}")
+    return "&".join(sorted(said))
+
+
+def name_in(people: list[dict], person, missing=None):
+    found = next((p for p in people if str(p.get("id")) == str(person)), None)
+    name = None if found is None else found.get("name")
+    return missing if name is None else name
+
+
+def shown(kind: ItemKind, opinion: dict, found: Seen, named: bool) -> Shown:
+    copy = found.copies[opinion["coding_id"]]
+    if kind is ItemKind.Event:
+        return event_shown(opinion, copy, found, named)
+    return structure_shown(kind, opinion, copy, found, named)
+
+
+def event_shown(opinion: dict, copy: dict, found: Seen, named: bool) -> Shown:
+    """A shift is about one person toward others; a couple event is about two
+    people, written as a couple is (R-0965)."""
+    event = opinion["item"]
+    coding = opinion["coding_id"]
+    people = copy.get("people") or []
+    about = event.get("child") if event.get("child") is not None else event.get("person")
+    own = "" if about is None else name_in(people, about, "")
+    partner = (
+        (event["spouse"], name_in(people, event["spouse"], ""))
+        if about is not None
+        and text(event.get("kind")) in PARTNER_KINDS
+        and event.get("spouse") is not None
+        else None
+    )
+    toward = event.get("relationshipTargets") or []
+    toward_names = [name_in(people, t, "") for t in toward]
+    values = [
+        (field, f"{field} {ARROWS.get(text(event[field]), text(event[field]))}")
+        for field in SHIFTS
+        if event.get(field)
+    ]
+    if event.get("relationship"):
+        values.append(
+            ("relationship", f"relationship · {text(event['relationship']).replace('-', ' ')}")
         )
-    return found
+    who = own if about is None else called(found, named, coding, about, own)
+    keys = {}
+    if about is not None:
+        keys["who"] = (
+            someone(found, coding, [about, partner[0]], [own, partner[1]])
+            if partner
+            else someone(found, coding, [about], [own])
+        )
+    if toward:
+        keys["toward"] = someone(found, coding, toward, toward_names)
+    return Shown(
+        coding_id=coding,
+        item_id=opinion["item_id"],
+        kind=text(event.get("kind")),
+        date=text(event.get("dateTime")),
+        end=text(event.get("endDateTime")),
+        prec=text(event.get("datePrecision")),
+        cert=text(event.get("dateCertainty")),
+        who=(
+            couple(who, called(found, named, coding, partner[0], partner[1]))
+            if partner
+            else who
+        ),
+        toward=", ".join(
+            called(found, named, coding, t, toward_names[at])
+            for at, t in enumerate(toward)
+        ),
+        title=text(event.get("title")),
+        desc=text(event.get("description")),
+        values=values,
+        keys=keys,
+    )
+
+
+def structure_shown(
+    kind: ItemKind, opinion: dict, copy: dict, found: Seen, named: bool
+) -> Shown:
+    """A person or a couple: the name or the two names, and what the copy
+    says of them as values (R-0326, R-0965)."""
+    coding = opinion["coding_id"]
+    people = [
+        dict(p, name=called(found, named, coding, p.get("id"), p.get("name")))
+        for p in copy.get("people") or []
+    ]
+    bonds = copy.get("pair_bonds") or []
+    item = opinion["item"]
+    if kind is ItemKind.Person:
+        item = dict(
+            item, name=called(found, named, coding, item.get("id"), text(item.get("name")))
+        )
+
+    def bond_of(value):
+        return next(
+            (b for b in bonds if value is not None and str(b.get("id")) == str(value)),
+            None,
+        )
+
+    def pair(a, b) -> str:
+        return someone(found, coding, [a, b], [name_in(people, a, ""), name_in(people, b, "")])
+
+    def words(field: str) -> str:
+        value = item.get(field)
+        if field == "parents":
+            bond = bond_of(value)
+            if bond is None:
+                return "no parents recorded"
+            return "born to " + couple(
+                name_in(people, bond.get("person_a"), "someone"),
+                name_in(people, bond.get("person_b"), "someone"),
+            )
+        if field == "married":
+            return "married" if value else "together, not married"
+        return text(value)
+
+    fields = ("last_name", "gender", "parents") if kind is ItemKind.Person else ("married",)
+    bond = bond_of(item.get("parents"))
+    return Shown(
+        coding_id=coding,
+        item_id=opinion["item_id"],
+        kind=STRUCTURE[kind],
+        date="",
+        end="",
+        prec="",
+        cert="",
+        who=(
+            text(item.get("name")) or "somebody with no name yet"
+            if kind is ItemKind.Person
+            else couple(
+                name_in(people, item.get("person_a"), "someone"),
+                name_in(people, item.get("person_b"), "someone"),
+            )
+        ),
+        toward="",
+        title="",
+        desc="",
+        values=[(f, words(f)) for f in fields if words(f)],
+        keys=(
+            {
+                "who": someone(found, coding, [item.get("id")], [text(item.get("name"))]),
+                "parents": (
+                    pair(bond.get("person_a"), bond.get("person_b")) if bond else "none"
+                ),
+            }
+            if kind is ItemKind.Person
+            else {"who": pair(item.get("person_a"), item.get("person_b"))}
+        ),
+    )
+
+
+def holds(entry: Shown, field: str) -> bool:
+    if field in LINES:
+        return bool(getattr(entry, field))
+    return any(f == field for f, _ in entry.values)
+
+
+def same_places(entries: list[Shown]) -> list[Shown]:
+    """An entry lacking a place another entry of its kind holds is given it,
+    said as not recorded, so the boxes of one kind line up (R-0967); a kind is
+    never given a place it cannot hold."""
+    out = []
+    for entry in entries:
+        kin = [e for e in entries if e.kind == entry.kind]
+        places = [f for f in PLACES if any(holds(e, f) for e in kin)]
+        lines = [f for f in LINES if any(holds(e, f) for e in kin)]
+        one = dataclasses.replace(entry, keys=dict(entry.keys))
+        for field in lines:
+            if not holds(entry, field):
+                setattr(one, field, NOT_RECORDED[field])
+                one.keys[field] = ""
+        given = dict(entry.values)
+        one.values = []
+        for field in places:
+            if field not in given:
+                one.keys[field] = ""
+            one.values.append((field, given.get(field, NOT_RECORDED.get(field, ""))))
+        out.append(one)
+    return out
+
+
+def when(date: str, precision: str) -> str:
+    if not date:
+        return NO_DATE
+    year, month, day = (date.split("-") + ["", ""])[:3]
+    if not month or precision == DatePrecision.Year:
+        return year
+    said = f"{MONTHS[int(month) - 1]} {year}"
+    return f"{int(day)} {said}" if precision == DatePrecision.Day and day else said
+
+
+def written_date(entry: Shown) -> str:
+    """The date as the coder wrote it, only as far as they said it; a
+    stand-in, which nobody said, as no date (R-0855, R-0956)."""
+    if not entry.date or STAND_IN.match(entry.date):
+        return NO_DATE
+    start = entry.date[:4] if entry.cert in GUESSED else when(entry.date, entry.prec)
+    end = when(entry.end, DatePrecision.Year) if entry.end else ""
+    return f"{start} to {end}" if end and end != start else start
+
+
+def value_of(entry: Shown, field: str) -> str:
+    if field in ("kind", "who", "toward"):
+        return getattr(entry, field)
+    if field == "date":
+        return written_date(entry)
+    return dict(entry.values).get(field, "")
+
+
+def sameness(entry: Shown) -> str:
+    """Two entries read the same when every place holds the same value,
+    people compared by who they are; the coders' own words may differ."""
+    places = ["kind", "who", "toward", "date", *(f for f, _ in entry.values)]
+    return "|".join(
+        f"{f}\0{entry.keys[f] if f in entry.keys else value_of(entry, f)}" for f in places
+    )
+
+
+def worded(entries: list[Shown]) -> str:
+    """A box as the vote's screen words it, one place a line."""
+    dated = entries[0].kind not in MANY
+    head = [f"{len(entries)} {MANY.get(entries[0].kind, 'events')}"] if len(entries) > 1 else []
+    rows = []
+    for e in entries:
+        kind = [] if len(entries) > 1 and not dated else [e.kind.upper()]
+        rows += kind + ([written_date(e)] if dated else [])
+        rows.append(f"{e.who} → {e.toward}" if e.toward else e.who)
+        rows += [s for _, s in e.values]
+        own = [w for w in (e.title, e.desc if e.desc != e.title else "") if w]
+        if own:
+            rows.append(" · ".join(own))
+    return "\n".join(head + rows)

@@ -16,7 +16,6 @@ from btcopilot.review.routes import (
     bp,
     coder,
     cut_or_404,
-    human_codings,
     item_or_404,
     reads_ballot,
 )
@@ -41,9 +40,12 @@ DECISION_STATUS = {
 
 def payload(item: Item, named: bool, checking: bool = False) -> dict:
     data = item.as_dict()
-    # The pairing call's reason and confidence are Patrick's alone, and only
-    # while he checks the ballot before the vote opens; a coder never reads
-    # them (R-0961, R-0254).
+    # The text on the choices is the open vote's, for every reader of it; the
+    # pairing call's reason and confidence are Patrick's alone, and only while
+    # he checks the ballot before the vote opens; a coder never reads them
+    # (R-0961, R-0254, R-0992, R-0993).
+    if item.cut.vote_opened_at is None:
+        data.pop("choices_description")
     if checking and item.cut.vote_opened_at is None:
         data["pairing_confidence"] = (
             item.pairing_confidence and item.pairing_confidence.value
@@ -61,16 +63,13 @@ def payload(item: Item, named: bool, checking: bool = False) -> dict:
     return data
 
 
-def read(cut) -> dict:
+def read(cut, seen: pairing.Seen) -> dict:
     """What every opinion needs beside its own words: the turn the coder wrote it
     from, and the people of the record they wrote it on. Read once per cut, and
     only for the codings people made (R-0254)."""
-    people = human_codings(cut)
     found = {}
-    for coding in snapshot.done_codings(cut):
-        if coding.id not in people:
-            continue
-        record = adapter.record_of(adapter.diagram_of(coding.diagram_id))
+    for coding in snapshot.voters(cut):
+        record = seen.copies[coding.id]
         found[coding.id] = {
             "turns": {
                 kind: adapter.coded_in(coding.diagram_id, kind) for kind in CODED_KINDS
@@ -86,6 +85,7 @@ def voting_payload(
     item: Item,
     records: dict,
     places: dict[int, int],
+    seen: pairing.Seen,
     named: bool = False,
     checking: bool = False,
 ) -> dict:
@@ -94,8 +94,12 @@ def voting_payload(
     coders left the item out (R-0252, R-0257). The meeting reads the same item
     with the names on, which is where they first appear (R-0252). Every line
     carries its number among the cut's own lines, and the item how many the
-    cut holds, since the cut's statement ids skip (R-0974)."""
+    cut holds, since the cut's statement ids skip (R-0974). Each opinion
+    carries its box's letter and what it reads as on screen, and the item the
+    letter of the box for the coders who left it out (R-0995, R-0996)."""
     data = payload(item, named=named, checking=checking)
+    boxes = pairing.boxes(item, seen)
+    data["left_out_box"] = boxes.left_out
     raws = [one for one in item.opinions or [] if one["coding_id"] in records]
     data["opinions"] = [
         opinion
@@ -111,6 +115,8 @@ def voting_payload(
         opinion["line"] = _line(opinion["statement_id"], places)
         opinion["person_name"] = _name_of(raw["item"], record)
         opinion["toward_names"] = _toward_names(raw["item"], record)
+        opinion["box"] = boxes.of[(raw["coding_id"], raw["item_id"])]
+        opinion["same"] = boxes.same[(raw["coding_id"], raw["item_id"])]
         if named:
             opinion["user_id"] = record["user_id"]
             opinion["coder"] = record["coder"]
@@ -203,7 +209,8 @@ def item_index():
 def listing(
     items: list[Item], cut, named: bool = False, checking: bool = False
 ) -> list[dict]:
-    records = read(cut)
+    seen = pairing.seen(cut, cut.items)
+    records = read(cut, seen)
     places = {
         s.id: at
         for at, s in enumerate(
@@ -215,7 +222,7 @@ def listing(
     }
     return [
         voting_payload(
-            i, records, places, named or cut.ratified_at is not None, checking
+            i, records, places, seen, named or cut.ratified_at is not None, checking
         )
         for i in sorted(items, key=lambda i: i.id)
     ]

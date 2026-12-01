@@ -108,15 +108,15 @@ def reasoning_args(model: str, effort: str) -> dict:
 STRUCTURED_THINKING_OFF = {"claude-sonnet-5"}
 
 
-def structured_reasoning_args(model: str) -> dict:
+def structured_reasoning_args(model: str, effort: str = STRUCTURED_EFFORT) -> dict:
     """What a structured call sends for thinking (app names): thinking switched
     off on a model in `STRUCTURED_THINKING_OFF`, else what `reasoning_args`
-    gives at `STRUCTURED_EFFORT`. The answer's shape is held by the schema sent
+    gives at `effort`. The answer's shape is held by the schema sent
     as the output format [Oracle: R-0856]. The coach's turn and the text calls
     never come here."""
     if model in STRUCTURED_THINKING_OFF:
         return {"thinking": {"type": "disabled"}}
-    return reasoning_args(model, STRUCTURED_EFFORT)
+    return reasoning_args(model, effort)
 
 
 def bedrock_models() -> set[str]:
@@ -736,24 +736,37 @@ def response_text_sync(prompt=None, model=None, **kwargs):
 
 
 async def gemini_structured(
-    prompt, response_format, large=False, model=None, schema=None, limit=None
+    prompt,
+    response_format,
+    large=False,
+    model=None,
+    schema=None,
+    limit=None,
+    effort=None,
 ):
     """`schema`, when given, narrows the answer's shape beyond what the
     dataclass says, such as the values a field may take. `limit` caps the
-    answer's tokens, thinking included."""
+    answer's tokens, thinking included. `effort`, Claude's alone, is sent on
+    only when a caller names one; the others take `STRUCTURED_EFFORT`."""
     from google.genai import types
 
     model = model or (EXTRACTION_MODEL_LARGE if large else EXTRACTION_MODEL)
     response_schema = schema or dataclass_to_json_schema(
         response_format, PDP_SCHEMA_DESCRIPTIONS, PDP_FORCE_REQUIRED
     )
+    named = {} if effort is None else {"effort": effort}
     if _is_claude_model(model) or local_model():
         return await claude_structured(
-            prompt, response_format, model, response_schema, limit or 32000
+            prompt, response_format, model, response_schema, limit or 32000, **named
         )
     if _bedrock():
         return await claude_structured(
-            prompt, response_format, GEMINI_STAND_IN, response_schema, limit or 32000
+            prompt,
+            response_format,
+            GEMINI_STAND_IN,
+            response_schema,
+            limit or 32000,
+            **named,
         )
 
     start_time = time.time()
@@ -809,7 +822,13 @@ async def gemini_structured(
 
 
 def gemini_structured_sync(
-    prompt, response_format, large=False, model=None, schema=None, limit=None
+    prompt,
+    response_format,
+    large=False,
+    model=None,
+    schema=None,
+    limit=None,
+    effort=None,
 ):
     return asyncio.run(
         gemini_structured(
@@ -819,6 +838,7 @@ def gemini_structured_sync(
             model=model,
             schema=schema,
             limit=limit,
+            effort=effort,
         )
     )
 
@@ -860,14 +880,16 @@ def unfenced(text: str) -> str:
     return text.split("\n", 1)[1].rsplit("```", 1)[0]
 
 
-async def claude_structured(prompt, response_format, model, schema, limit):
+async def claude_structured(
+    prompt, response_format, model, schema, limit, effort=STRUCTURED_EFFORT
+):
     """The answer is forced to `schema` by Claude's structured output option
     (the schema is the request's output format), so the only parse is loading
     the returned JSON [Oracle: R-0856]. The local model ignores the output
     format, so only its prompt carries the schema and only its answer is
     taken out of a markdown fence."""
     start_time = time.time()
-    reasoning = structured_reasoning_args(model)
+    reasoning = structured_reasoning_args(model, effort)
     config = dict(reasoning.pop("output_config", {}), format=output_format(schema))
 
     if local_model():
@@ -878,7 +900,7 @@ async def claude_structured(prompt, response_format, model, schema, limit):
             asked,
             {
                 "model": wire_model(model),
-                "effort": None if model in NO_ADAPTIVE_THINKING else STRUCTURED_EFFORT,
+                "effort": None if model in NO_ADAPTIVE_THINKING else effort,
                 "max_tokens": limit,
                 "system": "",
                 "messages": [{"role": "user", "content": prompt}],

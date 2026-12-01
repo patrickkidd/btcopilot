@@ -130,6 +130,43 @@ def test_a_structured_call_goes_to_the_model_it_names(anthropic_env):
     assert asked == ["claude-sonnet-5"]
 
 
+def test_a_structured_call_sends_the_effort_it_is_given(anthropic_env):
+    # R-0994
+    anthropic_env.setenv(SETTING, Provider.Anthropic.value)
+    sent: list[dict] = []
+    anthropic_env.setattr(
+        llmutil, "_structured_anthropic_client", lambda: AsyncSeen(sent)
+    )
+    with pytest.raises(Sent):
+        llmutil.gemini_structured_sync(
+            "prompt", Named, model="claude-sonnet-5-5", schema=SHAPE, effort="low"
+        )
+    assert sent[0]["output_config"]["effort"] == "low"
+    with pytest.raises(Sent):
+        llmutil.gemini_structured_sync(
+            "prompt", Named, model="claude-sonnet-5-5", schema=SHAPE
+        )
+    assert sent[1]["output_config"]["effort"] == llmutil.STRUCTURED_EFFORT
+
+
+def test_a_structured_call_on_the_subscription_sends_the_effort_it_is_given(
+    anthropic_env,
+):
+    # R-0994
+    asked = []
+
+    def answered(request):
+        asked.append(request)
+        return {"model": request["model"], "content": [{"text": '{"name": ""}'}]}
+
+    anthropic_env.setattr(llmutil, "subscribed", lambda: True)
+    anthropic_env.setattr(llmutil, "asked", answered)
+    llmutil.gemini_structured_sync(
+        "prompt", Named, model="claude-sonnet-5-5", schema=SHAPE, effort="medium"
+    )
+    assert asked[0]["effort"] == "medium"
+
+
 def test_a_local_url_sends_gemini_text_to_the_local_model(anthropic_env):
     # R-0507
     anthropic_env.setenv(llmutil.LOCAL_URL, "http://127.0.0.1:11434")
