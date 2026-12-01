@@ -44,16 +44,20 @@ const ITEMS = [
     not_coded: 0,
     people: [],
     line: LONG,
+    left_out_box: null,
+    choices_description: "{A} has the move with anxiety up; {B} adds a noted move beside it. {C} has fights with Lou and no date.",
     pairing_reason: `The same move into the stepfather's house, told four ways. ${"moved".repeat(44)}`,
     pairing_confidence: "unsure",
     opinions: [
-      { coding_id: 1, item_id: 11, person_name: "Dana Reyes", line: line(55, "It was tense there."), item: event({ anxiety: "up", title: "Stress at the new house" }) },
-      { coding_id: 2, item_id: 21, person_name: "Dana Reyes", line: line(57, "I stayed out late."), item: event({ anxiety: "up", title: "House was tense" }) },
-      { coding_id: 3, item_id: 31, person_name: "Dana Reyes", line: LONG, item: event({ anxiety: "up", title: "Living with stepfather" }) },
-      { coding_id: 3, item_id: 32, person_name: "Dana Reyes", line: LONG, item: event({ kind: "noted", title: "Moved into his house" }) },
+      { coding_id: 1, item_id: 11, box: "A", same: "up", person_name: "Dana Reyes", line: line(55, "It was tense there."), item: event({ anxiety: "up", title: "Stress at the new house" }) },
+      { coding_id: 2, item_id: 21, box: "A", same: "up", person_name: "Dana Reyes", line: line(57, "I stayed out late."), item: event({ anxiety: "up", title: "House was tense" }) },
+      { coding_id: 3, item_id: 31, box: "B", same: "up", person_name: "Dana Reyes", line: LONG, item: event({ anxiety: "up", title: "Living with stepfather" }) },
+      { coding_id: 3, item_id: 32, box: "B", same: "noted", person_name: "Dana Reyes", line: LONG, item: event({ kind: "noted", title: "Moved into his house" }) },
       {
         coding_id: 4,
         item_id: 41,
+        box: "C",
+        same: "fights",
         person_name: "Dana Reyes",
         toward_names: ["Lou Reyes"],
         line: LONG,
@@ -69,11 +73,15 @@ const ITEMS = [
     not_coded: 1,
     people: [],
     line: null,
+    left_out_box: "C",
+    choices_description: "{A} has Lou as a man; {B} has Lou as a woman. {C} leaves Lou out.",
     pairing_reason: "Lou, named by three.",
     pairing_confidence: "sure",
     opinions: [1, 2, 3].map((coding) => ({
       coding_id: coding,
       item_id: 7,
+      box: coding === 3 ? "B" : "A",
+      same: "lou",
       line: line(53, "Lou is my stepfather."),
       item: { id: 7, name: "Lou", gender: coding === 3 ? "female" : "male" },
     })),
@@ -86,11 +94,15 @@ const ITEMS = [
     not_coded: 2,
     people: [],
     line: line(60, "Mom died in 2003."),
+    left_out_box: "B",
+    choices_description: null,
     pairing_reason: "The mother's death.",
     pairing_confidence: "likely",
     opinions: [1, 2].map((coding) => ({
       coding_id: coding,
       item_id: 90 + coding,
+      box: "A",
+      same: "death",
       person_name: "Mara Reyes",
       line: line(60, "Mom died in 2003."),
       item: event({ kind: "death", dateTime: coding === 1 ? "2003-01-01" : "2003-06-01", datePrecision: coding === 1 ? "year" : "month", anxiety: null }),
@@ -133,6 +145,7 @@ const cut = (ballot: string) => ({
   started: true,
   agreement: null,
   ballot,
+  vote_open_failed: false,
   pairing_agent: null,
 });
 
@@ -154,9 +167,11 @@ async function review(page: Page, state: { ballot: string }): Promise<Sent[]> {
     if (request.method() !== "GET") sent.push({ method: request.method(), path, body });
     if (path === "/codings") return json({ id: 1 });
     if (path === "/tasks") return json({ task: null, done: [] });
+    // the vote opens in the background: the answer says it is opening, and
+    // the next read finds it open
     if (path === `/cuts/${CUT}` && request.method() === "PATCH") {
       state.ballot = body.vote_opened_at ? "open" : "built";
-      return json(cut(state.ballot));
+      return body.vote_opened_at ? json(cut("opening"), 202) : json(cut(state.ballot));
     }
     if (path === `/cuts/${CUT}`) return json(cut(state.ballot));
     if (path === `/cuts/${CUT}/lines`) return json(TALK);
@@ -165,7 +180,7 @@ async function review(page: Page, state: { ballot: string }): Promise<Sent[]> {
       return json(
         state.ballot === "open"
           ? ITEMS.map((one) => ({ ...one, pairing_reason: null, pairing_confidence: null }))
-          : ITEMS,
+          : ITEMS.map(({ choices_description: _, ...one }) => one),
       );
     if (path === "/items" && body.opinions)
       return json({
@@ -315,8 +330,10 @@ test.describe("the vote by pairing", () => {
     await page.locator("#bl-prev").click();
     // the passage is cut to two lines; the rest is behind its (i)
     await expect(page.locator("#bl-quote.clip")).toBeVisible();
-    // two coders said the same thing: four versions read as three opinions, each box with its count
-    await expect(page.locator(".pv-label")).toHaveText(["opinion 1", "opinion 2", "opinion 3"]);
+    // two coders said the same thing: four versions read as three boxes, each under its letter, each with its count
+    await expect(page.locator(".pv-label")).toHaveText(["A", "B", "C"]);
+    await expect(page.locator(".pv-label .pv-letter")).toHaveCount(3);
+    await expect(page.locator("#ballot-body")).not.toContainText(/opinion \d/);
     await expect(page.locator(".pv-tag.pv-diff", { hasText: "2 events" })).toHaveCount(1);
     await expect(page.locator(".pv-card")).not.toContainText(/coder 1|ballot1|coders? (said|wrote)|no sure date|separate/);
     await expect(page.locator(".pv-card")).toContainText("no date yet");
@@ -376,7 +393,7 @@ test.describe("the vote by pairing", () => {
     const sent = await review(page, { ballot: "open" });
     await page.goto(`/app/vote/${CUT}/42`);
     const out = page.locator(".opinion.pv-out");
-    await expect(page.locator(".pv-label").last()).toHaveText("opinion 3");
+    await expect(page.locator(".pv-label .pv-letter").last()).toHaveText("C");
     await expect(out.locator(".pv-tag")).toHaveText("left out");
     await expect(out.locator(".chip")).toHaveText("1 coder");
     await expect(page.locator("#ballot-body")).not.toContainText("left this out");
@@ -670,7 +687,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await page.screenshot({ path: test.info().outputPath("check.png") });
   });
 
-  // R-0980, R-0254, R-0987
+  // R-0980, R-0254, R-0987, R-0992, R-0996
   test("once the vote is open, the admin's ballot draws none of the admin's marks", async ({ page }) => {
     const seen = errors(page);
     await review(page, { ballot: "open" });
@@ -679,6 +696,18 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await expect(page.locator("#bl-join, #bl-split, .titlerow .bl-why")).toHaveCount(0);
     await expect(caption(page)).not.toContainText("unsure");
     await expect(page.locator("#ballot-screen")).not.toContainText(ITEMS[0].pairing_reason);
+    // R-0992, R-0996: the text on the choices under the cited chat statement, each box by the letter on its box
+    const note = page.locator(".bl-card > .quote + .note");
+    await expect(note).toHaveText("A has the move with anxiety up; B adds a noted move beside it. C has fights with Lou and no date.");
+    await expect(note.locator(".pv-letter")).toHaveText(["A", "B", "C"]);
+    const look = (one: ReturnType<Page["locator"]>) =>
+      one.evaluate((n) => ["width", "height", "borderRadius", "backgroundColor", "color", "fontSize"].map((key) => getComputedStyle(n)[key as "color"]));
+    const [, , round, fill, ink] = await look(page.locator(".pv-label .pv-letter").first());
+    expect(await look(page.locator(".pv-label .pv-letter").first())).toEqual(["22px", "22px", round, fill, ink, "14px"]);
+    expect(await look(note.locator(".pv-letter").first())).toEqual(["18px", "18px", round, fill, ink, "12px"]);
+    await page.locator("#bl-next").click();
+    await page.locator("#bl-next").click();
+    await expect(page.locator(".bl-card .note")).toHaveCount(0);
     await caption(page).getByText("1 of 3 ▾").click();
     const list = page.locator(".bl-list:not(.bl-how)");
     await expect(list.locator("[data-filter]")).toHaveText(["all", "open"]);

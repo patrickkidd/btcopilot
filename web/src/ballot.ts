@@ -397,12 +397,15 @@ export interface PairEntry {
    * pairings of the people it names, or "" for a value not recorded. */
   keys: Record<string, string>;
   line: TranscriptLine | null;
+  /** The server's box letter and what reads the same on screen (R-0996). */
+  box: string;
+  same: string;
 }
 
 export interface Pairing {
   item: BallotItem;
   line: TranscriptLine | null;
-  /** One coder's entries per version, in no order a name could be read from. */
+  /** One coder's entries per version. */
   versions: PairEntry[][];
 }
 
@@ -499,6 +502,8 @@ function eventEntry(opinion: Opinion, record: CodingRecord | undefined, who: Who
       ...(toward.length ? { toward: someone(who, coding, toward, opinion.toward_names ?? []) } : {}),
     },
     line: opinion.line ?? null,
+    box: opinion.box!,
+    same: opinion.same!,
   };
 }
 
@@ -548,23 +553,9 @@ function structureEntry(
           }
         : { who: pair(item.person_a, item.person_b) },
     line: opinion.line ?? null,
+    box: opinion.box!,
+    same: opinion.same!,
   };
-}
-
-/** A fixed shuffle per pairing, so it reads the same on every visit while no
- * position stands for a coder (R-0252). */
-export function shuffled<T>(list: T[], seed: number): T[] {
-  let state = (seed * 2654435761) % 2147483648;
-  const next = () => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state / 2147483648;
-  };
-  const out = [...list];
-  for (let at = out.length - 1; at > 0; at -= 1) {
-    const other = Math.floor(next() * (at + 1));
-    [out[at], out[other]] = [out[other], out[at]];
-  }
-  return out;
 }
 
 /** The line most of a pairing's entries were written from. */
@@ -634,11 +625,7 @@ export function toPairing(
   const byCoder = new Map<number, PairEntry[]>();
   for (const entry of samePlaces(built))
     byCoder.set(entry.coding_id, [...(byCoder.get(entry.coding_id) ?? []), entry]);
-  const versions = shuffled(
-    [...byCoder.keys()].sort((a, b) => a - b).map((id) => byCoder.get(id)!),
-    item.id,
-  );
-  return { item, versions, line: shownLine(item) };
+  return { item, versions: [...byCoder.values()], line: shownLine(item) };
 }
 
 export function fieldValue(entry: PairEntry, field: string): string {
@@ -661,30 +648,28 @@ const placesOf = (entry: PairEntry) => [
   ...entry.values.map((one) => one.field),
 ];
 
-/** Two entries say the same thing when every place holds the same value; the
- * words the coders used may differ. */
-const sameness = (entry: PairEntry) =>
-  placesOf(entry)
-    .map((field) => `${field}\u0000${keyOf(entry, field)}`)
-    .join("|");
-
 /** One opinion: the entries its card draws, and for each of them every
  * coder's entry that says the same, which a tap on it selects together. */
 export interface PairOpinion {
+  /** Its letter, which the server gives (R-0996). */
+  box: string;
   entries: PairEntry[];
   twins: PairEntry[][];
   codings: number[];
 }
 
-/** Versions that read the same are one opinion, on the vote and in the join
- * and split lists alike (R-0965, R-0967). */
+/** The versions the server put in one box are one opinion, in the order of
+ * their letters, on the vote and in the join and split lists alike; a coder's
+ * entry stands beside the entry it reads the same as (R-0965, R-0967,
+ * R-0995). */
 export function pairOpinions(pairing: Pairing): PairOpinion[] {
   const found = new Map<string, PairOpinion>();
   for (const entries of pairing.versions) {
-    const key = entries.map(sameness).sort().join("‖");
-    const already = found.get(key);
+    const { box } = entries[0];
+    const already = found.get(box);
     if (!already) {
-      found.set(key, {
+      found.set(box, {
+        box,
         entries,
         twins: entries.map((entry) => [entry]),
         codings: [entries[0].coding_id],
@@ -694,11 +679,12 @@ export function pairOpinions(pairing: Pairing): PairOpinion[] {
     already.codings.push(entries[0].coding_id);
     const left = [...entries];
     already.entries.forEach((entry, at) => {
-      const twin = left.findIndex((one) => sameness(one) === sameness(entry));
+      const twin = left.findIndex((one) => one.same === entry.same);
+      if (twin < 0) throw new Error(`box ${box} of item ${pairing.item.id} holds entries that differ`);
       already.twins[at].push(...left.splice(twin, 1));
     });
   }
-  return [...found.values()];
+  return [...found.values()].sort((a, b) => a.box.localeCompare(b.box));
 }
 
 /** The places the opinions disagree on: the accent goes on such a place in
@@ -798,15 +784,24 @@ const otherLines = (one: PairOpinion, passage: number | null): number[] => [
   ),
 ];
 
-/** A box's "opinion N", with an (i) at its right end for each other line the
- * box was written from, outside the box (R-0977). */
+/** A box's letter, with an (i) at its right end for each other line the
+ * box was written from, outside the box (R-0977, R-0996). */
 function label(one: PairOpinion, index: number, passage: number | null | undefined): string {
   const lines = passage === undefined || many(one) ? [] : otherLines(one, passage);
   return lines.length
-    ? `<div class="pv-label ctx-row"><span>opinion ${index + 1}</span>` +
+    ? `<div class="pv-label ctx-row">${letter(one.box)}` +
         `<span class="ctx-is">${lines.map((id) => info(id, index)).join("")}</span></div>`
-    : `<div class="pv-label">opinion ${index + 1}</div>`;
+    : `<div class="pv-label">${letter(one.box)}</div>`;
 }
+
+/** A box's letter as one solid round mark, drawn the same on the box and in
+ * the text that points at it (R-0996). */
+export const letter = (box: string) => `<span class="pv-letter">${esc(box)}</span>`;
+
+/** The open vote's text on the choices, each {A} in it drawn as that box's
+ * letter; a letter no box carries stays as written (R-0992, R-0996). */
+export const lettered = (said: string, boxes: (string | null | undefined)[]) =>
+  esc(said).replace(/\{([A-Z])\}/g, (whole, box: string) => (boxes.includes(box) ? letter(box) : whole));
 
 /** The rows of a box written from one line, each as the coder who wrote it
  * from that line wrote it (R-0977). */
@@ -814,7 +809,7 @@ function rowsFrom(one: PairOpinion, line: number): PairOpinion {
   const twins = one.twins
     .map((row) => row.filter((entry) => entry.line?.statement_id === line))
     .filter((row) => row.length);
-  return { entries: twins.map((row) => row[0]), twins, codings: one.codings };
+  return { box: one.box, entries: twins.map((row) => row[0]), twins, codings: one.codings };
 }
 
 /** One opinion's box: its entries as rows, then what each coder wrote in their
@@ -850,7 +845,7 @@ export function opinionCard(
   );
 }
 
-/** The opinions of a pairing, each one box under a small "opinion N" label,
+/** The opinions of a pairing, each one box under its letter,
  * a coder's several entries rows inside it (R-0970). `lit` is the opinion
  * picked; `chosen` the entries selected for a split, which light a box when
  * they hold all of it; `passage` the line on top of the screen, which puts an
@@ -861,7 +856,7 @@ export function opinionCards(
   lit: number | null,
   chosen: Set<string> = new Set(),
   passage?: number | null,
-  out: { coders: number; on: boolean } | null = null,
+  out: { coders: number; on: boolean; box: string } | null = null,
 ): string {
   return (
     `<div class="pv-ops">` +
@@ -872,7 +867,7 @@ export function opinionCards(
           opinionCard(opinions, index, lit === index || boxed(one, chosen), null, passage, out !== null),
       )
       .join("") +
-    (out ? `<div class="pv-label">opinion ${opinions.length + 1}</div>${outBox(out.coders, out.on)}` : "") +
+    (out ? `<div class="pv-label">${letter(out.box)}</div>${outBox(out.coders, out.on)}` : "") +
     `</div>`
   );
 }
@@ -894,6 +889,8 @@ export function ownCard(
     item_id: "yours",
     person_name: about === null || about === undefined ? null : named(about),
     toward_names: ((value.relationshipTargets as unknown[] | undefined) ?? []).map(named),
+    box: "",
+    same: "",
     item: value,
   };
   const built = isStructure(item.item_kind)
@@ -902,7 +899,7 @@ export function ownCard(
   const entry = samePlaces([...pairing.versions.flat(), built]).at(-1)!;
   const differs = pairDiffers([
     ...pairOpinions(pairing),
-    { entries: [entry], twins: [[entry]], codings: [coding] },
+    { box: "", entries: [entry], twins: [[entry]], codings: [coding] },
   ]);
   return (
     `<div class="pv-label">your opinion</div>` +
@@ -1029,7 +1026,12 @@ export class Context {
     const { box } = button.dataset;
     tap(box === undefined ? Feature.LineFromPassage : Feature.LineFromBox);
     const line = Number(button.dataset.line);
-    const drawn = box === undefined ? "" : opinionCard(pairOpinions(pairing), Number(box), false, line);
+    const opinions = pairOpinions(pairing);
+    const drawn =
+      box === undefined
+        ? ""
+        : `<div class="pv-label">${letter(opinions[Number(box)].box)}</div>` +
+          opinionCard(opinions, Number(box), false, line);
     void this.open(cutId, line, drawn);
     return true;
   }
@@ -1745,13 +1747,15 @@ export class Ballot {
     return (
       `<div class="bl-card pv-card">` +
       (pairing.line ? passage(pairing.line) : "") +
-      (item.pairing_reason ? `<div class="note">${esc(item.pairing_reason)}</div>` : "") +
+      this.note(item) +
       opinionCards(
         opinions,
         lit >= 0 ? lit : null,
         new Set(),
         pairing.line?.statement_id ?? null,
-        item.not_coded ? { coders: item.not_coded, on: vote?.choice === VoteChoice.Drop } : null,
+        item.left_out_box
+          ? { coders: item.not_coded, on: vote?.choice === VoteChoice.Drop, box: item.left_out_box }
+          : null,
       ) +
       own +
       `</div>` +
@@ -1762,6 +1766,17 @@ export class Ballot {
           `value="${esc(vote.reason ?? "")}">`
         : "")
     );
+  }
+
+  /** Under the cited chat statement: on Patrick's check the pairing call's
+   * reason (R-0991); on the open vote the text on the choices, each box by its
+   * letter (R-0992). */
+  private note(item: BallotItem): string {
+    const boxes = [...item.opinions.map((one) => one.box), item.left_out_box];
+    const said = this.review
+      ? item.pairing_reason && esc(item.pairing_reason)
+      : item.choices_description && lettered(item.choices_description, boxes);
+    return said ? `<div class="note">${said}</div>` : "";
   }
 
   /** The controls stay at the foot of the screen while the pairing scrolls. */
@@ -1891,7 +1906,6 @@ export class Ballot {
       return;
     }
     this.list.drop();
-    toast("The vote is open");
     await this.open(this.cutId, here?.item.id ?? null);
   }
 
@@ -1963,23 +1977,23 @@ export class Ballot {
    * there are several; the one tapped goes out into a pairing of its own
    * (R-0970, R-0980). */
   private choices(pairing: Pairing): void {
-    const boxes = pairOpinions(pairing).map((one, index) => ({ one, index }));
+    const boxes = pairOpinions(pairing);
     const grouped = boxes.length > 1;
     const rows = boxes
       .map(
-        ({ one, index }) =>
-          (grouped ? `<div class="pv-label">opinion ${index + 1}</div>` : "") +
+        (one) =>
+          (grouped ? `<div class="pv-label">${letter(one.box)}</div>` : "") +
           one.entries
             .map(
               (entry, at) =>
                 `<button class="pv-row" type="button" data-split="${esc(one.twins[at].map(entryKey).join(" "))}">` +
                 `<span class="rtitle">${esc(entry.who)}</span>` +
-                `<span class="rsub">${grouped ? "" : `opinion ${index + 1} · `}${esc(entry.kind)}</span></button>`,
+                `<span class="rsub">${grouped ? "" : `${letter(one.box)} · `}${esc(entry.kind)}</span></button>`,
             )
             .join(""),
       )
       .join("");
-    const of = grouped ? "" : ` of opinion ${boxes[0].index + 1}`;
+    const of = grouped ? "" : ` of ${letter(boxes[0].box)}`;
     tap(Feature.PairingSplitList);
     this.sheet.sheet.classList.add("pv-split");
     this.sheet.show(`<div class="cf-t">Take which entry out${of}?</div>${rows}`);

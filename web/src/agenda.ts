@@ -46,7 +46,8 @@ export interface AgendaHandlers {
   onBallot(cutId: number): void;
 }
 
-/** How often the agenda reads again while a ballot is building. */
+/** How often the agenda reads again while a ballot is building or the vote
+ * opening. */
 const BUILDING_MS = 5000;
 
 /** What a cut's row says of its ballot, by where the pairings stand (R-0961). */
@@ -59,8 +60,12 @@ const BALLOT_WORDS: Record<BallotState, string> = {
   [BallotState.Building]: "building the ballot",
   [BallotState.Built]: "the ballot is built",
   [BallotState.Failed]: "the ballot did not build",
+  [BallotState.Opening]: "",
   [BallotState.Open]: "",
 };
+
+/** A model call runs in the background on the cut (R-0992). */
+const WORKING = [BallotState.Building, BallotState.Opening];
 
 const CROSS = "&#10005;";
 /** A coder who has submitted a coding of a cut, whether or not they voted. */
@@ -117,9 +122,10 @@ export class Agenda {
     const spans = await Promise.all(cuts.map((cut) => this.span(cut)));
     this.spans = new Map(cuts.map((cut, at) => [cut.id, spans[at]]));
     this.render();
-    // the pairing call runs in the background; the row follows it until done
+    // the pairing call and the opening run in the background; the page follows
+    // them until done
     window.clearTimeout(this.again);
-    if (cuts.some((cut) => cut.ballot === BallotState.Building))
+    if (cuts.some((cut) => WORKING.includes(cut.ballot)))
       this.again = window.setTimeout(() => void this.load(), BUILDING_MS);
   }
 
@@ -297,12 +303,12 @@ export class Agenda {
   private async openVote(): Promise<void> {
     for (const cut of this.cuts)
       if (cut.ballot === BallotState.Built) await api.openVote(cut.id);
-    toast("The vote is open");
     await this.load();
   }
 
   /** The one button under the coders: build the ballots, then once every one
-   * is built, open the vote; while one builds, neither. */
+   * is built, open the vote; while one builds or the vote opens, neither; a
+   * failed opening says so over the button (R-0992). */
   private step(): string {
     if (this.cuts.every((cut) => cut.ballot === BallotState.Open))
       return `<div class="plnote">The vote is open.</div>`;
@@ -310,7 +316,13 @@ export class Agenda {
       return `<button class="nudge tb-build" type="button">build the ballot</button>`;
     if (this.cuts.some((cut) => cut.ballot === BallotState.Building))
       return `<div class="plnote">building the ballot</div>`;
-    return `<button class="nudge tb-vote" type="button">open the vote</button>`;
+    if (this.cuts.some((cut) => cut.ballot === BallotState.Opening))
+      return `<div class="plnote">opening the vote</div>`;
+    return (
+      (this.cuts.some((cut) => cut.vote_open_failed)
+        ? `<div class="plnote">The vote did not open.</div>`
+        : "") + `<button class="nudge tb-vote" type="button">open the vote</button>`
+    );
   }
 
   private render(): void {

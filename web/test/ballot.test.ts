@@ -32,6 +32,7 @@ import {
   choosable,
   Context,
   contextMarkup,
+  entryKey,
   findable,
   joinList,
   listed,
@@ -196,7 +197,18 @@ const opinion = (
   itemId: number,
   event: Record<string, unknown>,
   extra: Partial<Opinion> = {},
-): Opinion => ({ coding_id: coding, item_id: itemId, person_name: "Ada", item: event, ...extra });
+): Opinion => ({
+  coding_id: coding,
+  item_id: itemId,
+  person_name: "Ada",
+  box: String.fromCharCode(64 + coding),
+  same: String(itemId),
+  item: event,
+  ...extra,
+});
+
+/** The server's box and what reads the same in it, for versions it put together. */
+const inBox = (box: string, same = "one") => ({ box, same });
 
 const pairing = (id: number, opinions: Opinion[]): BallotItem =>
   ({
@@ -220,13 +232,13 @@ const moved = {
 };
 
 describe("a pairing on the vote", () => {
-  // R-0965
-  it("merges versions that say the same thing, whatever their words, and keeps a coder's joined entries as one version", () => {
+  // R-0965, R-0995
+  it("puts the versions the server boxed together in one box, whatever their words, and keeps a coder's joined entries as one version", () => {
     const item = pairing(14, [
-      opinion(1, 10, { ...moved, title: "Moved in" }),
-      opinion(2, 20, { ...moved, title: "Into the stepfather's house" }),
-      opinion(3, 30, moved),
-      opinion(3, 31, { kind: "noted", dateTime: "1994-01-01", datePrecision: "year", title: "Moved" }),
+      opinion(1, 10, { ...moved, title: "Moved in" }, inBox("A")),
+      opinion(2, 20, { ...moved, title: "Into the stepfather's house" }, inBox("A")),
+      opinion(3, 30, moved, inBox("B")),
+      opinion(3, 31, { kind: "noted", dateTime: "1994-01-01", datePrecision: "year", title: "Moved" }, inBox("B", "two")),
     ]);
     const opinions = pairOpinions(toPairing(item, new Map()));
     expect(opinions).toHaveLength(2);
@@ -234,16 +246,33 @@ describe("a pairing on the vote", () => {
     expect(opinions.find((one) => one.codings[0] === 3)!.entries).toHaveLength(2);
   });
 
-  // R-0252, R-0965
-  it("shuffles the versions per pairing, the same way on every visit", () => {
-    const item = pairing(
-      7,
-      [1, 2, 3, 4].map((coding) => opinion(coding, coding, { ...moved, title: String(coding) })),
+  // R-0996, R-0252
+  it("draws the boxes in the order of the letters the server gives, each under its letter, never opinion N", () => {
+    const item = pairing(7, [
+      opinion(1, 1, { ...moved, anxiety: "down" }, inBox("C")),
+      opinion(2, 2, moved, inBox("A")),
+      opinion(3, 3, { ...moved, anxiety: "same" }, inBox("B")),
+    ]);
+    const opinions = pairOpinions(toPairing(item, new Map()));
+    expect(opinions.map((one) => [one.box, one.codings[0]])).toEqual([["A", 2], ["B", 3], ["C", 1]]);
+    const html = opinionCards(opinions, null);
+    expect(html.match(/<div class="pv-label"><span class="pv-letter">[A-Z]<\/span><\/div>/g)).toEqual(
+      ["A", "B", "C"].map((box) => `<div class="pv-label"><span class="pv-letter">${box}</span></div>`),
     );
-    const order = (seen: BallotItem) =>
-      toPairing(seen, new Map()).versions.map((one) => one[0].coding_id).join();
-    expect(order(item)).toBe(order(item));
-    expect([7, 8, 9, 10, 11].some((id) => order({ ...item, id }) !== "1,2,3,4")).toBe(true);
+    expect(html).not.toMatch(/opinion \d/);
+  });
+
+  // R-0995
+  it("stands each coder's entry beside the entry the server says reads the same, whatever order they come in", () => {
+    const item = pairing(8, [
+      opinion(1, 1, moved, inBox("A", "x")),
+      opinion(1, 2, { ...moved, kind: "noted" }, inBox("A", "y")),
+      opinion(2, 4, { ...moved, kind: "noted" }, inBox("A", "y")),
+      opinion(2, 3, moved, inBox("A", "x")),
+    ]);
+    const [box] = pairOpinions(toPairing(item, new Map()));
+    expect(box.twins.map((twins) => twins.map(entryKey))).toEqual([["1:1", "2:3"], ["1:2", "2:4"]]);
+    expect(box.codings).toEqual([1, 2]);
   });
 
   // R-0956, R-0965
@@ -398,7 +427,7 @@ describe("a pairing on the vote", () => {
     expect(html).toContain('<span class="pv-diff">Jim</span>');
     expect(html).toContain('<span class="pv-tag pv-same">shift</span>');
     expect(html).not.toMatch(/ballot1|coders?\b|date:|kind:/);
-    expect(html.match(/opinion \d/g)).toEqual(["opinion 1", "opinion 2"]);
+    expect(html.match(/pv-letter">[A-Z]/g)).toEqual(['pv-letter">A', 'pv-letter">B']);
   });
 
   // R-0965, R-0966
@@ -455,7 +484,7 @@ describe("a pairing on the vote", () => {
       }) as unknown as CodingRecord;
     const kid = { id: 3, name: "Kid", gender: "male", parents: 7 };
     const item = {
-      ...pairing(5, [opinion(1, 3, kid), opinion(2, 3, kid)]),
+      ...pairing(5, [opinion(1, 3, kid, inBox("A")), opinion(2, 3, kid, inBox("A"))]),
       item_kind: ItemKind.Person,
     };
     const seen = toPairing(
@@ -476,10 +505,10 @@ describe("a pairing on the vote", () => {
     const emily = (name: string, gender: string | null) => ({ id: 9, name, gender, parents: null });
     const item = {
       ...pairing(8, [
-        opinion(1, 9, emily("Emily", null)),
-        opinion(2, 9, emily("Patrick's partner", "female")),
-        opinion(3, 9, emily("Emily", null)),
-        opinion(4, 9, emily("Emily", "female")),
+        opinion(1, 9, emily("Emily", null), inBox("A")),
+        opinion(2, 9, emily("Patrick's partner", "female"), inBox("B")),
+        opinion(3, 9, emily("Emily", null), inBox("A")),
+        opinion(4, 9, emily("Emily", "female"), inBox("B")),
       ]),
       item_kind: ItemKind.Person,
     };
@@ -509,15 +538,15 @@ describe("a pairing on the vote", () => {
     const given = ["Jim's first wife", "Jim's ex-wife", "Julia's mother"];
     const records = new Map(given.map((name, at) => [at + 1, record(name)]));
     const her = {
-      ...pairing(30, given.map((name, at) => opinion(at + 1, 2, wife(name)))),
+      ...pairing(30, given.map((name, at) => opinion(at + 1, 2, wife(name), inBox("A")))),
       item_kind: ItemKind.Person,
     };
     const jim = {
-      ...pairing(31, [1, 2, 3].map((coding) => opinion(coding, 1, { id: 1, name: "Jim" }))),
+      ...pairing(31, [1, 2, 3].map((coding) => opinion(coding, 1, { id: 1, name: "Jim" }, inBox("A")))),
       item_kind: ItemKind.Person,
     };
     const couple = {
-      ...pairing(32, [1, 2, 3].map((coding) => opinion(coding, 5, { id: 5, person_a: 1, person_b: 2 }))),
+      ...pairing(32, [1, 2, 3].map((coding) => opinion(coding, 5, { id: 5, person_a: 1, person_b: 2 }, inBox("A")))),
       item_kind: ItemKind.PairBond,
     };
     const moved = pairing(33, [
@@ -556,10 +585,10 @@ describe("a pairing on the vote", () => {
       }) as BallotItem;
     const item = {
       ...pairing(5, [
-        opinion(1, 3, jane),
-        opinion(2, 3, { ...jane, parents: null }),
-        opinion(2, 4, jane),
-        opinion(3, 3, jane),
+        opinion(1, 3, jane, inBox("A")),
+        opinion(2, 3, { ...jane, parents: null }, inBox("B", "none")),
+        opinion(2, 4, jane, inBox("B")),
+        opinion(3, 3, jane, inBox("A")),
       ]),
       item_kind: ItemKind.Person,
     };
@@ -603,7 +632,7 @@ describe("a pairing on the vote", () => {
 
   // R-0963, R-0967, R-0970
   it("lights a box only when every coder's entry it stands for is picked", () => {
-    const item = pairing(9, [opinion(1, 1, moved), opinion(2, 2, moved), opinion(3, 3, { ...moved, anxiety: "down" })]);
+    const item = pairing(9, [opinion(1, 1, moved, inBox("A")), opinion(2, 2, moved, inBox("A")), opinion(3, 3, { ...moved, anxiety: "down" }, inBox("B"))]);
     const opinions = pairOpinions(toPairing(item, new Map()));
     expect(opinions).toHaveLength(2);
     const merged = opinions.findIndex((one) => one.codings.length === 2);
@@ -620,8 +649,8 @@ describe("a pairing on the vote", () => {
     const her = {
       ...pairing(41, [
         ...given.map((name, at) => opinion(1, at + 2, mother(at + 2, name))),
-        opinion(2, 2, mother(2, "Jim's first wife")),
-        opinion(3, 2, mother(2, "Jim's first wife")),
+        opinion(2, 2, mother(2, "Jim's first wife"), inBox("B")),
+        opinion(3, 2, mother(2, "Jim's first wife"), inBox("B")),
       ]),
       item_kind: ItemKind.Person,
     };
@@ -702,7 +731,7 @@ describe("where a code was said, behind an (i)", () => {
     const box = html.split('class="opinion ').find((one) => one.includes(`data-opinion="${several}"`))!;
     expect(box.match(/class="ctx-is bl-rowi"/g)).toHaveLength(2);
     expect(marks(box)).toEqual([[15, several], [12, several]]);
-    expect(html).not.toContain(`<span>opinion ${several + 1}</span><span class="ctx-is">`);
+    expect(html).not.toContain(`<span class="pv-letter">${opinions[several].box}</span><span class="ctx-is">`);
   });
 
   // R-0977, R-0975
@@ -733,6 +762,19 @@ describe("where a code was said, behind an (i)", () => {
     expect(boxed).toContain('<div class="ctx-box"><div class="opinion tap pv"');
     expect(boxed).toContain('<div class="pv-words">Moved far away from the whole family</div>');
     expect(contextMarkup(talk, 9, "", line)).not.toContain("ctx-box");
+  });
+
+  // R-0996, R-0977
+  it("heads the conversation opened from a box's (i) with that box's letter", () => {
+    const shown = toPairing(pairing(4, [at(1, 1, 9), at(2, 2, 12, { anxiety: "down" })]), new Map());
+    const context = Object.assign(Object.create(Context.prototype), { open: vi.fn() });
+    const button = { dataset: { box: "1", line: "12" } };
+    expect(context.tapped({ closest: () => button }, 7, shown)).toBe(true);
+    expect(context.open).toHaveBeenCalledWith(
+      7,
+      12,
+      expect.stringMatching(/^<div class="pv-label"><span class="pv-letter">B<\/span><\/div><div class="opinion tap pv"/),
+    );
   });
 
   // R-0977
@@ -876,11 +918,12 @@ describe("the ballot without the dots", () => {
     expect(fill.rows.filter((row) => listed(row, "", "unsure")).map((row) => row.id)).toEqual([82]);
   });
 
-  // R-0982
-  it("draws LEFT OUT as an opinion of its own with how many coders, and a tap on it is the drop", async () => {
-    const out = split2(91, { not_coded: 1 });
+  // R-0982, R-0996
+  it("draws LEFT OUT as an opinion of its own under the letter the server gives, with how many coders, and a tap on it is the drop", async () => {
+    const out = split2(91, { not_coded: 1, left_out_box: "C" });
     const { board, screen } = ballot([out], false);
-    expect(screen.body.innerHTML).toContain('<div class="pv-label">opinion 3</div>');
+    expect(screen.body.innerHTML).toContain('<div class="pv-label"><span class="pv-letter">C</span></div>');
+    expect(screen.body.innerHTML).not.toMatch(/opinion \d/);
     expect(screen.body.innerHTML).toContain('data-out="1"><div class="pv-l1"><span class="pv-tag pv-diff">left out</span>');
     expect(screen.body.innerHTML).toContain('<span class="chip pv-same">1 coder</span>');
     expect(screen.body.innerHTML).not.toContain("left this event out");
@@ -915,12 +958,12 @@ describe("the ballot without the dots", () => {
     }) as BallotItem;
 
   // R-0991
-  it("draws the model's description on Patrick's check before the vote opens, with no tap and no label, under the cited chat statement and above opinion 1, agreed items too", () => {
+  it("draws the model's description on Patrick's check before the vote opens, with no tap and no label, under the cited chat statement and above the first box, agreed items too", () => {
     for (const item of [described(split2(61)), described(agreed(62))]) {
       const html = ballot([item], true).screen.body.innerHTML;
       const note = html.indexOf('<div class="note">Likely the same move, told twice.</div>');
       expect(note).toBeGreaterThan(html.indexOf("When did you move?"));
-      expect(note).toBeLessThan(html.indexOf("opinion 1"));
+      expect(note).toBeLessThan(html.indexOf('class="pv-letter"'));
       expect(html).not.toContain("why paired");
     }
   });
@@ -933,13 +976,35 @@ describe("the ballot without the dots", () => {
     );
   });
 
-  // R-0991, R-0254
-  it("draws no description on the open vote, whose items the server sends without one", () => {
-    const item = described(split2(64));
-    expect(ballot([item], true).screen.body.innerHTML).toContain('<div class="note">');
-    const open = ballot([{ ...item, pairing_reason: undefined }], false).screen.body.innerHTML;
-    expect(open).toContain("When did you move?");
-    expect(open).not.toContain('<div class="note">');
+  const choices = "{A} has the move in 1994 with anxiety up; {B} has it with anxiety down. {C} leaves the move out.";
+
+  // R-0992, R-0994
+  it("draws the text on the choices under the cited chat statement on the open vote, each {X} as the box's letter, and never the pairing call's reason", () => {
+    const item = { ...described(split2(65, { not_coded: 1, left_out_box: "C" })), choices_description: choices };
+    const html = ballot([item], false).screen.body.innerHTML;
+    const note = html.indexOf('<div class="note"><span class="pv-letter">A</span> has the move in 1994');
+    expect(note).toBeGreaterThan(html.indexOf("When did you move?"));
+    expect(note).toBeLessThan(html.indexOf('<div class="pv-label">'));
+    expect(html).toContain(
+      'anxiety up; <span class="pv-letter">B</span> has it with anxiety down. <span class="pv-letter">C</span> leaves the move out.</div>',
+    );
+    expect(html).not.toMatch(/\{[A-Z]\}|Likely the same move/);
+  });
+
+  // R-0991, R-0992
+  it("draws the pairing call's reason on Patrick's check and never the text on the choices", () => {
+    const html = ballot([{ ...described(split2(66)), choices_description: choices }], true).screen.body.innerHTML;
+    expect(html).toContain('<div class="note">Likely the same move, told twice.</div>');
+    expect(html).not.toContain("leaves the move out");
+  });
+
+  // R-0992, R-0994
+  it("draws nothing under the cited chat statement on the open vote when the item has no text on the choices", () => {
+    for (const item of [described(split2(67)), { ...described(split2(68)), choices_description: null }]) {
+      const open = ballot([{ ...item, pairing_reason: undefined }], false).screen.body.innerHTML;
+      expect(open).toContain("When did you move?");
+      expect(open).not.toContain('<div class="note">');
+    }
   });
 
   // R-0981
@@ -999,7 +1064,7 @@ describe("the ballot without the dots", () => {
   // R-0970, R-0980
   it("lists every entry of the pairing for split…, and takes out only the one tapped, then reads the ballot again", async () => {
     const mother = (coding: number, id: number, name: string): Opinion =>
-      ({ coding_id: coding, item_id: id, item: { id, name, gender: "female", parents: null } }) as Opinion;
+      ({ coding_id: coding, item_id: id, box: String.fromCharCode(64 + coding), same: String(id), item: { id, name, gender: "female", parents: null } }) as Opinion;
     const her = {
       ...pairing(50, [mother(1, 2, "Julia's mother"), mother(1, 3, "Anthony's mother"), mother(2, 2, "Jim's first wife")]),
       item_kind: ItemKind.Person,
@@ -1007,6 +1072,8 @@ describe("the ballot without the dots", () => {
     const { board, shown } = ballot([her], true);
     board.onTap(tapOn("#bl-split"));
     expect(shown[0].match(/data-split=/g)).toHaveLength(3);
+    expect(shown[0].match(/<div class="pv-label"><span class="pv-letter">[A-Z]/g)).toHaveLength(2);
+    expect(shown[0]).not.toMatch(/opinion \d/);
     expect(shown[0]).toContain('data-split="2:2"');
     expect(tap).toHaveBeenCalledWith(Feature.PairingSplitList);
     await board.split(["1:3"]);
@@ -1116,6 +1183,8 @@ const told = (coding: number, id: number, said: number, event: Record<string, un
     coding_id: coding,
     item_id: id,
     person_name: "Ann",
+    box: String.fromCharCode(64 + coding),
+    same: String(id),
     item: { kind: "shift", person: 1, ...event },
     line: { statement_id: said, who: "Ann", text: "", number },
   }) as unknown as Opinion;
@@ -1133,7 +1202,7 @@ describe("the join list on the ballot", () => {
   ]);
   const early = paired(5, [told(1, 6, 2, { dateTime: "1980-01-01", title: "Born" })]);
   const undated = paired(6, [told(1, 7, 60, { dateTime: "1900-01-01", title: "Sick" })]);
-  const person = paired(7, [{ coding_id: 1, item_id: 9, item: { id: 9, name: "Ann" } } as Opinion], ItemKind.Person);
+  const person = paired(7, [{ coding_id: 1, item_id: 9, box: "A", same: "9", item: { id: 9, name: "Ann" } } as Opinion], ItemKind.Person);
   const all = [far, undated, here, after, early, person, before];
 
   // R-0974

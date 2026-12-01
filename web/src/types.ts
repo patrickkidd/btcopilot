@@ -1002,6 +1002,8 @@ export interface Cut {
   /** Where the ballot's pairings stand: built by a model call, looked over by
    * Patrick, then opened (R-0961, R-0963). */
   ballot: BallotState;
+  /** The last opening of the vote failed; cleared when it is asked for again. */
+  vote_open_failed: boolean;
   pairing_agent: { model: string; prompt: string } | null;
 }
 
@@ -1010,6 +1012,7 @@ export enum BallotState {
   Building = "building",
   Built = "built",
   Failed = "failed",
+  Opening = "opening",
   Open = "open",
 }
 
@@ -1128,6 +1131,10 @@ export interface Opinion {
    * (R-0252). */
   coder?: string;
   user_id?: number;
+  /** The letter of the box this opinion is drawn in, in screen order. */
+  box?: string;
+  /** Equal strings read the same on screen, which a box's twins share. */
+  same?: string;
   item: Record<string, unknown>;
 }
 
@@ -1179,6 +1186,12 @@ export interface BallotItem {
   /** Patrick's alone, before the vote opens (R-0961). */
   pairing_reason?: string | null;
   pairing_confidence?: Confidence | null;
+  /** The left-out box's letter, after the opinions' last, or null when nobody
+   * left the item out. */
+  left_out_box?: string | null;
+  /** The open vote's two sentences on the choices, each box written {A};
+   * null on an agreed item. */
+  choices_description?: string | null;
 }
 
 /** What a join or a split answers: the pairings it changed and the ones it

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { call, cut, Failed, join, say, scribe, split, turnId, unvote } from "../src/api";
+import { call, cut, Failed, join, openVote, say, scribe, split, turnId, unvote } from "../src/api";
+import { BallotState } from "../src/types";
 
 const TURN = "0f3c9a2e41b84d6a9c5e7f1a2b3c4d5e";
 
@@ -101,4 +102,23 @@ it("splits, joins and takes a vote back on the routes the ballot by pairing name
     `PATCH /review/items/9 ${JSON.stringify({ opinions: entry })}`,
     "DELETE /review/items/9/vote ",
   ]);
+});
+
+// R-0994, R-0992
+it("asks for the vote to open and reads back a cut whose vote is opening, and one whose opening failed", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+  const sent: string[] = [];
+  const answers = [
+    { id: 2, ballot: "opening", vote_open_failed: false },
+    { id: 2, ballot: "built", vote_open_failed: true },
+  ];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    sent.push(`${init.method} ${url} ${init.body ?? ""}`);
+    return new Response(JSON.stringify(answers.shift()), { status: 202, headers: { "Content-Type": "application/json" } });
+  });
+  const opening = await openVote(2);
+  expect(opening.ballot).toBe(BallotState.Opening);
+  const read = await cut(2);
+  expect([read.ballot, read.vote_open_failed]).toEqual([BallotState.Built, true]);
+  expect(sent[0]).toBe(`PATCH /review/cuts/2 ${JSON.stringify({ vote_opened_at: true })}`);
 });

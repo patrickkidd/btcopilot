@@ -3345,6 +3345,10 @@ body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: c
 .pv-card { padding: 10px; gap: 8px; margin: 12px 12px 8px; }
 .pv-ops { display: flex; flex-direction: column; gap: 2px; }
 .pv-label { font: 400 12px/16px var(--mono); color: var(--faint); padding-top: 4px; }
+/* a box's letter, on its box and in the text that points at it: one solid round mark */
+.pv-letter { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--panel); font: 500 14px/1 var(--mono); }
+/* in the text under the cited chat statement, slightly smaller so the lines keep their rhythm */
+.note .pv-letter { width: 18px; height: 18px; font-size: 12px; vertical-align: -4px; }
 .pv-ops .opinion.pv + .pv-label { padding-top: 6px; }
 .opinion.pv { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 4px; padding: 6px 9px; min-height: 0; font: 400 13px/18px var(--mono); }
 .pv-entry { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
