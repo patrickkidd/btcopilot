@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 
+vi.hoisted(() => vi.stubGlobal("window", { BOOTSTRAP: { user: { coder: true } } }));
+
 vi.mock("../src/api", async (real) => ({
   ...(await real<typeof import("../src/api")>()),
   onAgenda: vi.fn(),
@@ -17,7 +19,8 @@ vi.mock("../src/track", async (real) => ({
 import * as api from "../src/api";
 import { toast } from "../src/toast";
 import { Agenda } from "../src/agenda";
-import { BallotState, type Cut } from "../src/types";
+import { taskButton } from "../src/task";
+import { BallotState, TaskKind, type Cut } from "../src/types";
 
 const agendaOf = (cuts: Partial<Cut>[]) =>
   Object.assign(Object.create(Agenda.prototype), { cuts, spans: new Map() });
@@ -29,35 +32,67 @@ const row = (ballot: BallotState, ratified_at: string | null = null) => {
 
 const OPEN = `<button class="nudge tb-vote" type="button">open the vote</button>`;
 
+const VOTE = taskButton(TaskKind.Vote, 2, true);
+
 // R-0987, R-0980
-it("keeps review the ballot on the cut's row while the ballot is built, before and after the vote opens, until ratified", () => {
+it("keeps review the ballot on the cut's row while the ballot is built, until the vote opens", () => {
   const review = `<button class="nudge go tb-pairs" type="button" data-cut="2">review the ballot</button>`;
   expect(row(BallotState.Built)).toContain(review);
-  expect(row(BallotState.Open)).toContain(review);
-  expect(row(BallotState.Open, "2026-12-01T00:00:00")).not.toContain("tb-pairs");
-  expect(row(BallotState.Building)).not.toContain("tb-pairs");
-  expect(row(BallotState.None)).not.toContain("tb-pairs");
+  expect(row(BallotState.Built)).not.toContain("addbtn");
+  expect(row(BallotState.Building)).not.toMatch(/tb-pairs|addbtn/);
+  expect(row(BallotState.None)).not.toMatch(/tb-pairs|addbtn/);
 });
 
-// R-0994, R-0992
-it("adds no line or button under the coders while the vote opens, the cut's row saying so", () => {
-  const step = agendaOf([{ ballot: BallotState.Opening }, { ballot: BallotState.Built }]).step();
-  expect(step).toBe("");
+// R-0999, R-0987
+it("draws the coding task's own vote button in place of review the ballot once the vote is open, until ratified", () => {
+  expect(VOTE).toBe(`<button class="addbtn" type="button" data-cut="2">vote</button>`);
+  expect(row(BallotState.Open)).toContain(VOTE);
+  expect(row(BallotState.Open)).not.toContain("tb-pairs");
+  expect(row(BallotState.Open, "2026-12-01T00:00:00")).not.toMatch(/tb-pairs|addbtn/);
 });
 
-// R-0994
-it("keeps the cut's row on the agenda while the vote opens, reading opening the vote, with no buttons", () => {
-  const cut = { id: 2, owner: "Dana", started: true, ballot: BallotState.Opening, ratified_at: null };
+// R-0999
+it("opens the ballot from the vote button", async () => {
+  const onBallot = vi.fn();
+  const agenda = Object.assign(agendaOf([]), { handlers: { onBallot } });
+  const vote = { dataset: { cut: "2" } };
+  const target = { closest: (sel: string) => (sel.split(", ").includes(".addbtn") ? vote : null) };
+  await agenda.onClick({ target });
+  expect(onBallot).toHaveBeenCalledWith(2);
+});
+
+// R-0998, R-0994
+it("says opening the vote under the coders, with the dots, as it says building the ballot", () => {
+  const opening = agendaOf([{ ballot: BallotState.Opening }, { ballot: BallotState.Built }]).step();
+  expect(opening).toBe(`<div class="plnote dots3">opening the vote</div>`);
+  const building = agendaOf([{ ballot: BallotState.Building }, { ballot: BallotState.Built }]).step();
+  expect(building).toBe(`<div class="plnote dots3">building the ballot</div>`);
+});
+
+const page = (ballot: BallotState) => {
+  const cut = { id: 2, owner: "Dana", started: true, ballot, ratified_at: null };
   const body = { innerHTML: "" };
   Object.assign(agendaOf([cut]), { body, coders: [], ratified: [], next: null }).render();
-  const page = body.innerHTML;
-  expect(page).toContain(
+  return body.innerHTML;
+};
+
+// R-0998, R-0994
+it("keeps the cut's row on the agenda while the vote opens, reading opening the vote with the dots in both places, with no buttons", () => {
+  const html = page(BallotState.Opening);
+  expect(html).toContain(
     `<div class="sn-row push tb-cut" data-cut="2"><div class="sn-m"><div class="sn-t">Dana</div>` +
-      `<div class="sn-s"></div><div class="sn-s">opening the vote</div></div></div>`,
+      `<div class="sn-s"></div><div class="sn-s dots3">opening the vote</div></div></div>`,
   );
-  expect(page.match(/opening the vote/g)).toHaveLength(1);
-  expect(page).not.toMatch(/tb-pairs|tb-vote|tb-build/);
-  expect(page).not.toContain("Nothing is on the agenda yet.");
+  expect(html.match(/dots3">opening the vote/g)).toHaveLength(2);
+  expect(html).not.toMatch(/tb-pairs|tb-vote|tb-build|addbtn/);
+  expect(html).not.toContain("Nothing is on the agenda yet.");
+});
+
+// R-0998
+it("reads building the ballot with the dots in both places while the ballot builds", () => {
+  const html = page(BallotState.Building);
+  expect(html.match(/dots3">building the ballot/g)).toHaveLength(2);
+  expect(html).not.toMatch(/tb-pairs|tb-vote|tb-build|addbtn/);
 });
 
 // R-0994, R-0992

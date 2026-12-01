@@ -982,6 +982,9 @@ button { font-family: inherit; }
 }
 /* The same three dots after a word on a button that is working. */
 .dots3::after { margin-left: 8px; margin-right: 24px; }
+@media (prefers-reduced-motion: reduce) {
+  .dots3::after { animation: none; }
+}
 /* who is speaking, on the coach's side (approved play-by-play) */
 .bub .who {
   font: 500 13px/1.2 var(--mono);
@@ -3127,6 +3130,7 @@ button.qwhen:active { background: var(--tint); border-radius: 8px; }
 .tkcard .r1, .tkcard .r2 { white-space: normal; }
 .tkcard.waiting { opacity: 0.45; }
 .tkcard .addbtn { margin-top: 8px; }
+#agenda-body .addbtn { display: block; width: calc(100% - 32px); margin: 14px 16px; }
 .plrow .r1, .plrow .r2 { white-space: normal; }
 .tkdone { border-bottom: none; background: none; }
 .plrow.done { opacity: 0.5; }

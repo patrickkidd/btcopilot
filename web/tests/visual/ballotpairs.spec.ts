@@ -662,7 +662,7 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await expect.poll(() => sent.some((one) => one.method === "PATCH" && one.path === `/cuts/${CUT}`)).toBe(true);
     // R-0994: the open button leaves the ballot for Next meeting, which he enters the ballot from again
     await expect(page.locator(".tb-meet")).toBeVisible();
-    await page.locator(".tb-pairs").click();
+    await page.locator("#agenda-body .addbtn").click();
     await expect(page.locator("#bl-join")).toHaveCount(0);
     await expect(page.locator(".titlerow .bl-why")).toHaveCount(0);
 
@@ -684,15 +684,16 @@ test.describe("Patrick's ballot before the vote opens", () => {
     await expect(list.locator("[data-filter]")).toHaveText(["all", "open", "unsure", "agreed"]);
     await list.locator(".bl-foot").filter({ hasText: "open the vote to the coders" }).click();
     await expect(page.locator(".tb-meet")).toBeVisible();
-    await page.locator(".tb-pairs").click();
+    await page.locator("#agenda-body .addbtn").click();
     await expect(page.locator("#bl-join")).toHaveCount(0);
 
-    // R-0987, R-0980: with the vote open, Next meeting still takes him to the ballot, where he can close it
+    // R-0987, R-0980, R-0999: with the vote open, Next meeting's vote button takes him to the ballot, where he can close it
     await leave(seen, () => page.goto("/app/"));
     await page.locator("#account").click();
     await page.locator(".sn-pane.in .sn-row", { hasText: "Next meeting" }).click();
     await expect(page.locator(".tb-meet")).toBeVisible();
-    await page.locator(".tb-pairs").click();
+    await expect(page.locator("#agenda-body .tb-pairs")).toHaveCount(0);
+    await page.locator("#agenda-body .addbtn").click();
     await caption(page).getByText(/ of 3 ▾/).click();
     await list.locator(".bl-foot").filter({ hasText: "close the vote to the coders" }).click();
     await expect(page.locator("#bl-join")).toBeVisible();

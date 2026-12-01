@@ -12,7 +12,9 @@ import {
   type CoderLine,
   type Cut,
   type Rule,
+  TaskKind,
 } from "./types";
+import { taskButton } from "./task";
 
 /** The agenda: the whole of Patrick's administration (R-0259, R-0267).
  *
@@ -53,7 +55,6 @@ const BUILDING_MS = 5000;
 /** What a cut's row says of its ballot, by where the pairings stand (R-0961). */
 /** Patrick reaches the ballot from its row while it is built, before the
  * vote opens and while it is open, so he can close it again (R-0980, R-0987). */
-const REVIEWABLE = [BallotState.Built, BallotState.Open];
 
 const BALLOT_WORDS: Record<BallotState, string> = {
   [BallotState.None]: "",
@@ -196,7 +197,7 @@ export class Agenda {
       await this.nudge();
       return;
     }
-    const pairs = target.closest<HTMLElement>(".tb-pairs");
+    const pairs = target.closest<HTMLElement>(".tb-pairs, .addbtn");
     if (pairs) {
       this.handlers.onBallot(Number(pairs.dataset.cut));
       return;
@@ -307,17 +308,18 @@ export class Agenda {
   }
 
   /** The one button under the coders: build the ballots, then once every one
-   * is built, open the vote; while one builds, neither; while the vote opens,
-   * nothing, the cut's row saying so; a failed opening says so over the
-   * button (R-0992, R-0994). */
+   * is built, open the vote; while one builds or the vote opens, neither, the
+   * line saying so as the cut's row does; a failed opening says so over the
+   * button (R-0992, R-0994, R-0998). */
   private step(): string {
     if (this.cuts.every((cut) => cut.ballot === BallotState.Open))
       return `<div class="plnote">The vote is open.</div>`;
     if (this.toBuild().length)
       return `<button class="nudge tb-build" type="button">build the ballot</button>`;
     if (this.cuts.some((cut) => cut.ballot === BallotState.Building))
-      return `<div class="plnote">building the ballot</div>`;
-    if (this.cuts.some((cut) => cut.ballot === BallotState.Opening)) return "";
+      return `<div class="plnote dots3">building the ballot</div>`;
+    if (this.cuts.some((cut) => cut.ballot === BallotState.Opening))
+      return `<div class="plnote dots3">opening the vote</div>`;
     return (
       (this.cuts.some((cut) => cut.vote_open_failed)
         ? `<div class="plnote">The vote did not open.</div>`
@@ -460,13 +462,24 @@ export class Agenda {
     return (
       `<div class="sn-row push tb-cut" data-cut="${cut.id}">` +
       this.cutLines(cut) +
-      (said ? `<div class="sn-s">${said}</div>` : "") +
+      (said
+        ? `<div class="sn-s${WORKING.includes(cut.ballot) ? " dots3" : ""}">${said}</div>`
+        : "") +
       `</div>${off}</div>` +
-      (REVIEWABLE.includes(cut.ballot) && cut.ratified_at === null
-        ? `<button class="nudge go tb-pairs" type="button" data-cut="${cut.id}">` +
-          `review the ballot</button>`
-        : "")
+      this.wayIn(cut)
     );
+  }
+
+  /** Once the vote is open, the coding task's own vote button (R-0999). */
+  private wayIn(cut: Cut): string {
+    if (cut.ratified_at !== null) return "";
+    if (cut.ballot === BallotState.Open) return taskButton(TaskKind.Vote, cut.id, true);
+    if (cut.ballot === BallotState.Built)
+      return (
+        `<button class="nudge go tb-pairs" type="button" data-cut="${cut.id}">` +
+        `review the ballot</button>`
+      );
+    return "";
   }
 
   /** Whose the cut is, the days it spans and how many sittings, in a row's
