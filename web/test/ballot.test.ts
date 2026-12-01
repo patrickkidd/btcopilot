@@ -788,7 +788,6 @@ function ballot(items: BallotItem[], review: boolean, votes: Vote[] = []) {
     from: 0,
     live: true,
     records: new Map(),
-    full: new Set(),
     mine: new Map(votes.map((one) => [one.review_item_id, one])),
     screen,
     handlers: { onTitle() {}, onMoved() {} },
@@ -895,6 +894,17 @@ describe("the ballot without the dots", () => {
   it("asks why only once a vote is made", () => {
     expect(ballot([split2(93)], false).screen.body.innerHTML).not.toContain("bl-say");
     expect(ballot([split2(93)], false, [voted(93)]).screen.body.innerHTML).toContain('id="bl-say"');
+  });
+
+  // R-0990
+  it("draws every opinion's own words whole on the vote screen, for Patrick's check and for a coder's vote alike", () => {
+    const long = "Sold the boat, quit the job and moved three time zones away within the same month";
+    const item = split2(94, { opinions: split2(94).opinions.map((one) => ({ ...one, item: { ...one.item, title: long } })) });
+    for (const review of [true, false]) {
+      const { body } = ballot([item], review).screen;
+      expect(body.innerHTML.match(new RegExp(`<div class="pv-words">${long}</div>`, "g"))).toHaveLength(2);
+      expect(body.innerHTML).not.toContain("clip");
+    }
   });
 
   // R-0981
