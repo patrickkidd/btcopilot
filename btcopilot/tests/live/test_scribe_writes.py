@@ -8,7 +8,8 @@ case passes when 2 of 3 runs leave the copy as stated.
 
 Run on the coach's Claude model through the subscription, not on the scribe's
 Gemini, so it spends nothing: it proves the prompt and the tools, not the
-Gemini model's reading of them.
+Gemini model's reading of them. LIVE_SCRIBE=production runs them on
+the scribe's own Gemini model instead.
 
 The family is invented.
 """
@@ -17,7 +18,6 @@ import re
 
 import pytest
 
-from btcopilot.coachmodel import CoachModel
 from btcopilot.review import adapter
 from btcopilot.tests.live.criterion import passes
 from btcopilot.tests.live.test_scribe_evals import ANN, BORN, coding_of, events, told
@@ -26,9 +26,7 @@ GIVEN = {"people": [ANN], "events": [BORN], "lastItemId": 2}
 GROUP = re.compile(r"\b(family|siblings|relatives|kids|children|parents|brothers|sisters)\b", re.I)
 
 
-@pytest.fixture(autouse=True)
-def claude(monkeypatch):
-    monkeypatch.setattr(adapter, "scribe_model", lambda name: CoachModel())
+pytestmark = pytest.mark.usefixtures("claude_scribe")
 
 
 def diagram(coding) -> dict:

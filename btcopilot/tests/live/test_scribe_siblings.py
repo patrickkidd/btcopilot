@@ -6,7 +6,8 @@ runs leave the copy as stated.
 
 Run on the coach's Claude model through the subscription, not on the scribe's
 Gemini, so it spends nothing: it proves the prompt and the tools, not the
-Gemini model's reading of them.
+Gemini model's reading of them. LIVE_SCRIBE=production runs them on
+the scribe's own Gemini model instead.
 
 Fails on the old prompt: given only the known parent for each child, the
 record names a new mother for each child, one per sibling.
@@ -16,7 +17,6 @@ The family is invented.
 
 import pytest
 
-from btcopilot.coachmodel import CoachModel
 from btcopilot.review import adapter
 from btcopilot.tests.live.criterion import passes
 from btcopilot.tests.live.test_scribe_evals import ANN, BORN, coding_of, told
@@ -40,9 +40,7 @@ RAISED = {
 }
 
 
-@pytest.fixture(autouse=True)
-def claude(monkeypatch):
-    monkeypatch.setattr(adapter, "scribe_model", lambda name: CoachModel())
+pytestmark = pytest.mark.usefixtures("claude_scribe")
 
 
 def diagram(coding) -> dict:

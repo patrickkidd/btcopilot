@@ -7,7 +7,8 @@ a standing pattern has no date and never a stand-in year. A case passes when
 
 Run on the coach's Claude model through the subscription, not on the scribe's
 Gemini, so it spends nothing: it proves the prompt and the tools, not the
-Gemini model's reading of them.
+Gemini model's reading of them. LIVE_SCRIBE=production runs them on
+the scribe's own Gemini model instead.
 
 Fails on the old prompt and tools: the tools required a date on every event
 and kept no words about when, so a coder's undated note took a stand-in year.
@@ -18,7 +19,6 @@ The family is invented.
 import pytest
 
 from btcopilot import diagramjson, record
-from btcopilot.coachmodel import CoachModel
 from btcopilot.extensions import db
 from btcopilot.models import Diagram
 from btcopilot.review import adapter
@@ -30,9 +30,7 @@ MEMA_DIED = {"id": 4, "kind": "death", "person": 3, "dateTime": "1990-06-01", "d
 WITH_MEMA = {"people": [ANN, MEMA], "events": [MEMA_DIED], "lastItemId": 4}
 
 
-@pytest.fixture(autouse=True)
-def claude(monkeypatch):
-    monkeypatch.setattr(adapter, "scribe_model", lambda name: CoachModel())
+pytestmark = pytest.mark.usefixtures("claude_scribe")
 
 
 def case_of(user, copy: dict):
