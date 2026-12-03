@@ -26,6 +26,8 @@ class Purpose(enum.StrEnum):
     Judge = "judge"
     Transcribe = "transcribe"
     Import = "import"
+    Pairing = "pairing"
+    Choices = "choices"
 
 
 class ModelCall(db.Model, ModelMixin):

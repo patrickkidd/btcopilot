@@ -56,7 +56,7 @@ it("Patrick gets the tap, on and off", () => {
   expect(flagLine(rule(true), "rl-flag")).toContain("<button");
 });
 
-// R-0310
+// R-0310, R-0278
 it("calls them coding guidelines on screen, never the codebook", () => {
   const page = readFileSync(new URL("../../btcopilot/static/web/index.html", import.meta.url), "utf8");
   expect(page).toContain('id="coding-info" type="button" aria-label="Coding guidelines"');

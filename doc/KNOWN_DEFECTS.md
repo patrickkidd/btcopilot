@@ -33,12 +33,31 @@ Each needs a test that fails before its fix, citing its ruling once the queued i
 | R-0613 (queued) | Someone who joins a notice's audience after it was sent gets it in the app only, never by push or email, so a pricing notice sent by email misses them. | |
 | R-0628 | The persona generator, the simulated client and the realism scorer call Gemini without writing a row in the model-calls table. | a decision: which purpose those rows carry (a new one needs a migration of the purpose enum) and whose user id, since the column is required and these calls have no user |
 
+## Found 2026-11-18 in production's stored conversations
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0182, R-0978 | 11 person messages are stored twice, word for word, the copy being that person's next message in the same session (21 September to 12 October; 7 of them in the conversation the coding group votes on). The causes are closed: a failed turn's words were kept and its try again stored them again, a phone keyboard put sent words back in the box (fixed 2026-10-27), and a try again after a lost answer sent the words again (fixed 2026-11-20, the send's `turn_id`). No message is edited; the stored copies stay and, by ruling, every review screen shows them as stored, twice. | nothing; kept as a record of why the repeats are there |
+
 ## Observed 2026-10-15 on a fresh production dump by the migration gate (no migration had run)
 
 Cause unknown, predates FD-381, no fix attempted.
 
 | Ruling | What is wrong today | What it needs |
 |---|---|---|
-| R-0487 | 104 coach change rows are claimed by no statement. | the cause found |
-| R-0487 | 4 failed turns matched where 5 were expected. | the cause found |
-| R-0487 | 1629 of 1665 live write calls had their item in the turn's change rows. | the cause found |
+| R-0487 | 104 coach change rows are claimed by no statement (249 on the 2026-11-16 dump). | the cause found |
+| R-0487 | 4 failed turns matched where 5 were expected (statement 706, 6 October: 3 tool lines for 2 items touched, one unfinished mark; same on the 2026-11-16 dump). | the cause found |
+| R-0487 | 1629 of 1665 live write calls had their item in the turn's change rows (2856 of 2953 on the 2026-11-16 dump). | the cause found |
+| R-0487 | 127 turn events from 44 turns (20 to 28 October) are carried by no statement and no coder's note (2026-11-16 dump). | the cause found |
+| — | Deleting a session whose lines a cut starts or ends on fails with a server error (the cut's foreign key), seen by the migration gate on the 2026-11-16 dump. | a decision: whether that session can be deleted, and what happens to the cut |
+
+## Found 2026-12-01 on production
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0979 | In the date catch-up, when the model's reread asks to clear an event's date and sets its certainty in the same write, the event tool refuses the write with its stand-in message and the event keeps its stand-in date, counted "failed when planned". Seen on 1 of 58 events on 2026-12-01; a second plan completed it. | a fix in the catch-up or the event tool |
+| — | `flask admin run -- review votes delete <cut>` with no `--yes` prints only the gate's preview and the help, never the command's own listing of what it would delete; with `--yes` it deletes in the same run. The count to check before deleting has to come from a read-only query. | the preview to list the votes, or the gate to run the command's own dry run |
+| R-0961 | One failed ballot build is written to the observations table as three rows: the failure itself, plus "the pairing job stopped before it finished: its worker is gone" from page reads that landed while the job was failing. Seen on 2026-12-01: two such extra rows for one failure. | page reads to leave a ballot that is failing to the job, so one failure is one row |
+| R-0967 | When two coders' opinions on an item have the same fields they are drawn as one box, and that box shows only the first entry's own words; the other entry's own words are not shown anywhere on the ballot. Found by the browser check on the sandbox copy of production. Not ruled, not fixed. | a decision from Patrick |
+| — | Four disputed items on the first cut's ballot show a single option and no "left out", so a voter has nothing to choose. The rule that marks an item disputed compares more stored fields than the opinion box compares and shows (28 disputed items hold versions drawn as one box although their stored fields differ). | Fixed on the branch FD-393, not yet on production: one rule now decides it [Oracle: R-0995]; a catch-up recomputes the status of ballots already built. |
+| — | The site stops answering for about two and a half minutes whenever the server replaces its one worker process (after about 1,000 requests) while anyone has the app open. At the replacement the worker stops accepting requests and waits 30 seconds for requests in flight; an open app page holds an endless event stream (`GET /app/diagrams/<id>/events`) that never finishes; the master kills the worker 120 seconds later and starts a new one. The replacement flags date from the repo's first commit, before the event streams existed. Fixed on production as of the seventh FD-393 release (2026-12-03, run 47065340305, image fd-393-g0f31ae9) by removing the replacement (R-1002). | none |

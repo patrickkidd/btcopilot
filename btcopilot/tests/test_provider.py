@@ -42,7 +42,6 @@ def bedrock_machine(anthropic_machine):
     anthropic_machine.setenv(provider.SETTING, Provider.Bedrock.value)
     anthropic_machine.setenv(provider.REGION, "us-west-2")
     anthropic_machine.delenv("ANTHROPIC_API_KEY")
-    anthropic_machine.delenv("ANTHROPIC_EXTRACTION_API_KEY", raising=False)
     return anthropic_machine
 
 
@@ -104,7 +103,7 @@ def test_a_bedrock_machine_builds_bedrock_clients_and_reads_no_key(bedrock_machi
     assert client.aws_region == "us-west-2"
     assert isinstance(llmutil._anthropic_client(), anthropic.AsyncAnthropicBedrock)
     assert isinstance(
-        llmutil._extraction_anthropic_client(), anthropic.AsyncAnthropicBedrock
+        llmutil._structured_anthropic_client(), anthropic.AsyncAnthropicBedrock
     )
 
 
@@ -294,7 +293,7 @@ def test_haiku_is_sent_no_thinking_and_no_effort(bedrock_machine, model, reasons
     sent = []
     bedrock_machine.setattr(llmutil, "_anthropic_client", lambda: Claude(sent))
     bedrock_machine.setattr(
-        llmutil, "_extraction_anthropic_client", lambda: Claude(sent)
+        llmutil, "_structured_anthropic_client", lambda: Claude(sent)
     )
     with pytest.raises(Asked):
         llmutil.claude_text_sync("prompt", model=model)

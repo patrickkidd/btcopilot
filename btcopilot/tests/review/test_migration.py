@@ -8,10 +8,14 @@ from alembic.operations import Operations
 from mock import MagicMock, patch
 
 from btcopilot.extensions import db
+from btcopilot.models import Purpose
+from btcopilot.review.models import Item
 from btcopilot.tests.repo import REPO
 
 REVISION = REPO / "btcopilot/migrations/versions/1b00000000aa_the_app_from_empty.py"
 CUTS = REPO / "btcopilot/migrations/versions/1b00000000c0_model_call_purpose.py"
+PAIRINGS = REPO / "btcopilot/migrations/versions/1b00000000c7_ballot_pairings.py"
+CHOICES = REPO / "btcopilot/migrations/versions/1b00000000c8_choices_description.py"
 
 RENAMED = {"diagram_changes", "diagram_interactions"}
 REVIEW = {
@@ -113,3 +117,37 @@ def test_an_admins_leftover_share_on_anothers_diagram_is_removed():
             revision(CUTS).admin_shares_removed()
         kept = conn.execute(sa.text("SELECT id FROM access_rights")).scalars().all()
     assert kept == [2, 3]
+
+
+def test_the_pairing_revision_adds_the_reason_the_confidence_and_the_agent():
+    # R-0962
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        for sql in (
+            "CREATE TABLE review_cuts (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE review_items (id INTEGER PRIMARY KEY)",
+            "CREATE TABLE diagrams (id INTEGER PRIMARY KEY)",
+        ):
+            conn.execute(sa.text(sql))
+        with Operations.context(MigrationContext.configure(conn)):
+            revision(PAIRINGS).upgrade()
+        items = {c["name"] for c in sa.inspect(conn).get_columns("review_items")}
+        cuts = {c["name"] for c in sa.inspect(conn).get_columns("review_cuts")}
+        diagrams = {c["name"] for c in sa.inspect(conn).get_columns("diagrams")}
+    assert {"pairing_reason", "pairing_confidence"} <= items
+    assert "pairing_agent" in cuts
+    assert "ground_truth_diagram_id" in diagrams
+
+
+def test_the_choices_revision_adds_the_open_votes_text_and_its_purpose():
+    # R-0993, R-0997
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE review_items (id INTEGER PRIMARY KEY)"))
+        with Operations.context(MigrationContext.configure(conn)):
+            revision(CHOICES).upgrade()
+        items = {c["name"] for c in sa.inspect(conn).get_columns("review_items")}
+    assert "choices_description" in items
+    assert "ADD VALUE IF NOT EXISTS 'choices'" in CHOICES.read_text()
+    assert Purpose.Choices.value == "choices"
+    assert Item.choices_description.type.python_type is str

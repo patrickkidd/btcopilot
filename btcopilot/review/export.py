@@ -10,6 +10,7 @@ from pathlib import Path
 from flask import current_app
 
 from btcopilot.review import adapter
+from btcopilot.review.groundtruth import COLLECTION, extras
 from btcopilot.review.models import Item, ReviewStatus
 
 FILENAME = "gt_review_cut_{cut_id}.json"
@@ -28,25 +29,29 @@ RATIFIED = (ReviewStatus.Decided, ReviewStatus.Agreed)
 
 
 def ratified_record(cut) -> dict:
-    """The agreed record of one cut: the case as it stands, kept to the items
-    the meeting ratified."""
+    """This cut's entries in the ground truth diagram of its original diagram:
+    what the meeting decided and what every coder agreed on, each read by its
+    own kind [Oracle: R-0986]."""
+    found = {collection: [] for collection in COLLECTION.values()}
     case = adapter.diagram_of(cut.diagram_id)
-    record = adapter.record_of(case)
-    decided = {
-        str(item.item_id)
-        for item in Item.query.filter(
-            Item.cut_id == cut.id, Item.status.in_(RATIFIED)
-        ).all()
-        if item.item_id
+    if case.ground_truth_diagram_id is None:
+        return found
+    data = adapter.record_of(adapter.diagram_of(case.ground_truth_diagram_id))
+    items = Item.query.filter_by(cut_id=cut.id).all()
+    taken = {str(i.item_id) for i in items if i.item_id is not None}
+    wanted = {
+        (item.item_kind, number)
+        for item in items
+        if item.status in RATIFIED and item.item_id is not None
+        for number in [str(item.item_id), *extras(item, taken)]
     }
-    return {
-        collection: [
+    for kind, collection in COLLECTION.items():
+        found[collection] = [
             entry
-            for entry in record.get(collection) or []
-            if str(entry.get("id")) in decided
+            for entry in data.get(collection) or []
+            if (kind, str(entry.get("id"))) in wanted
         ]
-        for collection in ("people", "events", "pair_bonds")
-    }
+    return found
 
 
 def cases(cut) -> list[dict]:

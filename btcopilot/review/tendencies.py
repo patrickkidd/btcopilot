@@ -5,7 +5,8 @@ somebody can go back and check (R-0262).
 """
 
 from btcopilot.extensions import db
-from btcopilot.review import adapter, divergence, snapshot
+from btcopilot.review import adapter, divergence, export, snapshot
+from btcopilot.review.groundtruth import COLLECTION
 from btcopilot.review.models import Item, ReviewStatus
 
 #: A coder is only said to lean a way when they did it more than once.
@@ -24,19 +25,18 @@ def rows(cut) -> list[dict]:
     return [_coder(coding, items, agreed) for coding in people]
 
 
-def _agreed(cut) -> dict[str, dict]:
-    """The case as it stands, by item id, read once for the whole cut."""
-    record = adapter.record_of(
-        adapter.diagram_of(cut.diagram_id)
-    )
+def _agreed(cut) -> dict[tuple[str, str], dict]:
+    """This cut's ground truth, by kind and number, read once for the whole
+    cut."""
+    record = export.ratified_record(cut)
     return {
-        str(entry.get("id")): entry
-        for collection in ("people", "events", "pair_bonds")
-        for entry in record.get(collection) or []
+        (kind.value, str(entry.get("id"))): entry
+        for kind, collection in COLLECTION.items()
+        for entry in record[collection]
     }
 
 
-def _coder(coding, items: list[Item], agreed: dict[str, dict]) -> dict:
+def _coder(coding, items: list[Item], agreed: dict[tuple[str, str], dict]) -> dict:
     mine = {
         item.id: next(
             (t["item"] for t in item.opinions or [] if t["coding_id"] == coding.id), None
@@ -48,7 +48,7 @@ def _coder(coding, items: list[Item], agreed: dict[str, dict]) -> dict:
     for item in items:
         theirs = mine[item.id]
         room = (
-            agreed.get(str(item.item_id))
+            agreed.get((item.item_kind.value, str(item.item_id)))
             if item.status is ReviewStatus.Decided
             else None
         )

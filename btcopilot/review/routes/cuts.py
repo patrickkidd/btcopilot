@@ -2,28 +2,36 @@
 
 import datetime
 
-from flask import jsonify, request
+from flask import abort, jsonify, request
+from werkzeug.exceptions import Conflict
 
 from btcopilot.extensions import db
 from btcopilot.models import Diagram
 from btcopilot.review import (
     adapter,
+    choices,
     divergence,
     export,
     notify,
+    pairing,
     ruledraft,
     decision,
     snapshot,
 )
-from btcopilot.review.models import Cut
+from btcopilot.review.models import Cut, ReviewStatus
 from btcopilot.review.routes import (
     admin,
     bp,
     coder,
     cut_or_404,
     open_items,
+    reads_ballot,
     session_name,
 )
+from btcopilot.review.routes.codings import _client, _who
+
+# What the meeting leaves on an item once it has chosen for it.
+DECIDED = (ReviewStatus.Decided, ReviewStatus.Unresolved)
 
 
 def payload(cut: Cut) -> dict:
@@ -42,6 +50,9 @@ def payload(cut: Cut) -> dict:
     data["end_order"] = adapter.statement_order(cut.diagram_id).get(cut.end_statement_id)
     data["cut_day"] = when.strftime("%b %-d") if when else None
     data["started"] = len(cut.codings) > 0
+    data["pairing_agent"] = pairing.agent(cut)
+    data["ballot"] = pairing.ballot(cut).value
+    data["vote_open_failed"] = pairing.opening(cut) is pairing.Opening.Failed
     return data
 
 
@@ -72,6 +83,37 @@ def cut_index():
 def cut_read(cut_id: int):
     coder()
     return jsonify(payload(cut_or_404(cut_id)))
+
+
+@bp.route("/cuts/<int:cut_id>/lines")
+def cut_lines(cut_id: int):
+    """The statements of the cut, for the (i)s of the ballot and the pairing
+    check: every line the person and the coach said, in order, and nothing any
+    coder wrote, numbered as the ballot numbers them. A message stored twice
+    is shown twice, as stored, so every line a box points at is here
+    (R-0977, R-0975, R-0978)."""
+    user = coder()
+    cut = cut_or_404(cut_id)
+    if not reads_ballot(cut, user):
+        abort(403)
+    lines = adapter.statements_between(
+        cut.diagram_id, cut.start_statement_id, cut.end_statement_id
+    )
+    return jsonify(
+        {
+            "count": len(lines),
+            "lines": [
+                {
+                    "id": s.id,
+                    "number": at,
+                    "who": _who(s),
+                    "client": _client(s),
+                    "text": s.text or "",
+                }
+                for at, s in enumerate(lines, start=1)
+            ],
+        }
+    )
 
 
 @bp.route("/cuts", methods=["POST"])
@@ -134,9 +176,20 @@ def cut_patch(cut_id: int):
         admin()
         if cut.vote_opened_at is not None:
             raise ValueError("that vote is already open")
-        cut.vote_opened_at = adapter.utcnow()
-        snapshot.build(cut)
-        snapshot.recompute(cut)
+        if pairing.ballot(cut) is pairing.Ballot.Opening:
+            raise Conflict("the vote is opening")
+        # Opening is the second step: the pairings are built and looked over
+        # first, and opening never builds them again (R-0963); the job that
+        # writes the open vote's text opens it (R-0994).
+        if pairing.ballot(cut) is not pairing.Ballot.Built:
+            raise ValueError("the ballot's pairings are not built yet")
+        pairing.check(cut)
+        pairing.settle(cut)
+        choices.start(cut, admin().id)
+        return jsonify(payload(cut)), 202
+    elif "vote_opened_at" in body:
+        admin()
+        _close(cut)
 
     if body.get("ratified_at"):
         user = admin()
@@ -145,10 +198,11 @@ def cut_patch(cut_id: int):
         waiting = len(open_items(cut))
         if waiting:
             raise ValueError(f"{waiting} items still need a choice")
+        # What every coder already read the same way goes into the ground
+        # truth too: the room confirms those by ratifying rather than by
+        # choosing; what was left unresolved comes out of it.
+        decision.ratify(cut, user)
         cut.ratified_at = adapter.utcnow()
-        # What every coder already read the same way goes into the record too:
-        # the room confirms those by ratifying rather than by choosing.
-        decision.confirm_agreed(cut, user)
         snapshot.recompute(cut, snapshot.AgreementPhase.Ratified)
         export.write(cut)
         ruledraft.draft_for(cut, user.id)
@@ -174,6 +228,24 @@ def cut_delete(cut_id: int):
     db.session.delete(cut)
     db.session.commit()
     return jsonify({"id": cut_id})
+
+
+def _close(cut: Cut):
+    """Patrick takes the opening back: the ballot is his alone again, to vote,
+    join and split on, and every vote cast stays. Never once the meeting has
+    decided anything on it [Oracle: R-0987]."""
+    if cut.vote_opened_at is None:
+        raise ValueError("The vote is not open.")
+    if cut.ratified_at is not None:
+        raise ValueError("This cut is ratified, so its vote cannot be closed again.")
+    if any(item.status in DECIDED for item in cut.items):
+        raise ValueError(
+            "The meeting has already decided items on this ballot; reopen them at "
+            "the meeting before closing the vote."
+        )
+    cut.vote_opened_at = None
+    for item in cut.items:
+        item.choices_description = None
 
 
 def _tell(cut: Cut):

@@ -1,15 +1,15 @@
 import datetime
 
 import pytest
-from mock import patch
+from mock import Mock, patch
 
 import btcopilot
-from btcopilot import diagramjson
+from btcopilot import diagramjson, extensions
 from btcopilot.extensions import db
 from btcopilot.models import Discussion, Speaker, SpeakerType, Statement
 from btcopilot.models import Diagram
-from btcopilot.review import ruledraft
-from btcopilot.review.models import Coding, Cut
+from btcopilot.review import choices, pairing, ruledraft
+from btcopilot.review.models import Coding, Cut, Item, ReviewStatus
 from btcopilot.tests.fixtures import web_client  # noqa: F401  autouse client
 
 
@@ -25,6 +25,52 @@ def no_coach():
     """No test reaches the real coach; the drafting test scripts its own."""
     with patch.object(ruledraft, "draft", return_value={}) as drafted:
         yield drafted
+
+
+TASKS = {pairing.TASK: pairing.built, choices.TASK: choices.written}
+# The queue, stood in for: a job runs where it is sent.
+QUEUE = Mock(send_task=lambda name, args, kwargs: TASKS[name](*args, **kwargs))
+
+
+def plain(cut: Cut) -> choices.Answer:
+    """The open vote's text, stood in for: two sentences per item on the
+    ballot, naming each of its boxes by letter."""
+    items = Item.query.filter_by(cut_id=cut.id).all()
+    seen = pairing.seen(cut, items)
+    return choices.Answer(
+        [
+            choices.Choice(
+                item.id,
+                "Ann worried. "
+                + ", ".join(f"{{{x}}} differs" for x in choices.letters(boxes))
+                + ".",
+            )
+            for item in items
+            if (boxes := pairing.boxes(item, seen)).versions
+            and item.status is ReviewStatus.Disputed
+        ]
+    )
+
+
+class Plain:
+    """The meter of the call that writes the open vote's text, answering
+    `plain` with no model."""
+
+    def __init__(self, user_id, diagram_id, turn_id, purpose):
+        self.cut_id = int(turn_id.split("-")[1])
+
+    def structured(self, *args, **kwargs):
+        return plain(db.session.get(Cut, self.cut_id))
+
+
+@pytest.fixture(autouse=True)
+def worker():
+    """No test reaches the queue or the model that writes the open vote's
+    text; a test that checks that call stands in its own meter."""
+    with patch.object(extensions, "celery", QUEUE), patch.object(
+        choices, "Metered", Plain
+    ):
+        yield
 
 
 def sign_in(flask_app, user, role):
@@ -146,3 +192,12 @@ def shift(event_id: int, person_id: int, description: str, date="2020-01-01") ->
         "symptom": "up",
         "dateTime": date,
     }
+
+
+def ground_truth(case_id: int) -> dict:
+    """What the meeting wrote into the ground truth diagram of that case."""
+    case = db.session.get(Diagram, case_id)
+    db.session.refresh(case)
+    found = db.session.get(Diagram, case.ground_truth_diagram_id)
+    db.session.refresh(found)
+    return diagramjson.loads(found.data)

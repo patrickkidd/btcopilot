@@ -115,6 +115,13 @@ def test_every_release_loads_the_recorded_runs_after_the_migrations():
     assert f"COPY {quality.F1} /app/{quality.F1}" in image
 
 
+def test_the_production_server_never_replaces_a_worker_after_a_request_count():
+    # R-1002
+    image = (REPO / "Dockerfile").read_text()
+    assert "gunicorn" in image
+    assert "max-requests" not in image
+
+
 def test_a_subscription_run_is_kept_apart_from_paid_runs(flask_app, root):
     # R-0568
     recorded(root, {**run(), "source": Source.Subscription, "cost": 0.0})

@@ -6,7 +6,7 @@ behaviour, tagged `[built]` if it is in the app today, `[drawn]` if it is approv
 but not built, and `[open]` if it is a choice Patrick has not made yet. It is rewritten as
 decisions land; the exact sizes and colours live in the internal interface spec, not here.
 
-Updated: 2026-10-07
+Updated: 2026-10-27
 
 ---
 
@@ -418,6 +418,8 @@ What it is for: you, your families, your plan, and signing out.
 - Auditors and admins see a Coding section above Sign out: Your coding task, which opens the one task card (the card opens by itself only the first time the app is opened with a new cut on the agenda, and on the chat after that); Next meeting, for admins only, which opens the agenda; and Auditor's Coding Guide, which opens the concept pages on a page of its own. [built] {R-0265, R-0944, R-0259, R-0541, R-0567}
 - There is no Quality section and no screen of its own for comparing coach replies: replies are compared only by the vote in the chat, under the coach's reply. [built] {R-0831}
 - Each of those opens as a page of the account view, sliding in over it the way Coach, Appearance and Your Plan do, and the back arrow at the top left returns to the account view. [built] {R-0259, R-0265}
+- The concept pages open inside the app, never in a new tab: the (i) on the coding task card and the coding screen opens "Coding guidelines" with one row per concept page and "All concept pages"; a concept link on the coding screen, the vote or the meeting opens the same page in place; the title row names the page showing, and back steps one page at a time, then returns to the screen it came from. [built] {R-0265, R-0541, R-0567}
+- A coder sees the confidential entries on a concept page too, each with its source; notes meant only for whoever keeps the pages up are not shown. [built] {R-0939}
 - A plain subscriber or a professional sees neither section. [built] {R-0311}
 - Sign out sits alone at the bottom and signs you out immediately, with no confirmation step. [built]
 - Every icon button in the app is the same size: a forty-four point target with a forty point mark inside it. [built] {R-0234}
@@ -434,6 +436,7 @@ What it is for: what the app is, one level in from the picture.
 - It slides in over the picture the same way every other lower level does. [built] {R-0224}
 - It is words, so no hint line is drawn under it. [built]
 - Going back from it returns you to the whole line. [built]
+- Each event row carries, left of its year, the same mark its event has on the drawing above, and the arrow keys step the current event through the list: up and left to the previous, down and right to the next. [built] {R-0954, R-0955}
 
 ## Addresses
 
@@ -592,13 +595,19 @@ What it is for: saying what each line of a conversation tells you happened, so w
 - The task names the conversation, the point it is frozen at, how many turns are new since you last pressed Done, and roughly how long it will take. [drawn] {R-0267}
 - One green button starts it, and under it is a faint record of the tasks you have already finished. [drawn] {R-0265}
 - Starting opens the conversation as a thread you cannot type into. [drawn]
-- The thread lists each message once: words the person sent again after their first send got no reply are listed only where they were sent again, while a repeat the coach answered is listed twice; the chat itself is unchanged. [built] {R-0946}
+- The thread lists every statement of the person and the coach exactly as stored, the same lines in the same order for every coder: a message stored twice is listed twice, a failed first send included. [built] {R-0978}
 - The thread opens scrolled to the line just past your last coded one, so you see where you left off; before anything is coded it opens at the start, and once everything is coded at the end. [built] {R-0945}
 - You tap a line and it is outlined in green. [drawn]
 - You then type, in your own words, what that line tells you happened. [drawn]
 - A cheap scribe turns your words into an event in the record, and the line it wrote appears under your words. [drawn]
 - The new event appears in the events drawer and lights in the picture as it lands. [drawn]
 - If the scribe cannot tell which person you mean, nothing is written and one amber line asks which person, and you answer by typing again. [drawn]
+- The task's help text gives example statements, such as "Steve had a symptom shift up in May 1997" and "Martha and John separated in June 2006". [built]
+- Before you code anything, your copy already holds whose case it is, by name, with their birth date taken from their own diagram; all else comes from your coding of the chat. [built] {R-0940}
+- The scribe hears your earlier statements on the same coding, oldest first, with what each one put in, so a later statement can build on an earlier one. [built] {R-0941}
+- Asked a question, the scribe replies briefly in words and adds nothing to the diagram; the reply has a row of its own, kept on reload. Asked why something is in the diagram, it relies on the diagram and what you told it before, and admits when those do not say. [built] {R-0942, R-0946}
+- "At 16" or "in high school" gets an approximate date worked out from the person's birth when the diagram has it; without a birth, the event is saved with no date. [built] {R-0943}
+- When you tell the scribe something went wrong, it offers the same bug report sheet the chat does, and the report names the coding's diagram. [built] {R-0946}
 - A faint hairline marks the last point that was already agreed, and everything below it is what this task is about. [drawn] {R-0267}
 - Your own earlier coding of the turns above that line is shown as small marks; nobody else's is. [drawn] {R-0242}
 - The bottom of the thread is marked with the point the conversation is frozen at, and turns after it are not shown at all. [drawn] {R-0267}
@@ -648,6 +657,8 @@ What it is for: Patrick choosing what gets coded, and everyone seeing one thing 
 - One meeting date is one meeting: the agenda shows each date once, its cuts under it, and, once the vote is open, one "run the meeting" button for it. A new date on a meeting moves all of its cuts. [built] {R-0250, R-0258}
 - "run the meeting" opens that meeting's page: each cut with who has submitted a coding of it and who has not; a cut nobody has submitted says "No coder has submitted yet" under it, and a cut someone has submitted opens the room on it. [built] {R-0250, R-0258}
 - Each coder's state is shown as not started, coding, done or voted, with a count of who is closed out. [drawn] {R-0258}
+- "open the vote" asks for it and says nothing over the page: while a model call writes each disputed item's text on the choices, the cut's row stays on the agenda where it was, its line "the ballot is built" reading "opening the vote", and "opening the vote" also stands under the coders where the "open the vote" button was, as "building the ballot" does in both places while the ballot builds; each of those lines ends with the chat's three rising dots, which stand still when the system asks for reduced motion; there is no "review the ballot" and no "open the vote" button, and the page reads again every five seconds until the vote is open; if the opening fails, "The vote did not open." stands over the "open the vote" button, which is back. [built] {R-0994, R-0992, R-0998}
+- A built cut's row has "review the ballot"; once its vote is open, that button gives way to the coding task's own "vote" button, drawn by the same code as on Your coding task, which opens the same ballot; a ratified cut has neither. [built] {R-0980, R-0999}
 - One control nudges the people who are not done. [drawn] {R-0258}
 - Taking a conversation off the agenda is the cross on its row, before anyone has started; the cross first asks "Take this cut off the agenda?" with the person and the days spanned, "Take it off" or "Keep it"; a tap outside or Escape keeps it. [built] {R-0631}
 - The button that runs the meeting is the app's filled primary button, reads "run the meeting", and has the same room after it as before it. [built] {R-0341}
@@ -672,19 +683,32 @@ What it is for: deciding as much as possible on your own phone, so the meeting o
 - Tapping an opinion votes for it exactly as written. [drawn] {R-0257}
 - "Change" opens the app's own event editor over the ballot, prefilled, so you can write an opinion nobody wrote, and it joins the count as one more opinion. [drawn] {R-0257}
 - "Drop" votes that this should not be an event in the record at all. [drawn] {R-0257}
-- When any coder left the item out, a plain faint label says so — "2 coders left this event out" — never a row you can tap, because leaving it out is not a vote. [built] {R-0315}
-- You may say why you voted as you did, and you may skip it. [drawn]
+- When any coder left the item out, LEFT OUT is an opinion box of its own, after the others, with how many coders as its one value ("1 coder"); tapping it is the drop choice, so the bar's drop lights with it, and a second tap on either takes it back. [built] {R-0982}
+- Every box carries a letter, A, B, C in the order the server gives, in a small solid round mark above it, in place of "opinion N"; LEFT OUT takes the next letter. The same mark names the boxes in the split list and heads the box the conversation was opened from. The page draws the boxes the server sends and never decides itself which versions are one box. [built] {R-0996, R-0995}
+- On the open vote, under the quoted chat statement, two sentences describe the choices, each box named by the same round mark as on the box; an agreed item, or one with no text, has nothing there. [built] {R-0992, R-0993, R-0994}
+- You may say why you voted as you did, and you may skip it; the line asking appears only once you have voted on the item. [built] {R-0985}
 - An item you skip stays on your list until the ballot closes. [drawn]
-- You can open the transcript at the line in question from the ballot. [drawn]
-- Opening the transcript outlines the statement the version was written from, the way the coding screen does. [built] {R-0337}
+- An (i) sits at the passage's top right; a box coded from a different line has its own (i) at the end of the row holding its letter, outside the box; nothing at rest gains a word. [built] {R-0977, R-0975}
+- An (i) brings the conversation down over the screen as the cluster's (i) brings its about page, in the chat's own bubbles, the line outlined, the box on top when a box's (i) opened it; only what the person and the coach said, never a coder's thread or notes. [built] {R-0977}
+- In a box that holds several entries, each entry's (i) sits at the right of its own row, not beside the box. [built] {R-0985, R-0977}
+- The ballot never shows a coder's scribe thread, for any user. [built] {R-0977}
+- The title row says "Ballot"; under it is one line of figures and no strip of dots: the count ("49 of 97 ▾"), which opens the list, and "N open" in a plain outline, which opens the list on what you have not voted on. [built] {R-0981, R-0985}
+- The list comes down from under the title with a cross, the cut's name as its heading, a search that hides and shows rows in place over only what a row shows (number, kind, year, who, title) without raising the keyboard, and filter chips (all, open). Each item has one fixed number, the ballot's order 1 to N; a row shows its number, kind, year, who or what, and a check mark once voted; tapping a row goes to that item. [built] {R-0981}
+- When the opinions hold different numbers of entries, every box's tag carries its count in the accent ("1 PERSON" against "2 PEOPLE"). [built] {R-0983, R-0970}
+- Next becomes Done only when every item has a vote; Done opens the list with the line "Your vote is in. You can change any choice until the meeting." [built] {R-0981}
+- A "?" in the title row opens How to vote: seven rules, each beside a small still copy of the part of the ballot it is about. [built] {R-0983}
+- With the list, How to vote or the conversation open, "<" puts it away; with none open it leaves the ballot. [built] {R-0983}
+- Back, change…, drop and Next sit in one bar at the foot, 44 pixels tall. [built] {R-0985}
+- Before Patrick opens the vote, only he reaches the ballot, from Next meeting's "review the ballot" on a built cut, and he checks the pairings on it, with no separate screen for them: a second bar row holds join… (the join list) and split… (every entry of the pairing on screen; the one tapped goes out into a pairing of its own); how sure the model was (sure, likely, unsure) is a chip in the title row, which a tap does not open, and the model's reason is drawn on every item with no label, under the quoted chat statement and above the first box; a third figure counts the unsure pairings; the list has unsure and agreed filters, the agreed pairings numbered after the ballot's and shown with nothing to vote on; "open the vote to the coders" is pinned at the top of the list. His taps are his own votes, and a join or a split clears his votes on the pairings it changed. [built] {R-0980, R-0963, R-0991}
+- Once the vote is open none of that is drawn for anyone, and no coder's screen ever receives the model's reason or how sure it was; the text on the choices stands where the reason stood. [built] {R-0980, R-0254, R-0992}
+- While the vote is open, Patrick's list has "close the vote to the coders" pinned where "open the vote to the coders" was, and nothing else of his. A tap says "The vote is closed" and brings back his checking of the pairings, with every vote already cast kept; once the meeting has decided an item or the cut is ratified the server refuses, and its sentence shows at the top of the list. A coder whose vote reaches the server after the closing reads the refusal at the top of the list, and the tapped box stays unlit. [built] {R-0987}
 - A version you have chosen is lit without a box drawn round its family picture. [built] {R-0337}
 - "None" is the last choice in the relationship field, as it is for the three variables. [built] {R-0337}
-- A prev button sits beside next, so a dot that moved you on can be walked back. [built] {R-0337}
+- A Back button sits beside Next, so a row of the list that moved you on can be walked back. [built] {R-0337}
 - The transcript line and the session it came from stay attached to the event and are not edited here. [drawn]
 - Names are hidden whenever anyone is voting; only the meeting shows who coded what. [drawn] {R-0272}
 - The vote opens when Patrick opens it, never at a coder count. [drawn] {R-0273}
 - No rule decides an item before the meeting; the vote's tallies inform the meeting and the meeting decides. [drawn] {R-0274}
-- The same agreement timeline sits above the item you are voting on, with the event you are on enlarged in green. [drawn] {R-0278}
 - People and bonds are on the ballot too, read before the events, because an event about somebody nobody has agreed on yet cannot be settled. [built] {R-0326}
 - Each version of a person or a bond is drawn as a small family with that person in the middle, so two readings of who somebody's parents are read as two shapes. [built] {R-0326}
 - "Change" on one of those opens the person's or the bond's own editor, the same one the record is corrected in. [built] {R-0326}
@@ -700,14 +724,17 @@ What it is for: closing what the vote could not, and ratifying the record.
 - The meeting screen carries only the items the ballot left open. [built] {R-0250}
 - Names and counts appear here for the first time. [built] {R-0252}
 - The header is one title line — the word Meeting, the day, the conversation — then one line of labelled figures (how many events, how many disputed, what agreement was before the vote, how many people and bonds); no figure appears twice on the screen and the tally chip that read the margin as shorthand is gone. [built] {R-0321, R-0340}
-- The title and the figures scroll away with the list, but the wire, the three colours of the wire with one word each, and the ordering control stay at the top of the scrolling area as one compact band, so the room can always reach another event; the ratify bar stays at the bottom. [built] {R-0340}
-- The list is read either most split first or in the order the events happened; sorted by time every event is in one list, the agreed ones marked agreed. [built] {R-0316}
+- The title row says "Meeting". The title and the figures scroll away with the list, but one line of figures stays at the top of the scrolling area: "item N ▾", which opens the numbered list, and "N need a choice", which opens it on what is still open; the ratify bar stays at the bottom. There is no strip of dots. [built] {R-0981, R-0985, R-0340}
+- The numbered list is the ballot's: the same search and filters (all, need a choice), every kind of item, each with the one number it had on the ballot for the whole meeting (the ballot's items first, the agreed after), agreed rows marked agreed and settled rows with a check mark; tapping a row puts the room on that item. [built] {R-0981}
+- "by divergence" and "by time" are chips inside the list; they order the list and the page under it. Sorted by time every event is in one list, the agreed ones marked agreed. [built] {R-0981, R-0316}
+- Inside an item the line it was written from is shown once, above the versions. A date stored as 1 January shows as the year alone. [built] {R-0985}
+- When the server refuses a keep, the sentence it gives stays on that item's card until the next action on the card. [built] {R-0986}
 - An item the vote agreed on opens the same card as a disputed one on a tap of its row, with a close button at its top right; keeping is disabled once it is kept, and change and mark unresolved stay. [built] {R-0317}
 - Every row names who and what; an event with no date says it has no date yet, and an item with no description is named by its kind in words. [built] {R-0318}
 - On a split, tapping a version keeps it and the row lights, the way an opinion is chosen on the ballot; no separate keep button. [built] {R-0319, R-0339}
-- Every dot on the wire answers a tap, on the meeting as on the ballot: it puts the room on that event and brings its card up. [built] {R-0320}
+- Every row of the numbered list answers a tap: it puts the room on that item and brings its card up. [built] {R-0320, R-0981}
 - The list travels to that card rather than jumping to it, so the room sees which way it moved. [built] {R-0341}
-- A choice made on an item never moves it: it stays where the sort put it, collapses to one line saying the words of the version the room kept or that it was left unresolved, and tapping that line opens the card again with the choice lit. Only the sort control orders the list again. [built] {R-0341}
+- A choice made on an item never moves it: it stays where the sort put it, collapses to one line saying the words of the version the room kept or that it was left unresolved, and tapping that line opens the card again with the choice lit. Only the order chips in the list order the page again. [built] {R-0341}
 - Every open item must be given one of three choices: keep a version, change it, or mark it unresolved. [built] {R-0257}
 - The ratify button stays dead until every open item has a choice, and says how many still need one. [built] {R-0257}
 - Each choice made in the meeting is a decision, and only decided events feed the coding guidelines; plenty stay unresolved for a while, and that is expected. [built] {R-0309}
@@ -728,8 +755,7 @@ What it is for: closing what the vote could not, and ratifying the record.
 - A version row carries the initials of the coders who wrote it and no count. [built] {R-0342}
 - Structure cards are laid out like the event cards: the version rows and the family picture line up the same way. [built] {R-0338}
 - Work on the screens goes on while the meeting screen is being read; a page reloading under you is accepted. [built] {R-0338}
-- They are not on the wire: the wire stays one dot per event, and how many people and bonds the cut holds is a count on the header's line of figures. [built] {R-0326, R-0340}
-- One timeline above the list shows agreement and disagreement at a glance: one dot per event, teal where the vote agreed, amber where it did not, with a small count beside a disputed dot. [built] {R-0277, R-0278}
+- How many people and bonds the cut holds is a count on the header's line of figures. [built] {R-0326, R-0340}
 
 ## After ratification
 

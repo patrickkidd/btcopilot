@@ -6,12 +6,15 @@ import { Sheet } from "./sheet";
 import { dayText } from "./when";
 import { spanWords } from "./cut";
 import {
+  BallotState,
   CoderState,
   type NextMeeting,
   type CoderLine,
   type Cut,
   type Rule,
+  TaskKind,
 } from "./types";
+import { taskButton } from "./task";
 
 /** The agenda: the whole of Patrick's administration (R-0259, R-0267).
  *
@@ -40,7 +43,30 @@ export interface AgendaHandlers {
   onRatify(cutId: number): void;
   /** What the meeting produced on a cut the room has ratified (R-0275). */
   onResult(cutId: number): void;
+  /** The ballot, which Patrick checks and votes on before he opens the vote
+   * (R-0980). */
+  onBallot(cutId: number): void;
 }
+
+/** How often the agenda reads again while a ballot is building or the vote
+ * opening. */
+const BUILDING_MS = 5000;
+
+/** What a cut's row says of its ballot, by where the pairings stand (R-0961). */
+/** Patrick reaches the ballot from its row while it is built, before the
+ * vote opens and while it is open, so he can close it again (R-0980, R-0987). */
+
+const BALLOT_WORDS: Record<BallotState, string> = {
+  [BallotState.None]: "",
+  [BallotState.Building]: "building the ballot",
+  [BallotState.Built]: "the ballot is built",
+  [BallotState.Failed]: "the ballot did not build",
+  [BallotState.Opening]: "opening the vote",
+  [BallotState.Open]: "",
+};
+
+/** A model call runs in the background on the cut (R-0992). */
+const WORKING = [BallotState.Building, BallotState.Opening];
 
 const CROSS = "&#10005;";
 /** A coder who has submitted a coding of a cut, whether or not they voted. */
@@ -59,6 +85,7 @@ export class Agenda {
   private ask: Sheet;
   /** The cut the question is about while it is up. */
   private asking: number | null = null;
+  private again = 0;
 
   constructor(
     private body: HTMLElement,
@@ -96,6 +123,11 @@ export class Agenda {
     const spans = await Promise.all(cuts.map((cut) => this.span(cut)));
     this.spans = new Map(cuts.map((cut, at) => [cut.id, spans[at]]));
     this.render();
+    // the pairing call and the opening run in the background; the page follows
+    // them until done
+    window.clearTimeout(this.again);
+    if (cuts.some((cut) => WORKING.includes(cut.ballot)))
+      this.again = window.setTimeout(() => void this.load(), BUILDING_MS);
   }
 
   /** The days from the sitting of a cut's first line to the sitting of its
@@ -163,6 +195,16 @@ export class Agenda {
     if (target.closest(".tb-nudge")) {
       tap(Feature.AgendaNudge);
       await this.nudge();
+      return;
+    }
+    const pairs = target.closest<HTMLElement>(".tb-pairs, .addbtn");
+    if (pairs) {
+      this.handlers.onBallot(Number(pairs.dataset.cut));
+      return;
+    }
+    if (target.closest(".tb-build")) {
+      tap(Feature.AgendaBuildBallot);
+      await this.build();
       return;
     }
     if (target.closest(".tb-vote")) {
@@ -246,11 +288,43 @@ export class Agenda {
     await this.load();
   }
 
+  /** Opening is two steps: the pairings are built by a model call and checked
+   * on the ballot, then the vote opens on them (R-0963, R-0980). */
+  private async build(): Promise<void> {
+    for (const cut of this.toBuild()) await api.buildPairings(cut.id);
+    await this.load();
+  }
+
+  private toBuild(): Cut[] {
+    return this.cuts.filter(
+      (cut) => cut.ballot === BallotState.None || cut.ballot === BallotState.Failed,
+    );
+  }
+
   private async openVote(): Promise<void> {
     for (const cut of this.cuts)
-      if (cut.vote_opened_at === null) await api.openVote(cut.id);
-    toast("The vote is open");
+      if (cut.ballot === BallotState.Built) await api.openVote(cut.id);
     await this.load();
+  }
+
+  /** The one button under the coders: build the ballots, then once every one
+   * is built, open the vote; while one builds or the vote opens, neither, the
+   * line saying so as the cut's row does; a failed opening says so over the
+   * button (R-0992, R-0994, R-0998). */
+  private step(): string {
+    if (this.cuts.every((cut) => cut.ballot === BallotState.Open))
+      return `<div class="plnote">The vote is open.</div>`;
+    if (this.toBuild().length)
+      return `<button class="nudge tb-build" type="button">build the ballot</button>`;
+    if (this.cuts.some((cut) => cut.ballot === BallotState.Building))
+      return `<div class="plnote dots3">building the ballot</div>`;
+    if (this.cuts.some((cut) => cut.ballot === BallotState.Opening))
+      return `<div class="plnote dots3">opening the vote</div>`;
+    return (
+      (this.cuts.some((cut) => cut.vote_open_failed)
+        ? `<div class="plnote">The vote did not open.</div>`
+        : "") + `<button class="nudge tb-vote" type="button">open the vote</button>`
+    );
   }
 
   private render(): void {
@@ -258,9 +332,6 @@ export class Agenda {
     const behind = this.waiting().length;
     // The button stands while anything on the agenda still needs the vote
     // opening on it; once every one of them is open it becomes a plain line.
-    const open =
-      this.cuts.length > 0 &&
-      this.cuts.every((cut) => cut.vote_opened_at !== null);
     this.body.innerHTML =
       (this.cuts.length
         ? this.meetings()
@@ -279,9 +350,7 @@ export class Agenda {
         ? `<button class="nudge tb-nudge" type="button">nudge the ${behind} ` +
           `who ${behind === 1 ? "is" : "are"} not done</button>`
         : "") +
-      (open
-        ? `<div class="plnote">The vote is open.</div>`
-        : `<button class="nudge tb-vote" type="button">open the vote</button>`) +
+      (this.cuts.length ? this.step() : "") +
       this.agendaBox();
   }
 
@@ -389,11 +458,28 @@ export class Agenda {
       ? ""
       : `<button class="pl-btn" type="button" data-cut="${cut.id}" ` +
         `aria-label="take off the agenda">${CROSS}</button>`;
+    const said = BALLOT_WORDS[cut.ballot];
     return (
       `<div class="sn-row push tb-cut" data-cut="${cut.id}">` +
       this.cutLines(cut) +
-      `</div>${off}</div>`
+      (said
+        ? `<div class="sn-s${WORKING.includes(cut.ballot) ? " dots3" : ""}">${said}</div>`
+        : "") +
+      `</div>${off}</div>` +
+      this.wayIn(cut)
     );
+  }
+
+  /** Once the vote is open, the coding task's own vote button (R-0999). */
+  private wayIn(cut: Cut): string {
+    if (cut.ratified_at !== null) return "";
+    if (cut.ballot === BallotState.Open) return taskButton(TaskKind.Vote, cut.id, true);
+    if (cut.ballot === BallotState.Built)
+      return (
+        `<button class="nudge go tb-pairs" type="button" data-cut="${cut.id}">` +
+        `review the ballot</button>`
+      );
+    return "";
   }
 
   /** Whose the cut is, the days it spans and how many sittings, in a row's

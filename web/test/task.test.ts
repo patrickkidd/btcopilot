@@ -15,7 +15,7 @@ vi.mock("../src/api", () => ({
   setPreferences: async (body: object) => saved.push(body),
 }));
 
-const { cardDue, finishedRow, landing, OneTask } = await import("../src/task");
+const { cardDue, finishedRow, landing, OneTask, taskButton } = await import("../src/task");
 const { Place } = await import("../src/place");
 
 const done = (ratified: boolean): FinishedTask => ({
@@ -65,6 +65,13 @@ describe("the coder's screen", () => {
     expect(html.match(/class="row tkcard/g)).toHaveLength(1);
     expect(html.match(/class="addbtn"/g)).toHaveLength(1);
     expect(html).toContain("Code Marcus&#39;s conversation");
+  });
+
+  // R-0999
+  it("draws a vote task's button with the button Next meeting draws for an open vote", async () => {
+    const html = await screenFor({ task: { ...open, kind: TaskKind.Vote }, done: [] });
+    expect(html).toContain(taskButton(TaskKind.Vote, 9, true));
+    expect(html).toContain(`data-cut="9">vote</button>`);
   });
 
   // R-0265

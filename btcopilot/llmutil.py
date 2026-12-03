@@ -108,15 +108,15 @@ def reasoning_args(model: str, effort: str) -> dict:
 STRUCTURED_THINKING_OFF = {"claude-sonnet-5"}
 
 
-def structured_reasoning_args(model: str) -> dict:
+def structured_reasoning_args(model: str, effort: str = STRUCTURED_EFFORT) -> dict:
     """What a structured call sends for thinking (app names): thinking switched
     off on a model in `STRUCTURED_THINKING_OFF`, else what `reasoning_args`
-    gives at `STRUCTURED_EFFORT`. The answer's shape is held by the schema sent
+    gives at `effort`. The answer's shape is held by the schema sent
     as the output format [Oracle: R-0856]. The coach's turn and the text calls
     never come here."""
     if model in STRUCTURED_THINKING_OFF:
         return {"thinking": {"type": "disabled"}}
-    return reasoning_args(model, STRUCTURED_EFFORT)
+    return reasoning_args(model, effort)
 
 
 def bedrock_models() -> set[str]:
@@ -248,7 +248,8 @@ PDP_SCHEMA_DESCRIPTIONS = {
     "Event.person": "REQUIRED - NEVER null. ID of the main person this event is about",
     "Event.description": "REQUIRED - NEVER null. Minimal phrase, 3 words ideal, 5 max (e.g., 'Trouble sleeping', 'Diagnosed with dementia')",
     "Event.notes": "Optional additional detail about the event, multi-line text for context not captured in description. May contain opinions, feelings, and other subjective material that adds detail to the factual Event.description. Put opinions in quotes.",
-    "Event.dateTime": "REQUIRED - NEVER null. When it happened (ISO format or fuzzy like '2025-03-15')",
+    "Event.dateTime": "When it happened (ISO format, e.g. '2025-03-15'); null only when nothing at all was said about when, never a stand-in year",
+    "Event.dateEvidence": "The person's own words about when, verbatim; never your own working-out",
     "Event.dateCertainty": "REQUIRED - NEVER null. Certainty of the date: certain, approximate, unknown",
     "Event.symptom": "Change in physical/mental health: up, down, or same",
     "Event.anxiety": "Change in anxiety level: up (more anxious), down (relieved), same",
@@ -263,7 +264,7 @@ PDP_SCHEMA_DESCRIPTIONS = {
 }
 
 PDP_FORCE_REQUIRED = {
-    "Event": ["description", "dateTime", "person", "dateCertainty"],
+    "Event": ["description", "person", "dateCertainty"],
     "PairBond": ["id", "person_a", "person_b"],
 }
 
@@ -524,12 +525,12 @@ LOCAL_URL = "BTCOPILOT_LOCAL_URL"
 LOCAL_MODEL = "BTCOPILOT_LOCAL_MODEL"
 
 
-def anthropic_args(key: str = "ANTHROPIC_API_KEY") -> dict:
+def anthropic_args() -> dict:
     """The client's endpoint and key: the local server's, else Anthropic's."""
     url = os.environ.get(LOCAL_URL)
     if url:
         return {"base_url": url, "api_key": "local"}
-    return {"api_key": os.environ[key]}
+    return {"api_key": os.environ["ANTHROPIC_API_KEY"]}
 
 
 def local_model() -> str | None:
@@ -578,11 +579,11 @@ def anthropic_client(**options) -> anthropic.Anthropic | anthropic.AnthropicBedr
 
 
 def async_anthropic_client(
-    key: str = "ANTHROPIC_API_KEY", **options
+    **options,
 ) -> anthropic.AsyncAnthropic | anthropic.AsyncAnthropicBedrock:
     if _bedrock():
         return anthropic.AsyncAnthropicBedrock(aws_region=region(), **options)
-    return anthropic.AsyncAnthropic(**anthropic_args(key), **options)
+    return anthropic.AsyncAnthropic(**anthropic_args(), **options)
 
 
 def _anthropic_client():
@@ -591,13 +592,12 @@ def _anthropic_client():
     )
 
 
-ANTHROPIC_EXTRACTION_TIMEOUT = 600  # seconds
+ANTHROPIC_STRUCTURED_TIMEOUT = 600  # seconds
 
 
-def _extraction_anthropic_client():
+def _structured_anthropic_client():
     return async_anthropic_client(
-        "ANTHROPIC_EXTRACTION_API_KEY",
-        timeout=ANTHROPIC_EXTRACTION_TIMEOUT,
+        timeout=ANTHROPIC_STRUCTURED_TIMEOUT,
         max_retries=ANTHROPIC_MAX_RETRIES,
     )
 
@@ -736,24 +736,37 @@ def response_text_sync(prompt=None, model=None, **kwargs):
 
 
 async def gemini_structured(
-    prompt, response_format, large=False, model=None, schema=None, limit=None
+    prompt,
+    response_format,
+    large=False,
+    model=None,
+    schema=None,
+    limit=None,
+    effort=None,
 ):
     """`schema`, when given, narrows the answer's shape beyond what the
     dataclass says, such as the values a field may take. `limit` caps the
-    answer's tokens, thinking included."""
+    answer's tokens, thinking included. `effort`, Claude's alone, is sent on
+    only when a caller names one; the others take `STRUCTURED_EFFORT`."""
     from google.genai import types
 
     model = model or (EXTRACTION_MODEL_LARGE if large else EXTRACTION_MODEL)
     response_schema = schema or dataclass_to_json_schema(
         response_format, PDP_SCHEMA_DESCRIPTIONS, PDP_FORCE_REQUIRED
     )
+    named = {} if effort is None else {"effort": effort}
     if _is_claude_model(model) or local_model():
         return await claude_structured(
-            prompt, response_format, model, response_schema, limit or 32000
+            prompt, response_format, model, response_schema, limit or 32000, **named
         )
     if _bedrock():
         return await claude_structured(
-            prompt, response_format, GEMINI_STAND_IN, response_schema, limit or 32000
+            prompt,
+            response_format,
+            GEMINI_STAND_IN,
+            response_schema,
+            limit or 32000,
+            **named,
         )
 
     start_time = time.time()
@@ -809,7 +822,13 @@ async def gemini_structured(
 
 
 def gemini_structured_sync(
-    prompt, response_format, large=False, model=None, schema=None, limit=None
+    prompt,
+    response_format,
+    large=False,
+    model=None,
+    schema=None,
+    limit=None,
+    effort=None,
 ):
     return asyncio.run(
         gemini_structured(
@@ -819,6 +838,7 @@ def gemini_structured_sync(
             model=model,
             schema=schema,
             limit=limit,
+            effort=effort,
         )
     )
 
@@ -860,20 +880,38 @@ def unfenced(text: str) -> str:
     return text.split("\n", 1)[1].rsplit("```", 1)[0]
 
 
-async def claude_structured(prompt, response_format, model, schema, limit):
+async def claude_structured(
+    prompt, response_format, model, schema, limit, effort=STRUCTURED_EFFORT
+):
     """The answer is forced to `schema` by Claude's structured output option
     (the schema is the request's output format), so the only parse is loading
     the returned JSON [Oracle: R-0856]. The local model ignores the output
     format, so only its prompt carries the schema and only its answer is
     taken out of a markdown fence."""
     start_time = time.time()
-    reasoning = structured_reasoning_args(model)
+    reasoning = structured_reasoning_args(model, effort)
     config = dict(reasoning.pop("output_config", {}), format=output_format(schema))
 
     if local_model():
         prompt += CLAUDE_JSON_INSTRUCTION.format(schema=json.dumps(schema))
 
-    client = _extraction_anthropic_client()
+    if subscribed():
+        message = await asyncio.to_thread(
+            asked,
+            {
+                "model": wire_model(model),
+                "effort": None if model in NO_ADAPTIVE_THINKING else effort,
+                "max_tokens": limit,
+                "system": "",
+                "messages": [{"role": "user", "content": prompt}],
+                "tools": [],
+                "schema": config["format"]["schema"],
+            },
+        )
+        value = json.loads(message["content"][0]["text"])
+        return Parsed(from_dict(response_format, value), Spent(), Served(message["model"]))
+
+    client = _structured_anthropic_client()
     resolved_model = wire_model(model)
     async with client.beta.messages.stream(
         model=resolved_model,

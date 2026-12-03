@@ -2228,3 +2228,101 @@ was deployed to production on 2026-10-09 as fd-375-gf73d6d8 (HEAD f73d6d87); PR 
 awaiting his merge. Left: five Greptile threads for his rulings, the case-report rewrite catch-up (needs
 his spend yes), the command to reopen find-out questions, and whether one writer should produce both
 clusters and the coach's guess.
+
+## 2026-10-24 to 27 — FD-389 and FD-390: the bugs from Patrick's first coded cut fixed and deployed, deploys that wait for a running turn, the .fd import object by object, the baseline pattern deferred to FD-392 [T-3, T-1, T-4, T-6, T-11, T-16, T-21]
+<!-- session: 11939f55-aaa1-45a4-aeb6-369c438be084 · flushed: 2026-10-28T01:55:00Z -->
+
+Session "First Coding Bugs". Patrick coded his first cut on production and reported each thing
+that got in his way; the session fixed them on FD-389 (PR 166) and then FD-390 (PR 167), both
+merged, with four deploys, each after a database backup; the last was fd41ff7c at 01:33 UTC on
+2026-10-28.
+
+**The coding guide and the task.** The (i) opened a near-empty page with no way back to the app;
+the concept pages now open inside the app as rows, with back one page at a time and one title per
+page, and concept links on the coding screen, the vote and the meeting open in place [Oracle:
+R-0265, R-0541, R-0567]. He ruled that auditors see confidential content; the maintainers' lines
+are cut from the pages [R-0939]. He approved the help text's example statements. A coder who had
+misread the instructions needed her coding cleared: an admin command now does it and logs it, and
+it was proven on a sandbox and run on production for her and later for Patrick's own cut [R-0938].
+
+**The scribe.** It did not know what he was getting at and dated high school wrongly. Patrick set
+the frame: name and birth date are known for every account, so they are given; the rest comes
+from coding the chat, and that is what the reliability measure is about. So the coding copy starts
+with those facts [R-0940], each message carries the coder's earlier statements with what each
+produced [R-0941], a question gets a short answer in words shown as its own row and kept after a
+reload, with the scribe still biased toward writing codes [R-0942], and an age or a stage of life
+is dated only from a birth on the diagram, otherwise left undated [R-0943]. Six live evals on
+Gemini Flash pass (his yes to the spend). Later: "her parents" becomes a mother and a father
+joined as a pair; the scribe answers how something came to be in the diagram only from the
+diagram and the earlier statements; it offers the chat's bug report sheet [R-0946].
+
+**The coding screen.** The full-screen task card opened on every launch; it now opens once per
+cut [R-0944]. The coding screen opens just past the last coded line [R-0945]. Words he had sent
+twice after a lost turn were listed twice; they are listed once [R-0946]. With the phone keyboard
+up he could read almost none of the chat; he picked frame K1, where the timeline shrinks to the
+strip and the box sits on the keyboard [R-0949]. Dictation sometimes left the last words in the
+box after a send; one send path now reads the box only once the keyboard has handed over its
+words, waiting at most 300 ms.
+
+**Deploys.** A deploy cut one of his coach turns mid-reply. He asked for zero downtime with a much
+longer wait, cutting only runaways [R-0950]: the worker now has 30 minutes to finish its turn,
+migrations only add and run first, Redis and Postgres are left running, a turn whose worker died
+ends as failed and can be tried again. A burst of 21 server error mails at 04:36 to 04:39 UTC on
+2026-10-27 was not the deploy: since 28 September a question the coach took back broke that
+diagram's timeline page on every open; it is fixed with a regression test. FD-391 (an event-driven server worker, so open pages stop holding a
+server thread each) was created on his word and is queued.
+
+**The .fd import.** He corrected a proposal to refuse a bad file whole: the file is checked object
+by object, and what fails is reported as a coach message before the person can post [R-0947].
+The cluster catch-up's cache key was also fixed.
+
+**The baseline pattern.** He asked how to code a usual pattern between two people that is not a
+shift. Worker job 047 searched the theory; he picked option 2 [R-0948], asked for the seminar deck
+to be copied for a future date with a new section 6 on the concept, then judged the drawn options
+as ungrounded inference and moved all further work to FD-392. He also corrected the deck copy:
+only the counts and the new section change; the title slide and the Havstad passages stay.
+
+**Rules he set** (in CLAUDE.local.md): build only what he hit or a user would plainly notice; a
+review finding on Claude's own design is Claude's to fix before his PR review; a drawn option for
+a theory concept carries its passage or says the sources are silent; a deck copy changes only
+what he named.
+
+## 2026-11-21: FD-393 — one thread as stored, the date catch-up reaches the scribe's estimates, the couple event card
+
+R-0978 superseded the listing clause of R-0946: a message stored twice is shown twice everywhere,
+the coding screen included. R-0979: the date catch-up re-dates the scribe's own date judgements in
+coding copies from the birth dates (commits 54e6a2ef, a1f8d2c0, 5897e695). A couple event's opinion
+card on the ballot names both people and writes them as a couple (commits 5991c686, 56d2fa78). The
+work was resumed in a new session after the first ran out of room.
+
+## 2026-12-01: FD-393 released to production, the date catch-up run, the old votes deleted
+
+The release workflow released FD-393 at commit beea6886 from the ticket branch at 02:01 UTC (run 46557919537); PR 168 stays an open draft. The migration 1b00000000c7 added diagrams.ground_truth_diagram_id. After a second backup the date catch-up ran from 03:32 to 03:44 UTC: the first plan covered 58 events on 7 diagrams, one apply wrote 55 events, and a second plan for the 3 events not written covered them, its apply writing 1 more. End state: 56 events written, 1 cleared, 2 left as they were, none holding a stand-in date; 59 model calls on claude-opus-5-5, $3.04. At 03:42 UTC the 182 votes on the first cut (cast 2026-10-29 after its vote opened 2026-10-28, which Patrick called a mistake) were deleted with `review votes delete 2 --yes`, and the vote was un-opened; the 184 old ballot items stay until the ballot is built. Not done: the ballot for the first cut is not built on production. Commit cff2a3f7 lets the scribe's eval cases run on the scribe's production model; one run passed 9 of 9 on gemini-3.8-flash, 22 calls, $0.11. Details are in STATE.md under FD-393.
+
+## 2026-12-01: FD-393 second release, a fault in the ballot build fixed, the first cut's ballot built on production
+
+On 2026-12-01 between 06:04 and 06:05 UTC three taps of "build the ballot" for the first cut failed in under a second each: the worker's pairing job (review_pairings) died with a KeyError, because the app's structured call for Claude read ANTHROPIC_EXTRACTION_API_KEY, which the box does not have. No model call was made and nothing was charged. The rehearsal's model calls went through the subscription, which reads no key, and the box-settings guard exempted that setting. Commit 74cb5373 reads ANTHROPIC_API_KEY, once with no fallback, removes the exemption and adds a unit test (R-0961); commit 16b6047f first repaired a unit test that cff2a3f7 had left failing. The release workflow released 74cb5373 at 06:19 UTC (run 46589563948) after a backup (/root/backups/prod-2026-12-01-pre-74cb537.dump); production runs image tag fd-393-g74cb537, healthy, no migration, row counts unchanged. Patrick tapped "build the ballot" at 06:32 UTC and the job succeeded at 06:38 UTC after 335 seconds: one model call, claude-fable-5-2, purpose pairing, $1.45, 41,532 input and 28,062 output tokens, the first real call of this kind on production. The 184 old ballot items were replaced by 109 pairings: 97 on the ballot and 12 agreed; 64 sure, 36 likely, 9 unsure; 69 events, 28 people, 12 pair-bonds. Not done as of 06:40 UTC: Patrick checks the ballot, votes and opens the vote to the coders; review_cuts.vote_opened_at is empty and review_votes holds 0 rows. Details are in STATE.md under FD-393.
+
+## 2026-12-01: FD-393 third release, R-0990 on the ballot
+
+R-0990 (Patrick, 2026-11-30): on the ballot, each opinion's own words wrap onto as many lines as they need and show whole, never cut to one line; it replaces the one-line clause of R-0965. Built in commit 523d1c5a, completed by 34d73259 (a second citing test, the fingerprint line, the regenerated index). An agent that did not build it checked all 96 open ballot items in a real browser on a sandbox copy of production at phone and desktop size: 0 own-words lines cut, no sideways scroll, 0 console errors, 0 failed requests. The release workflow released 34d73259 at 07:14 UTC (run 46596694730) after a backup (/root/backups/prod-2026-12-01-pre-34d7325.dump); image tag fd-393-g34d7325, healthy, no migration, review_votes 1 before and after. At 07:17 UTC: review_items 111, review_votes 1, review_cuts.vote_opened_at empty, so the vote is not open to the coders; the meeting has not been used on production. PR 168 stays an open draft.
+
+## 2026-12-01: FD-393 fourth release, R-0991 on the ballot
+
+R-0991 (Patrick, 2026-12-01, approved on a mockup): in his check of the ballot before he opens the vote, each item's description (review_items.pairing_reason) shows under the cited chat statement with no tap and no label; the certainty chip opens nothing and the small card it opened is removed. Built in commit d2d3b2b4; commit 0024aabf wraps an unbroken long word inside the description. R-0992 (Patrick, 2026-12-01) is not built: once the vote is open the text under the cited chat statement must be different wording, about the choices a voter can choose from; its test is owed, and it waits on his yes on four things put to him (the wording, a new column review_items.choices_description, one model call each time the vote is opened, and items that show nothing to choose). An agent that did not build it checked all 100 ballot items and 3 agreed items in a real browser on a sandbox copy of production: 103 of 103 descriptions equal to the stored text, 0 console errors, 0 failed requests, the ballot's browser spec 8 of 8. The release workflow released 0024aabf at 12:03 UTC (run 46642456144) after a backup (/root/backups/prod-2026-12-01-pre-0024aab.dump); image tag fd-393-g0024aab, healthy, no migration. At 12:08 UTC: review_items 111, review_votes 0, review_cuts.vote_opened_at empty, so the vote is not open to the coders. PR 168 stays an open draft.
+
+## 2026-12-01: FD-393 fifth release, letters on the ballot and the text on the choices
+
+Released at 14:14 UTC from commit 68e4b638 (run 46665115313), image tag fd-393-g68e4b63, backup /root/backups/prod-2026-12-01-pre-68e4b63.dump. Migration 1b00000000c8 added review_items.choices_description and the purpose value `choices` (R-0993, R-0997). The ballot boxes carry letters (R-0996); opening the vote is a background job whose one model call (claude-sonnet-5-5, purpose `choices`) writes the text for every disputed item, failing texts asked again once, nothing stored and the vote shut if one still fails (R-0992, R-0994). Items whose options read the same on screen are agreed (R-0995); the catch-up on production changed 4 items on cut 2 (234, 249, 256, 279) from disputed to agreed with 0 votes removed, leaving 15 agreed and 96 disputed. The sandbox copy check, the spec update and the health reads are in doc/STATE.md. Not yet done: Patrick opens the vote on production, the first real `choices` call there.
+
+## 2026-12-01: FD-393 sixth release, Next meeting opening the vote and the vote button
+
+Released at 22:55 UTC from commit 8cbf8f92 (run 46764687829, finished 22:58 UTC), image tag fd-393-g8cbf8f9, backup /root/backups/prod-2026-12-01-pre-8cbf8f9.dump, no migration. Page code only: Next meeting shows the words for the opening vote in both places with moving dots (R-0998), and once the vote is open it draws the task screen's vote button (R-0999). Browser check on a copy of production by an agent that did not build it: PASS. On production at release: the vote open since 2026-12-01 19:03 UTC, review_votes 0, 96 texts stored, the meeting not yet used.
+
+## 2026-12-03: FD-393 seventh release, the server no longer replaces its worker
+
+Released at 08:18 UTC from commit 0f31ae9a (run 47065340305, finished about 08:22 UTC), image tag fd-393-g0f31ae9, backup /root/backups/prod-2026-12-03-pre-0f31ae9.dump (4968139 bytes), no migration. Fault: whenever the server replaced its one worker process while an app page was open, the site stopped answering for about two and a half minutes; the server's error log counted 235 replacements, 84 of them ended by a kill. Cause: the start command carried the request-count replacement (max-requests 1000 with jitter 50); the replaced worker waits 30 seconds for requests in flight, and an open app page holds an endless event stream that never ends, so the master killed it at the 120 second timeout. Fix (commit 0f31ae9a, R-1002): both flags removed from the start command, nothing else changed. Local proof against the sandbox database, a stream held open on each server: the old command (replacement forced at exactly 1,000 requests) printed the replacement notice at 23:14:18, the worker exited at 23:14:48, the kill at 23:16:18 and a new worker at once; the health route did not answer for 120 seconds (24 of 1,050 requests timed out at 5 seconds, 1,026 answered). The new command answered all 3,000 of 3,000 health requests with 200, slowest 0.052 seconds, no replacement notice, no kill, one worker boot, the stream still delivering at the end, worker memory 210516 KB at the start and 211088 KB at the end. The box's memory record showed no growth within a worker's life before the change. On production after the release: all four containers on the new tag, healthy, none restarting; the app's start command holds no max-requests; alembic version 1b00000000c8; user, diagram, statement, review_items and review_votes counts equal before and after (review_votes 28, largest id 225); no Traceback or ERROR lines in the app and worker logs since the dispatch; no replacement notice in the server's error log since the dispatch.
+
+## 2026-12-03: FD-393 eighth release, the first sentence of the choices text says what the options share
+
+Released at 08:52 UTC from commit 8d1e5e57 (run 47070573431, finished 08:56 UTC), image tag fd-393-g8d1e5e5, backup /root/backups/prod-2026-12-03-pre-8d1e5e5.dump (4968269 bytes), no migration. Change (R-1003): the instruction of the model call that writes the text under each ballot item says the first sentence names what the options have in common, and the call is given the stored reason each item was put together. Check on a sandbox copy of production before the release: three votes survived closing and reopening the vote (same rows, ids and choices), 96 of 96 disputed items got a new text in 80 seconds, none containing the word "statement", the model call cost 0. On production after the release: all four containers on the new tag, healthy; alembic version 1b00000000c8; counts equal before and after (review_votes 28, largest id 225); no Traceback or ERROR lines in the app and worker logs since the dispatch. Not yet done on production: the stored texts are rewritten when Patrick next closes and opens the vote.
