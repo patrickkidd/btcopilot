@@ -215,6 +215,7 @@ def prompt(cut: Cut, items: list[Item], drawn: dict[int, pairing.Boxes]) -> str:
             "id": item.id,
             "kind": KIND[item.item_kind],
             "cited_statement": cited(item, turns, statements),
+            **reason(item),
             "options": [
                 {"letter": box, "shown": pairing.worded(entries)}
                 for box, entries in drawn[item.id].versions.items()
@@ -232,6 +233,14 @@ def prompt(cut: Cut, items: list[Item], drawn: dict[int, pairing.Boxes]) -> str:
         lines=pairing.transcript(cut),
         items=json.dumps(shown, indent=1, ensure_ascii=False),
     )
+
+
+def reason(item: Item) -> dict:
+    """Why the model put the item's entries together; none for an item
+    Patrick put together by hand [Oracle: R-1003]."""
+    if item.pairing_reason == pairing.SET_BY_PATRICK:
+        return {}
+    return {"reason": item.pairing_reason}
 
 
 def cited(item: Item, turns: dict, statements: list) -> str | None:

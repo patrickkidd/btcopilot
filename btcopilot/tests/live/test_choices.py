@@ -34,6 +34,7 @@ ITEMS = [
         "id": 1,
         "kind": "event",
         "cited_statement": "[line 43] Corinne: “That winter I just stopped calling home. I didn't talk to anyone in the family for months.”",
+        "reason": "Each is Corinne no longer calling home that winter.",
         "options": [
             {
                 "letter": "A",
@@ -50,6 +51,7 @@ ITEMS = [
         "id": 2,
         "kind": "event",
         "cited_statement": "[line 41] Corinne: “My grandfather Errol died in 1989, and my grandmother Odile in March 1998.”",
+        "reason": "Each is the death of Corinne's grandmother Odile.",
         "options": [
             {"letter": "A", "shown": "DEATH\nMar 1998\nOdile"},
             {"letter": "B", "shown": "DEATH\n1998\nOdile"},
@@ -60,6 +62,7 @@ ITEMS = [
         "id": 3,
         "kind": "person",
         "cited_statement": "[line 44] Corinne: “My brother Theo married Ines the next spring, and I didn't go.”",
+        "reason": "Ines, the woman Theo married.",
         "options": [
             {"letter": "A", "shown": "PERSON\nInes\nfemale\nno parents recorded"},
             {"letter": "B", "shown": "left out"},
@@ -69,6 +72,7 @@ ITEMS = [
         "id": 4,
         "kind": "event",
         "cited_statement": "[line 44] Corinne: “My brother Theo married Ines the next spring, and I didn't go.”",
+        "reason": "Theo and Ines marrying, and Corinne staying away from it.",
         "options": [
             {"letter": "A", "shown": "MARRIED\n1999\nInes & Theo"},
             {"letter": "B", "shown": "MARRIED\nno date yet\nInes & Theo"},
@@ -90,7 +94,7 @@ BANNED = re.compile(
 
 @passes(1, of=1)
 def test_the_open_votes_text_names_each_choice_by_letter_and_takes_no_side():
-    # R-0992, R-0996, R-0994
+    # R-0992, R-0996, R-0994, R-1003
     prompt = adapter.prompt_text(
         pairing.NAME_CHOICES,
         lines=LINES,
@@ -112,3 +116,5 @@ def test_the_open_votes_text_names_each_choice_by_letter_and_takes_no_side():
     assert choices.broken(parsed.value, wanted) == {}
     said = [(c.item_id, BANNED.findall(c.text)) for c in parsed.value.choices]
     assert [s for s in said if s[1]] == []
+    told = [c.item_id for c in parsed.value.choices if "statement" in c.text.lower()]
+    assert told == []

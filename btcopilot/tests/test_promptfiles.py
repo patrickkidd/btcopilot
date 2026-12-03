@@ -158,6 +158,13 @@ def test_the_choices_prompt_carries_the_lines_and_the_lettered_items(public):
     assert "{A}" in prompt and "item_id" in prompt
 
 
+def test_the_choices_prompt_has_sentence_one_say_what_unites_the_options(public):
+    # R-1003
+    prompt = public.files().text("choices", lines=TRANSCRIPT, items=RECORD)
+    assert "what its options have in common" in prompt
+    assert "never summarise, quote or mention the cited line" in prompt
+
+
 def test_a_prompt_renders_the_fragments_it_includes(tmp_path):
     # R-0454
     (tmp_path / "fragments").mkdir()

@@ -108,6 +108,45 @@ def test_the_prompt_gives_each_item_its_cited_line_and_its_boxes_by_letter(
     assert "turn 0" in asked[0]
 
 
+def items_asked(prompt: str) -> list[dict]:
+    return json.loads(prompt[prompt.index("[\n") : prompt.rindex("]") + 1])
+
+
+def test_the_prompt_gives_each_item_the_reason_it_was_put_together(
+    patrick, test_user, test_user_2, cut
+):
+    # R-1003
+    two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    meter, asked = answering(plain)
+
+    with patch.object(choices, "Metered", meter):
+        opened(patrick, cut)
+    given = items_asked(asked[0])
+    assert given and {i["reason"] for i in given} == {"same words"}
+
+
+def test_an_item_patrick_put_together_by_hand_is_given_no_reason(
+    patrick, test_user, test_user_2, cut
+):
+    # R-1003
+    a, b = two_codings(test_user, test_user_2, cut)
+    build(patrick, cut)
+    split = patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 20}]},
+    )
+    by_hand = {r["id"] for r in split.get_json()["items"]}
+    meter, asked = answering(plain)
+
+    with patch.object(choices, "Metered", meter):
+        opened(patrick, cut)
+    given = {i["id"]: i.get("reason") for i in items_asked(asked[0])}
+    assert by_hand < set(given)
+    assert {given[i] for i in by_hand} == {None}
+    assert {r for i, r in given.items() if i not in by_hand} == {"same words"}
+
+
 def test_a_text_that_still_breaks_after_the_one_repair_leaves_the_vote_shut(
     patrick, coder, test_user, test_user_2, cut
 ):

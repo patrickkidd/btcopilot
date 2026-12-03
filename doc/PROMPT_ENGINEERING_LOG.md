@@ -2,9 +2,16 @@
 
 **Purpose**: Dated record of prompt engineering decisions, experiments, and lessons learned, from the extraction pipeline era through the coach. Entries are never rewritten; the newest entry wins.
 
-**Last Updated**: 2026-11-18 (the pairing prompt carries no example from the cut it is tested on; a second eval on an invented cut)
+**Last Updated**: 2026-12-03 (the open vote's text: sentence one says what unites an item's options)
 
 ---
+
+## FD-393 — the open vote's text: sentence one says what unites an item's options (2026-12-03)
+
+R-1003, sharpening R-0992. Patrick found sentence one of the open vote's text restating the cited statement, which the voter can already open.
+- Change: sentence one now says what the item's options have in common, the one thing in the story they are all about, stated as a plain fact; it never summarises, quotes or mentions the cited statement, never says the options are the same thing or that anything is uncertain, and still uses only what every option shares. Each item given to the model now carries `reason`, the pairing call's stored reason it put the entries together; an item Patrick joined or split by hand carries none. The letters rule, the output shape, the writer, the check and the one repair are unchanged. The private wording is the one Patrick approved on his ballot; the open copy says the same in plainer words.
+- Eval: `btcopilot/tests/live/test_choices.py` gains reasons on its four invented items and the criterion that no text mentions the statement; 1 of 1 on the subscription ($0).
+- Free run of the job's text-writing path on a sandbox copy of the first cut's ballot (96 items, 3 put together by hand, so given no reason), Sonnet 5.5 at high through the subscription ($0): 0 texts failing the check after the first call, so no repair call; 63 s; 0 of 96 texts mention the statement; one text runs to 54 words, over the prompt's 50.
 
 ## FD-393 — the pairing prompt carries no example from the cut it is tested on (2026-11-18)
 
