@@ -203,6 +203,10 @@ for example `CONTAINER_NAME:~".+" MESSAGE:~"(?i)error|traceback|exception"`.
   87 KB a batch on disk. A full metrics queue is then at most 22.6 GB (260,000 x 87 KB), and at
   the measured one batch a minute it fills only after 180 days. The traces queue stays under
   1 MB a day at a few hundred spans a day.
+- Web worker stops answering [R-1000]: before the server's master aborts it, the stack of every
+  thread of that worker is written to the app container's log and to the server's error log
+  (`instance/logs/error.log`), after one line naming the worker's pid and the time. Read it as
+  one stack per thread; the request threads show which route each was in.
 - Box down: nothing is collected for that time; whatever was already on the laptop stays.
 - Laptop disk lost: history is lost; no backup is planned (a later decision if wanted).
 
