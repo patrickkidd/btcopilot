@@ -20,8 +20,8 @@ _SARF_DEF_FILES = {
     "defined-self": "12-definedself.md",
 }
 
-_GITHUB_BLOB_BASE = "https://github.com/patrickkidd/btcopilot/blob/master/doc/sarf-definitions"
-_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/patrickkidd/btcopilot/master/doc/sarf-definitions"
+_GITHUB_BLOB_BASE = "https://github.com/patrickkidd/btcopilot/blob/master-legacy/doc/sarf-definitions"
+_GITHUB_RAW_BASE = "https://raw.githubusercontent.com/patrickkidd/btcopilot/master-legacy/doc/sarf-definitions"
 _LOCAL_DIR = Path(__file__).parent.parent.parent / "doc" / "sarf-definitions"
 _CACHE_DIR = Path(__file__).parent / "data" / "sarf_definitions"
 
