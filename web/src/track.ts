@@ -76,6 +76,7 @@ export enum Feature {
   RulesOpen = "rules_open",
   Back = "back",
   BallotVote = "ballot_vote",
+  BallotChange = "ballot_change",
   CutLine = "cut_line",
   CutConfirm = "cut_confirm",
   AgendaOpenItem = "agenda_open_item",
