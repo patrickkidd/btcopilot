@@ -7,6 +7,7 @@ import {
   ItemKind,
   ItemStatus,
   type BallotItem,
+  VoteChoice,
   type Opinion,
 } from "../src/types";
 
@@ -231,5 +232,48 @@ describe("the meeting's list", () => {
     expect(meeting.bar.innerHTML).toContain(refusal);
     await meeting.onTap({ target: { closest: (asked: string) => (asked === "[data-item]" ? { dataset: { item: "1" }, classList: { contains: () => true } } : null) } });
     expect(meeting.bar.innerHTML).not.toContain(refusal);
+  });
+});
+
+describe("who stands where at the meeting", () => {
+  /** Two coders wrote item 5 two ways and a third left it out. */
+  const argued = (): BallotItem => {
+    const one = told(5, ItemStatus.Disputed, ["moved", "left"], 1990);
+    one.opinions.forEach((opinion, at) => (opinion.user_id = at + 1));
+    return { ...one, coders: 3, not_coded: 1 };
+  };
+  const vote = (user: number, name: string, choice: VoteChoice, coding?: number) => ({
+    user_id: user,
+    name,
+    choice,
+    value: coding === undefined ? null : { coding_id: coding },
+    reason: null,
+  });
+  const sideOf = (html: string, label: string) =>
+    html.match(new RegExp(`<span class="slab">${label}</span><span class="swho">([^<]*)</span>`))?.[1] ?? null;
+
+  // R-1006
+  it("keeps change… on every item's card at the meeting", () => {
+    const { meeting } = room([argued()]);
+    expect(meeting.row(meeting.items[0])).toContain(`data-choice="${Decision.Change}">change…</button>`);
+  });
+
+  // R-0252
+  it("names a coder who voted drop on the left-out side and on no other", () => {
+    const { meeting } = room([argued()]);
+    meeting.tallies = new Map([[5, { review_item_id: 5, votes: [vote(1, "coder0", VoteChoice.Drop)] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    expect(sideOf(html, "left this event out")).toBe("coder0 + 1");
+    expect(html.match(/coder0/g)).toHaveLength(1);
+  });
+
+  // R-0252
+  it("puts a coder who left the item out but voted for an opinion on that opinion's side only", () => {
+    const { meeting } = room([argued()]);
+    meeting.tallies = new Map([[5, { review_item_id: 5, votes: [vote(3, "coder2", VoteChoice.Opinion, 51)] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    expect(sideOf(html, "left this event out")).toBeNull();
+    expect(html.match(/coder2/g)).toHaveLength(1);
+    expect(html).toMatch(/coder1, coder2<\/span>/);
   });
 });

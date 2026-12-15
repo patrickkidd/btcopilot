@@ -46,6 +46,8 @@ def vote_put(item_id: int):
         raise ValueError("that item is not on the ballot")
     body = request.get_json() or {}
     choice = VoteChoice(body.get("choice"))
+    if choice is VoteChoice.Change:
+        raise ValueError("The ballot takes no opinion of your own: pick the closest option.")
 
     vote = Vote.query.filter_by(review_item_id=item.id, user_id=user.id).first()
     if vote is None:

@@ -4,15 +4,7 @@ import { asWritten, drawn, tokenize } from "./chips";
 import { closeX, esc, el, isAdmin, stepBtn, type Title } from "./dom";
 import { INFO } from "./notes";
 import { toast } from "./toast";
-import {
-  HAND_EDITS,
-  openBondEditor,
-  openEditor,
-  openPersonEditor,
-  PARTNER_KINDS,
-  Relationship,
-  type Family,
-} from "./editor";
+import { PARTNER_KINDS, Relationship } from "./editor";
 import { DateCertainty, DatePrecision } from "./certainty";
 import { when as rowsWhen } from "./rows";
 import { dateText } from "./spotlight";
@@ -32,10 +24,7 @@ import {
   type BallotItem,
   type CodingRecord,
   type CutLines,
-  type PairBond,
-  type Person,
   type Opinion,
-  type TimelineEvent,
   type TranscriptLine,
   type Vote,
 } from "./types";
@@ -113,6 +102,11 @@ export const onBallot = (one: BallotItem) =>
 /** Which coding's version is lit on a card: while the vote is open it is the
  * one this coder chose, and once the cut is ratified it is the one the meeting
  * kept, on every later reading of it (R-0339). */
+/** A vote that counts: one made with change… leaves the item open for its
+ * voter until they pick an option or drop it (R-1004, R-1005). */
+export const counts = <T extends Pick<Vote, "choice">>(vote: T | undefined): vote is T =>
+  vote !== undefined && vote.choice !== VoteChoice.Change;
+
 export function litCoding(
   item: BallotItem,
   vote: Vote | undefined,
@@ -874,8 +868,9 @@ export function opinionCards(
   );
 }
 
-/** An opinion a voter wrote with change…, drawn as the coders' cards are, its
- * people named as the people pairings name them (R-0965, R-0966). */
+/** An opinion a voter wrote with change… before it left the ballot, drawn as
+ * the coders' cards are but never as chosen, its people named as the people
+ * pairings name them (R-0966, R-1005). */
 export function ownCard(
   pairing: Pairing,
   value: Record<string, unknown>,
@@ -905,7 +900,7 @@ export function ownCard(
   ]);
   return (
     `<div class="pv-label">your opinion</div>` +
-    `<div class="opinion pv on"><div class="pv-entry">${entryRows(entry, differs)}</div>` +
+    `<div class="opinion pv"><div class="pv-entry">${entryRows(entry, differs)}</div>` +
     `${ownWords(entry)}</div>`
   );
 }
@@ -1098,21 +1093,6 @@ export class Context {
     this.clip?.remove();
     this.clip = null;
   }
-}
-
-/** The people "change…" offers: one per people pairing, by its most given
- * name, so a person two copies or two entries hold is listed once; a person
- * in no pairing by their own name (R-0968). */
-export function choosable(item: BallotItem, who: Who): Person[] {
-  const coding = item.opinions[0]?.coding_id ?? -1;
-  const seen = new Set<number>();
-  return item.people.flatMap((one) => {
-    const pairing = who.pairing.get(personKey(coding, one.id));
-    if (pairing === undefined) return [{ id: one.id, name: one.name } as Person];
-    if (seen.has(pairing)) return [];
-    seen.add(pairing);
-    return [{ id: one.id, name: who.name.get(pairing) || one.name } as Person];
-  });
 }
 
 /** How sure the model was of a pairing, as the one mark it has wherever it
@@ -1635,7 +1615,7 @@ export class Ballot {
     const count = this.pairings.length;
     for (let step = 0; step < count; step += 1) {
       const index = (from + step) % count;
-      if (!this.mine.has(this.pairings[index].item.id)) return index;
+      if (!this.voted(this.pairings[index].item.id)) return index;
     }
     return -1;
   }
@@ -1689,7 +1669,7 @@ export class Ballot {
       this.screen.bar.innerHTML = "";
       return;
     }
-    const left = this.pairings.filter((one) => !this.mine.has(one.item.id)).length;
+    const left = this.pairings.filter((one) => !this.voted(one.item.id)).length;
     this.screen.view.innerHTML = "";
     this.screen.view.style.height = "0px";
     this.screen.caption.classList.add("pv-wrap", "bl-figs");
@@ -1726,11 +1706,11 @@ export class Ballot {
           in: done
             ? ["agreed"]
             : [
-                this.mine.has(item.id) ? "" : "open",
+                this.voted(item.id) ? "" : "open",
                 review && sure === Confidence.Unsure ? "unsure" : "",
               ],
           chip: done ? AGREED : review ? sureChip(item, "row") : "",
-          end: this.mine.has(item.id) ? CHECK : "",
+          end: this.voted(item.id) ? CHECK : "",
         };
       }),
     });
@@ -1761,7 +1741,7 @@ export class Ballot {
       ) +
       own +
       `</div>` +
-      (vote
+      (counts(vote)
         ? `<label class="saylab" for="bl-say">Say why you voted as you did ` +
           `(optional — you may skip it)</label>` +
           `<input class="say" id="bl-say" type="text" placeholder="say why (optional)" ` +
@@ -1788,7 +1768,6 @@ export class Ballot {
     const none = this.onAgreed() ? " disabled" : "";
     const vote =
       stepBtn("‹ Back", `id="bl-prev"`, this.at === 0) +
-      `<button class="btn" id="bl-change" type="button"${none}>change&hellip;</button>` +
       `<button class="btn${dropped}" id="bl-drop" type="button"${none}>drop</button>` +
       stepBtn(this.last() ? "Done" : "Next ›", `id="bl-next"`, false);
     if (!this.review) return vote;
@@ -1802,22 +1781,24 @@ export class Ballot {
 
   /** Every item has a vote: Next becomes Done. */
   private last(): boolean {
-    return !this.onAgreed() && this.pairings.every((one) => this.mine.has(one.item.id));
+    return !this.onAgreed() && this.pairings.every((one) => this.voted(one.item.id));
+  }
+
+  private voted(id: number): boolean {
+    return counts(this.mine.get(id));
   }
 
   private onTap(clicked: Event): void {
     const target = clicked.target as Element;
     const pairing = this.pairing();
     if (!pairing || !this.live) return;
-    const { item } = pairing;
     const opinion = target.closest<HTMLElement>(".opinion[data-opinion]");
     if (this.context.tapped(target, this.cutId, pairing)) return;
-    if (this.onAgreed() && (opinion || target.closest("[data-out], #bl-drop, #bl-change"))) return;
+    if (this.onAgreed() && (opinion || target.closest("[data-out], #bl-drop"))) return;
     else if (opinion) {
       const picked = pairOpinions(pairing)[Number(opinion.dataset.opinion)];
       void this.vote(VoteChoice.Opinion, { coding_id: picked.codings[0] });
     } else if (target.closest("[data-out]") || target.closest("#bl-drop")) void this.vote(VoteChoice.Drop, null);
-    else if (target.closest("#bl-change")) this.change(item);
     else if (target.closest("#bl-join")) this.offer(pairing);
     else if (target.closest("#bl-split")) this.choices(pairing);
     else if (target.closest("#bl-prev") && this.at > 0)
@@ -2027,79 +2008,6 @@ export class Ballot {
     this.place(items);
     this.mine = new Map(votes.map((vote) => [vote.review_item_id, vote]));
     this.step(Math.max(this.all().findIndex((one) => one.item.id === stay), 0));
-  }
-
-  /** The family one version was written on, which the editor of a person or a
-   * bond needs to offer the couples and the partners it can name. */
-  private family(item: BallotItem): Family {
-    const record = this.records.get(item.opinions[0]?.coding_id ?? -1);
-    return {
-      people: (record?.people ?? []) as Person[],
-      pair_bonds: record?.pair_bonds ?? [],
-      events: record?.events ?? [],
-    };
-  }
-
-  private bondEditor(item: BallotItem, bond: PairBond): HTMLElement {
-    const family = this.family(item);
-    const self = family.people.find((one) => one.id === bond.person_a) ?? family.people[0];
-    return openBondEditor(bond, self, family, {
-      done: () => this.sheet.close(),
-      onSave: (body) => void this.own({ ...bond, ...body }),
-    });
-  }
-
-  /** "change…" opens the app's own editor over the ballot, prefilled, so you can
-   * write an opinion nobody wrote (R-0257, R-0326). */
-  private change(item: BallotItem): void {
-    tap(Feature.BallotChange);
-    const vote = this.mine.get(item.id);
-    const from =
-      vote?.choice === VoteChoice.Change ? vote.value : (item.opinions[0]?.item ?? {});
-    const people = choosable(item, this.who);
-    const editor =
-      item.item_kind === ItemKind.Person
-        ? openPersonEditor(from as unknown as Person, {
-            done: () => this.sheet.close(),
-            family: this.family(item),
-            onSave: (body) => void this.own({ ...from, ...body }),
-          })
-        : item.item_kind === ItemKind.PairBond
-          ? this.bondEditor(item, from as unknown as PairBond)
-          : openEditor(
-              from as unknown as TimelineEvent,
-              people,
-              () => this.sheet.close(),
-              undefined,
-              undefined,
-              (body) => void this.own(body),
-            );
-    // The person form's parents and pair-bond pickers write to the diagram
-    // itself, not to the vote, so they stay shut while hand edits are off.
-    if (!HAND_EDITS)
-      editor
-        .querySelectorAll<HTMLButtonElement>(".parents, .bondrow")
-        .forEach((one) => (one.disabled = true));
-    editor.querySelector(".save")!.textContent = "save as my opinion";
-    editor
-      .querySelector(".acts")
-      ?.before(
-        el(
-          "div",
-          "hint",
-          "The transcript line and the session it came from are kept with the " +
-            "event; they are not edited here.",
-        ),
-      );
-    editor.querySelector(".del")?.remove();
-    editor.querySelector(".acts")?.append(el("button", "del", "cancel"));
-    editor.querySelector(".acts .del")!.addEventListener("click", () => this.sheet.close());
-    this.sheet.show(editor);
-  }
-
-  private async own(body: Record<string, unknown>): Promise<void> {
-    await this.vote(VoteChoice.Change, body);
-    this.sheet.close();
   }
 
   close(): void {

@@ -29,7 +29,6 @@ import {
   Ballot,
   Section,
   ballotOrder,
-  choosable,
   Context,
   contextMarkup,
   entryKey,
@@ -396,22 +395,6 @@ describe("a pairing on the vote", () => {
       ownCard(shown, { kind: "noted", person: 3, dateTime: "1950-01-01", title: long }, new Map(), whoOf([item]));
     expect(html.match(/<div class="pv-words">Packed up/g)).toHaveLength(3);
     expect(html).not.toContain("clip");
-  });
-
-  // R-0968
-  it("offers each person once in change…, by the name most coders gave", () => {
-    const person = (coding: number, id: number, name: string) =>
-      opinion(coding, id, { id, name, gender: "male", parents: null });
-    const john = { ...pairing(30, [person(1, 5, "John"), person(1, 6, "John"), person(2, 5, "Johnny"), person(3, 5, "Johnny")]), item_kind: ItemKind.Person };
-    const event = {
-      ...pairing(31, [opinion(1, 1, moved)]),
-      people: [
-        { id: 5, name: "John" },
-        { id: 6, name: "John" },
-        { id: 7, name: "Robert" },
-      ],
-    };
-    expect(choosable(event, whoOf([john, event])).map((one) => one.name)).toEqual(["Johnny", "Robert"]);
   });
 
   // R-0965, R-0966
@@ -1014,6 +997,61 @@ describe("the ballot without the dots", () => {
     expect(screen.bar.innerHTML).toContain("Done");
     board.next();
     expect(opened[0].note).toBe("Your vote is in. You can change any choice until the meeting.");
+  });
+
+  // R-1004
+  it("has no change… in the bar for an event, a person or a pair-bond, on a coder's vote and on Patrick's check", () => {
+    const person = { ...split2(61), item_kind: ItemKind.Person, opinions: [
+      opinion(1, 610, { id: 610, name: "Ann", gender: "female", parents: null }),
+      opinion(2, 611, { id: 611, name: "Ann", gender: "male", parents: null }),
+    ] };
+    const bond = { ...split2(62), item_kind: ItemKind.PairBond, opinions: [
+      opinion(1, 620, { id: 620, person_a: 1, person_b: 2, married: true }),
+      opinion(2, 621, { id: 621, person_a: 1, person_b: 2, married: false }),
+    ] };
+    for (const item of [split2(60), person, bond])
+      for (const review of [true, false]) {
+        const bar = ballot([item as BallotItem], review).screen.bar.innerHTML;
+        expect(bar).not.toContain("bl-change");
+        expect(bar).not.toContain("change&hellip;");
+        expect(bar).toMatch(/id="bl-prev"[\s\S]*id="bl-drop"[\s\S]*id="bl-next"/);
+      }
+  });
+
+  const written = (id: number): Vote => ({
+    id,
+    review_item_id: id,
+    choice: VoteChoice.Change,
+    value: { ...moved, anxiety: "same" },
+    reason: null,
+  });
+
+  // R-1005
+  it("leaves an item voted with change… open until a box is picked, showing what was written beside the boxes but not as chosen", () => {
+    const { board, screen, opened } = ballot([split2(63), split2(64)], false, [written(63), voted(64)]);
+    expect(screen.caption.innerHTML).toContain('data-list="open">1 open</button>');
+    expect(screen.bar.innerHTML).toContain("Next ›");
+    expect(screen.bar.innerHTML).not.toContain("Done");
+    expect(screen.body.innerHTML).toContain("your opinion");
+    expect(screen.body.innerHTML).not.toContain('class="opinion pv on"');
+    expect(screen.body.innerHTML).not.toContain("bl-say");
+    board.showList("all");
+    const row = opened[0].rows.find((one) => one.id === 63)!;
+    expect(listed(row, "", "open")).toBe(true);
+    expect(row.end).toBe("");
+  });
+
+  // R-1005
+  it("counts an item voted with change… as voted once a box is picked on it", async () => {
+    const { board, screen } = ballot([split2(65)], false, [written(65)]);
+    expect(screen.caption.innerHTML).toContain('data-list="open">1 open</button>');
+    board.onTap({
+      target: { closest: (asked: string) => (asked === ".opinion[data-opinion]" ? { dataset: { opinion: "0" } } : null) },
+    });
+    await vi.waitFor(() => expect(api.castVote).toHaveBeenCalledWith(65, VoteChoice.Opinion, { coding_id: 1 }, null));
+    await vi.waitFor(() => expect(screen.bar.innerHTML).toContain("Done"));
+    expect(screen.caption.innerHTML).toContain('data-list="open">0 open</button>');
+    expect(screen.body.innerHTML).not.toContain("your opinion");
   });
 
   // R-0983

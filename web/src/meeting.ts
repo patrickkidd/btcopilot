@@ -3,6 +3,7 @@ import { Feature, tap } from "./track";
 import {
   AGREED,
   CHECK,
+  counts,
   walkOrder,
   ItemList,
   figure,
@@ -459,11 +460,14 @@ export class Meeting {
           `</div>`,
       )
       .join("");
-    const missing = item.not_coded
-      ? `<div class="side"><span class="sdots">${dots(0, item.not_coded)}</span>` +
-        `<span class="slab">left this ${structure ? "out" : "event out"}</span>` +
-        `<span class="swho">= ${item.not_coded}</span></div>`
-      : "";
+    const out = this.leftOut(item);
+    const missing =
+      out.names.length || out.silent
+        ? `<div class="side"><span class="sdots">${dots(out.names.length, out.silent)}</span>` +
+          `<span class="slab">left this ${structure ? "out" : "event out"}</span>` +
+          `<span class="swho">${esc(out.names.join(", "))}` +
+          `${out.silent ? `${out.names.length ? " + " : "= "}${out.silent}` : ""}</span></div>`
+        : "";
     const line = item.line ? quote(item.line) : "";
     return (
       `<div class="drow${closable ? " hasx" : ""}" data-item="${item.id}">` +
@@ -504,22 +508,15 @@ export class Meeting {
             fields,
           )
         : words(opinion, fields)) || "as written";
-    const votes = this.tallies.get(item.id)?.votes ?? [];
+    const votes = this.votes(item);
     // A vote is a coder's last word: whoever voted counts on the side they
     // voted for, not on the one they first wrote.
-    const decided = new Map(
-      votes.map((vote) => [vote.name, vote.value?.coding_id ?? null]),
-    );
+    const voters = new Set(votes.map((vote) => vote.user_id));
     return group(item, this.records)
       .map((one) => {
         const wrote = item.opinions
-          .filter((opinion) => said(opinion) === one.label)
-          .map((opinion) => opinion.coder)
-          .filter(
-            (name) =>
-              name !== undefined &&
-              (!decided.has(name) || decided.get(name) === one.opinion.coding_id),
-          ) as string[];
+          .filter((opinion) => said(opinion) === one.label && !voters.has(opinion.user_id!))
+          .map((opinion) => opinion.coder!);
         const voted = votes
           .filter((vote) => this.votedFor(vote, one.opinion))
           .map((vote) => vote.name);
@@ -532,6 +529,24 @@ export class Meeting {
       // A reading everybody who wrote it has since voted away from is not a
       // side of the argument any more.
       .filter((one) => one.names.length > 0);
+  }
+
+  /** The votes that count at the meeting: one made with change… on the ballot
+   * is no vote until its coder picks or drops (R-1005). */
+  private votes(item: BallotItem): CastVote[] {
+    return (this.tallies.get(item.id)?.votes ?? []).filter(counts);
+  }
+
+  /** Who stands behind leaving the item out: every coder who voted drop, by
+   * name, and the coders who left it out and have not voted, as a count; a
+   * coder who left it out and voted for an opinion is on that side (R-0252). */
+  private leftOut(item: BallotItem): { names: string[]; silent: number } {
+    const votes = this.votes(item);
+    const wrote = new Set(item.opinions.map((one) => one.user_id));
+    return {
+      names: votes.filter((vote) => vote.choice === VoteChoice.Drop).map((vote) => vote.name),
+      silent: item.not_coded - votes.filter((vote) => !wrote.has(vote.user_id)).length,
+    };
   }
 
   private votedFor(vote: CastVote, opinion: Opinion): boolean {

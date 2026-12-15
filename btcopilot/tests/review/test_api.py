@@ -303,6 +303,22 @@ def test_one_vote_per_coder_per_item(patrick, coder, test_user, test_user_2, cut
     assert votes[0]["choice"] == "drop"
 
 
+def test_a_vote_written_as_ones_own_opinion_is_refused(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-1004
+    two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    item = disputed_event(cut)
+
+    refused = coder.put(
+        f"/review/items/{item.id}/vote",
+        json={"choice": "change", "value": {"kind": "shift"}},
+    )
+    assert refused.status_code == 400
+    assert coder.get(f"/review/votes?cut_id={cut.id}").get_json() == []
+
+
 def test_a_coder_reads_only_their_own_votes(
     patrick, coder, test_user, test_user_2, cut
 ):

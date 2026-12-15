@@ -142,36 +142,14 @@ test.describe(() => {
     await page.locator("#bl-next").click();
     await page.waitForTimeout(900);
 
-    // ── 5. a take of your own, written in the editor over the ballot ──────
-    await page.locator("#bl-change").click();
-    await page.waitForTimeout(900);
-    check(await visible(".bl-sheet .editor"), "change opens the event editor as a sheet");
-    const save = await text(".bl-sheet .save");
-    check(save.trim() === "save as my opinion", `the editor saves as a take ("${save}")`);
-    await gates("the editor sheet");
-    await shot("5-editor");
-    await page
-      .locator('.bl-sheet [data-name="description"]')
-      .fill("came back for a winter and left again");
-    await page.locator(".bl-sheet .save").click();
-    // Saving writes the take and re-reads the ballot; waiting for the sheet to
-    // go and the take to be drawn is what says it landed, and it leaves the
-    // next button clickable rather than under a sheet that is still closing.
-    await page
-      .waitForSelector(".bl-sheet", { state: "detached", timeout: 60_000 })
-      .catch(() => {});
-    await page
-      .locator(".opinion.pv.on", { hasText: "came back for a winter" })
-      .first()
-      .waitFor({ timeout: 60_000 })
-      .catch(() => {});
-    const own = await page.locator(".opinion.pv.on").allInnerTexts();
-    say(`own take: ${JSON.stringify(own)}`);
+    // ── 5. no opinion of your own: the closest box is picked (R-1004) ─────
+    check((await page.locator("#bl-change").count()) === 0, "the bar holds no change…");
     check(
-      own.some((t) => /came back for a winter/.test(t)),
-      "the opinion you wrote is shown as your opinion",
+      (await page.locator("#bl-prev, #bl-drop, #bl-next").count()) === 3,
+      "the bar holds Back, drop and Next",
     );
-    await shot("6-own");
+    await page.locator("#ballot-body .opinion[data-opinion]").first().click();
+    await page.waitForTimeout(900);
     await page.locator("#bl-next").click();
     await page.waitForTimeout(900);
 

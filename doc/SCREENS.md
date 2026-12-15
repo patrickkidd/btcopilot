@@ -681,7 +681,8 @@ What it is for: deciding as much as possible on your own phone, so the meeting o
 - The opinions are shown without names, so nobody defers to the most senior person in the room. [drawn] {R-0252}
 - Nothing the coach or any other AI thinks is in the ballot at all. [drawn] {R-0254}
 - Tapping an opinion votes for it exactly as written. [drawn] {R-0257}
-- "Change" opens the app's own event editor over the ballot, prefilled, so you can write an opinion nobody wrote, and it joins the count as one more opinion. [drawn] {R-0257}
+- The ballot has no "change…": a voter who finds no option right picks the closest one and may say why on the line under it. [built] {R-1004}
+- An item voted with "change…" before it left the ballot stays open for that voter (in the open count, the list's open filter, with no check mark, and Done waits for it) until they pick a box or drop it; the opinion they wrote is drawn under the boxes, under "your opinion", never lit as chosen, and picking a box replaces it. [built] {R-1005}
 - "Drop" votes that this should not be an event in the record at all. [drawn] {R-0257}
 - When any coder left the item out, LEFT OUT is an opinion box of its own, after the others, with how many coders as its one value ("1 coder"); tapping it is the drop choice, so the bar's drop lights with it, and a second tap on either takes it back. [built] {R-0982}
 - Every box carries a letter, A, B, C in the order the server gives, in a small solid round mark above it, in place of "opinion N"; LEFT OUT takes the next letter. The same mark names the boxes in the split list and heads the box the conversation was opened from. The page draws the boxes the server sends and never decides itself which versions are one box. [built] {R-0996, R-0995}
@@ -698,7 +699,7 @@ What it is for: deciding as much as possible on your own phone, so the meeting o
 - Next becomes Done only when every item has a vote; Done opens the list with the line "Your vote is in. You can change any choice until the meeting." [built] {R-0981}
 - A "?" in the title row opens How to vote: seven rules, each beside a small still copy of the part of the ballot it is about. [built] {R-0983}
 - With the list, How to vote or the conversation open, "<" puts it away; with none open it leaves the ballot. [built] {R-0983}
-- Back, change…, drop and Next sit in one bar at the foot, 44 pixels tall. [built] {R-0985}
+- Back, drop and Next sit in one bar at the foot, 44 pixels tall. [built] {R-0985, R-1004}
 - Before Patrick opens the vote, only he reaches the ballot, from Next meeting's "review the ballot" on a built cut, and he checks the pairings on it, with no separate screen for them: a second bar row holds join… (the join list) and split… (every entry of the pairing on screen; the one tapped goes out into a pairing of its own); how sure the model was (sure, likely, unsure) is a chip in the title row, which a tap does not open, and the model's reason is drawn on every item with no label, under the quoted chat statement and above the first box; a third figure counts the unsure pairings; the list has unsure and agreed filters, the agreed pairings numbered after the ballot's and shown with nothing to vote on; "open the vote to the coders" is pinned at the top of the list. His taps are his own votes, and a join or a split clears his votes on the pairings it changed. [built] {R-0980, R-0963, R-0991}
 - Once the vote is open none of that is drawn for anyone, and no coder's screen ever receives the model's reason or how sure it was; the text on the choices stands where the reason stood. [built] {R-0980, R-0254, R-0992}
 - While the vote is open, Patrick's list has "close the vote to the coders" pinned where "open the vote to the coders" was, and nothing else of his. A tap says "The vote is closed" and brings back his checking of the pairings, with every vote already cast kept; once the meeting has decided an item or the cut is ratified the server refuses, and its sentence shows at the top of the list. A coder whose vote reaches the server after the closing reads the refusal at the top of the list, and the tapped box stays unlit. [built] {R-0987}
@@ -711,7 +712,6 @@ What it is for: deciding as much as possible on your own phone, so the meeting o
 - No rule decides an item before the meeting; the vote's tallies inform the meeting and the meeting decides. [drawn] {R-0274}
 - People and bonds are on the ballot too, read before the events, because an event about somebody nobody has agreed on yet cannot be settled. [built] {R-0326}
 - Each version of a person or a bond is drawn as a small family with that person in the middle, so two readings of who somebody's parents are read as two shapes. [built] {R-0326}
-- "Change" on one of those opens the person's or the bond's own editor, the same one the record is corrected in. [built] {R-0326}
 - When the matcher cannot tell which person of another coding a version is, the item says the room decides who is who and carries both versions. [built] {R-0326}
 
 ## The meeting
@@ -751,7 +751,8 @@ What it is for: closing what the vote could not, and ratifying the record.
 - The meeting sees every disputed event with its tally, the most split first, and the unanimous ones collapsed below. [built] {R-0274}
 - People and bonds are in the meeting's list, read before the events, each version its own row with its own drawing. [built] {R-0326}
 - Tapping a version's row keeps that version, and the kept row lights the way a chosen opinion lights on the ballot; tapping another version changes the choice, and tapping the kept one does nothing. [built] {R-0339}
-- Under the versions are the two other choices, "change…" and "mark unresolved". [built] {R-0339}
+- Under the versions are the two other choices, "change…" and "mark unresolved"; the meeting keeps its "change…". [built] {R-0339, R-1006}
+- A vote is a coder's last word: a coder who voted for an opinion stands on that version's side, whatever they wrote; a coder who voted drop is named on the "left this event out" line and on no version's side; a coder who left the item out and has not voted is counted on that line ("= 1", or "+ 1" after the names). A vote made with "change…" on the ballot does not count until its coder picks or drops. [built] {R-0252, R-1005}
 - A version row carries the initials of the coders who wrote it and no count. [built] {R-0342}
 - Structure cards are laid out like the event cards: the version rows and the family picture line up the same way. [built] {R-0338}
 - Work on the screens goes on while the meeting screen is being read; a page reloading under you is accepted. [built] {R-0338}
