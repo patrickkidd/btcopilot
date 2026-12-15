@@ -2,9 +2,14 @@
 been coded, a coder's draft cleared to start over, the given facts put on
 draft copies, and the switch that stops the app nudging anybody."""
 
+import datetime
+import json
 import logging
+import pathlib
+from collections import Counter
 
 import click
+from flask import current_app
 
 from btcopilot.admin import setting
 from btcopilot.admin.guard import writes
@@ -13,9 +18,19 @@ from btcopilot.admin.setting import SettingKey
 from btcopilot.admin.users import find as find_user
 from btcopilot.extensions import db
 from btcopilot.models import Diagram, User
-from btcopilot.review import adapter
-from btcopilot.review.models import Coding, Cut, Note, Rule
+from btcopilot.review import adapter, pairing
+from btcopilot.review.models import (
+    Coding,
+    Cut,
+    Item,
+    Note,
+    ReviewStatus,
+    Rule,
+    Vote,
+    VoteChoice,
+)
 from btcopilot.review.routes.coders import roster, state_of
+from btcopilot.review.routes import session_name
 from btcopilot.review.routes.cuts import agenda_cuts, payload as cut_payload
 
 log = logging.getLogger(__name__)
@@ -209,6 +224,218 @@ def review_codings_given(apply):
 def _coding_done(cut_id: int, user_id: int) -> bool:
     coding = Coding.query.filter_by(cut_id=cut_id, user_id=user_id).first()
     return coding is not None and coding.done_at is not None
+
+
+@review.group("votes")
+def votes():
+    """The coders' votes on a cut's ballot."""
+
+
+@writes
+@votes.command("delete")
+@click.argument("cut_id", type=int)
+@click.option("--yes", is_flag=True, help="Delete them; without it, only the preview.")
+@rows_option
+def review_votes_delete(cut_id, yes):
+    """Delete every vote on one cut's items and un-open its vote, so its
+    ballot can be built again; the items stay until the build replaces them.
+    Refused once the cut is ratified. Without --yes it prints each coder's
+    vote count and changes nothing."""
+    cut = db.session.get(Cut, cut_id)
+    if cut is None:
+        raise click.ClickException(f"no cut with id {cut_id}")
+    if cut.ratified_at is not None:
+        raise click.ClickException(f"cut {cut_id} was ratified; its votes are kept")
+    cast = Vote.query.filter(Vote.review_item_id.in_([i.id for i in cut.items]))
+    counts = Counter(v.user_id for v in cast)
+    items = len(cut.items)
+    rows = [
+        {
+            "cut": session_name(cut),
+            "coder": db.session.get(User, user_id).username,
+            "votes": count,
+            "items": items,
+            "done": yes,
+        }
+        for user_id, count in sorted(counts.items())
+    ]
+    if yes:
+        cast.delete(synchronize_session=False)
+        cut.vote_opened_at = None
+        db.session.commit()
+        log.info(
+            "admin deleted %s votes on cut %s and un-opened its vote",
+            sum(counts.values()),
+            cut_id,
+        )
+    return rows
+
+
+STATUSES = "review-statuses"
+APPLIED = ".applied.json"
+UNDONE = ".undone.json"
+MOVED = "its status or cut moved since the plan"
+
+
+@review.group("statuses")
+def statuses():
+    """Recompute whether each item of a ballot not yet open is agreed or
+    disputed by the one rule the ballot now uses: agreed when its versions
+    read the same on screen and no coder left it out [Oracle: R-0995]. plan,
+    apply, undo. Back the database up before apply."""
+
+
+@statuses.command("plan")
+@click.option(
+    "--plans",
+    type=click.Path(file_okay=False, path_type=pathlib.Path),
+    help=f"Where the plan is saved; left out, {STATUSES} in the instance folder.",
+)
+@click.option("--new", "fresh", is_flag=True, help="Start a new plan, not the unapplied one.")
+@rows_option
+def statuses_plan(plans, fresh):
+    """Every item whose status the rule changes, on every cut whose vote is
+    not open and which is not ratified, and the votes on each item going
+    agreed, which apply removes with it. Writes nothing to the database."""
+    folder = plans or pathlib.Path(current_app.instance_path) / STATUSES
+    folder.mkdir(parents=True, exist_ok=True)
+    path = None if fresh else unapplied(folder)
+    made = (
+        json.loads(path.read_text())["made"]
+        if path
+        else datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S%f")
+    )
+    path = path or folder / f"statuses-{made}.json"
+    changed, cast = [], []
+    shut = Cut.query.filter(Cut.vote_opened_at.is_(None), Cut.ratified_at.is_(None))
+    for cut in shut.order_by(Cut.id):
+        items = Item.query.filter_by(cut_id=cut.id).order_by(Item.id).all()
+        found = pairing.seen(cut, items)
+        for item in items:
+            if item.status not in (ReviewStatus.Agreed, ReviewStatus.Disputed):
+                continue
+            after = pairing.status(item, found)
+            if after is item.status:
+                continue
+            changed.append(
+                {"cut": cut.id, "item": item.id, "before": item.status.value, "after": after.value}
+            )
+            if after is ReviewStatus.Agreed:
+                cast += [vote_row(v) for v in sorted(item.votes, key=lambda v: v.id)]
+    path.write_text(
+        json.dumps({"made": made, "items": changed, "votes": cast}, indent=2)
+    )
+    line = f"{summary(changed, cast, planned=True)} in {path}"
+    click.get_current_context().call_on_close(lambda: click.echo(line, err=True))
+    return ["cut", "item", "before", "after", "plan"], [dict(r, plan=str(path)) for r in changed]
+
+
+def vote_row(vote: Vote) -> dict:
+    return {
+        "id": vote.id,
+        "item": vote.review_item_id,
+        "user_id": vote.user_id,
+        "choice": vote.choice.value,
+        "value": vote.value,
+        "reason": vote.reason,
+    }
+
+
+def summary(
+    changed: list[dict], cast: list[dict], left: int = 0, planned: bool = False
+) -> str:
+    agreed = sum(r["after"] == ReviewStatus.Agreed for r in changed)
+    change, remove = ("would change", "would be removed") if planned else ("changed", "removed")
+    return (
+        f"{counted(len(changed), 'item')} {change} on"
+        f" {counted(len({r['cut'] for r in changed}), 'cut')}"
+        f" ({agreed} agreed, {len(changed) - agreed} disputed);"
+        f" {counted(len(cast), 'vote')} {remove}; {left} left as they were"
+    )
+
+
+def counted(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def unapplied(folder: pathlib.Path) -> pathlib.Path | None:
+    """The newest plan in the folder, when apply has not run it."""
+    plans = [p for p in sorted(folder.glob("statuses-*.json")) if p.name.count(".") == 1]
+    return plans[-1] if plans and not done_at(plans[-1], APPLIED).exists() else None
+
+
+def done_at(path: pathlib.Path, mark: str) -> pathlib.Path:
+    return path.with_suffix(mark)
+
+
+
+@statuses.command("apply")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False, path_type=pathlib.Path))
+@rows_option
+def statuses_apply(path):
+    """Write the plan's statuses and remove its votes, once per plan; an item
+    whose status or cut moved since the plan is left as it was."""
+    if done_at(path, APPLIED).exists():
+        raise click.ClickException(f"{path} was applied already; undo it or plan again")
+    saved = json.loads(path.read_text())
+    rows, written, removed = [], [], []
+    for row in saved["items"]:
+        item = db.session.get(Item, row["item"])
+        if item is None or item.cut_id != row["cut"] or item.status.value != row["before"]:
+            rows.append(dict(row, left=MOVED))
+            continue
+        item.status = ReviewStatus(row["after"])
+        gone = [v for v in saved["votes"] if v["item"] == item.id]
+        Vote.query.filter(Vote.id.in_([v["id"] for v in gone])).delete(
+            synchronize_session=False
+        )
+        removed += gone
+        written.append(row)
+        rows.append(dict(row, left=None))
+    db.session.commit()
+    done_at(path, APPLIED).write_text(
+        json.dumps({"items": written, "votes": removed}, indent=2)
+    )
+    line = summary(written, removed, len(rows) - len(written))
+    click.get_current_context().call_on_close(lambda: click.echo(line, err=True))
+    log.info("admin applied the review statuses plan %s: %s", path, line)
+    return ["cut", "item", "before", "after", "left"], rows
+
+
+statuses_apply = writes(statuses_apply)
+
+
+@statuses.command("undo")
+@click.argument("path", type=click.Path(exists=True, dir_okay=False, path_type=pathlib.Path))
+@rows_option
+def statuses_undo(path):
+    """Put back every status the plan's apply wrote and every vote it removed,
+    with their own ids, once."""
+    if not done_at(path, APPLIED).exists():
+        raise click.ClickException(f"{path} was never applied")
+    if done_at(path, UNDONE).exists():
+        raise click.ClickException(f"{path} was undone already")
+    done = json.loads(done_at(path, APPLIED).read_text())
+    for row in done["items"]:
+        db.session.get(Item, row["item"]).status = ReviewStatus(row["before"])
+    db.session.add_all(
+        Vote(
+            id=v["id"],
+            review_item_id=v["item"],
+            user_id=v["user_id"],
+            choice=VoteChoice(v["choice"]),
+            value=v["value"],
+            reason=v["reason"],
+        )
+        for v in done["votes"]
+    )
+    db.session.commit()
+    done_at(path, UNDONE).write_text(json.dumps(done, indent=2))
+    log.info("admin undid the review statuses plan %s", path)
+    return ["cut", "item", "before", "after"], done["items"]
+
+
+statuses_undo = writes(statuses_undo)
 
 
 @review.group("nudge")

@@ -10,8 +10,6 @@ import btcopilot
 
 REPO = Path(btcopilot.__file__).parents[1]
 DEPLOY = REPO / "deploy"
-# Read by the extraction pipeline the chat app never runs.
-NOT_THE_CHAT_APP = {"ANTHROPIC_EXTRACTION_API_KEY"}
 
 
 def hard_reads() -> set[str]:
@@ -20,7 +18,7 @@ def hard_reads() -> set[str]:
         if "tests" in path.parts or "archive" in path.parts:
             continue
         found |= set(re.findall(r'os\.environ\["([A-Z_]+)"\]', path.read_text()))
-    return found - NOT_THE_CHAT_APP
+    return found
 
 
 def on_the_box() -> set[str]:
