@@ -239,8 +239,9 @@ def test_the_turn_is_handed_over_and_the_post_answers_at_once(
         "statement_id",
         "attachment_name",
         "attachment_text",
+        "recording_session_id",
     }
-    assert (body["attachment_name"], body["attachment_text"]) == (None, None)
+    assert (body["attachment_name"], body["attachment_text"], body["recording_session_id"]) == (None, None, None)
     assert db.session.get(Statement, body["statement_id"]).text == "My sister is Nell."
 
 

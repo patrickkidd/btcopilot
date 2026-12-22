@@ -135,6 +135,7 @@ def started(said: Statement) -> dict:
         "statement_id": said.id,
         "attachment_name": said.attachment_name,
         "attachment_text": said.attachment_text,
+        "recording_session_id": said.recording.id if said.recording else None,
     }
 
 

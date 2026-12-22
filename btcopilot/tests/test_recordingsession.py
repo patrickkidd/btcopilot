@@ -24,6 +24,7 @@ from btcopilot.models import (
     SpeakerType,
     Statement,
 )
+from btcopilot.review.models import Coding, Cut
 from btcopilot.schema import Person, PersonKind, asdict
 from btcopilot.tests.conftest import Model, said
 from btcopilot.tests.repo import REPO
@@ -287,3 +288,45 @@ def test_the_revision_adds_the_column_and_takes_it_away_on_sqlite():
         (["sent_in_statement_id"], "statements")
     ]
     assert "sent_in_statement_id" not in after
+
+
+def test_the_sends_answer_names_the_recordings_session_on_a_try_again_too(
+    web, token, heard
+):
+    # R-1017, R-0182
+    again = send(web, token, form(VOICES, turn_id=TURN)).get_json()
+    assert again["recording_session_id"] == heard.id
+
+
+def test_the_first_sends_answer_names_the_recordings_session(
+    web, token, service, family, monkeypatch
+):
+    # R-1017
+    coach(monkeypatch, Model(said("Thank you.")))
+    sent = send(web, token, form(VOICES, turn_id=TURN)).get_json()
+    heard = Discussion.query.filter_by(kind=DiscussionKind.Recording).one()
+    assert sent["recording_session_id"] == heard.id
+
+
+def test_an_admin_viewing_cuts_on_recording_lines_and_the_coder_sees_them(
+    flask_app, heard, test_user_2
+):
+    # R-1018, R-1017
+    flask_app.config["WTF_CSRF_METHODS"] = []
+    test_user_2.roles = f"{btcopilot.ROLE_ADMIN},{btcopilot.ROLE_AUDITOR}"
+    db.session.commit()
+    admin = other_client(flask_app, test_user_2)
+    ids = [s["id"] for s in admin.get(f"/app/sessions/{heard.id}").get_json()["statements"]]
+    assert ids == [s.id for s in heard.statements]
+    made = admin.post(
+        "/review/cuts",
+        json={"start_statement_id": ids[1], "end_statement_id": ids[2], "meeting_date": "2026-12-29"},
+    )
+    assert made.status_code == 201, made.get_data(as_text=True)
+    cut = db.session.get(Cut, made.get_json()["id"])
+    coding = Coding(cut_id=cut.id, user_id=test_user_2.id, diagram_id=heard.diagram_id)
+    db.session.add(coding)
+    db.session.commit()
+    shown = admin.get(f"/review/codings/{coding.id}/thread").get_json()["turns"]
+    assert [t["id"] for t in shown][-2:] == ids[1:3]
+    assert [t["recorded"] for t in shown][-2:] == [True, True]
