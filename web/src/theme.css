@@ -985,8 +985,10 @@ button { font-family: inherit; }
 @media (prefers-reduced-motion: reduce) {
   .dots3::after { animation: none; }
 }
-/* who is speaking, on the coach's side (approved play-by-play) */
-.bub .who {
+/* who is speaking, on the coach's side (approved play-by-play), and over each
+   turn of a recording, on its bubble's side (R-1017, R-1018) */
+.bub .who,
+.spk {
   font: 500 13px/1.2 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1333,6 +1335,11 @@ button { font-family: inherit; }
 #chat-screen.dropping .chat { outline: 2px dashed var(--data); outline-offset: -6px; }
 .fs-sheet.fl { max-height: min(85%, 85dvh); }
 .fs-sheet.fl .cf-t { padding-right: 44px; overflow-wrap: anywhere; }
+.spk { max-width: 82%; margin: 0 4px -6px; overflow-wrap: anywhere; }
+.spk.coach { align-self: flex-start; }
+.spk.user { align-self: flex-end; text-align: right; }
+/* a sent recording's thread fills the drawer's width, as the chat fills the screen */
+.fs-sheet.fl .rc-thread { flex: 1 1 auto; margin: 0 -20px calc(-20px - env(safe-area-inset-bottom)); padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
 .fl-text { min-height: 0; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 15px/1.45 var(--sans); color: var(--ink); }
 .chip.merge .nm { display: block; font-weight: 500; }
 .chip.merge .facts { color: var(--faint); }

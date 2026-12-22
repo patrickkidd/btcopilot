@@ -364,6 +364,9 @@ export enum StatementKind {
 export interface Attached {
   attachment_name: string | null;
   attachment_text: string | null;
+  /** The session a sent recording's turns are kept in; null on every other
+   * message (R-1017). */
+  recording_session_id: number | null;
 }
 
 export interface Statement extends Attached {
@@ -891,6 +894,8 @@ export interface CodingTurn {
   /** The client's turn, drawn as the user's bubble; otherwise the coach's. */
   client: boolean;
   text: string;
+  /** A turn of talk in a recording, drawn under its speaker's name (R-1018). */
+  recorded: boolean;
   /** What the coder typed about this turn, each with what the scribe wrote
    * from those words, oldest first. */
   said: Said[];

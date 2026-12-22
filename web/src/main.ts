@@ -893,7 +893,13 @@ function addStatements(statements: api.Said[], newest = false): void {
       coach && notes ? (notes.args as unknown as Notes) : null,
     );
     if (statement.attachment_name !== null)
-      attachment.show(bubble, statement.attachment_name, statement.attachment_text, statement.unfinished);
+      attachment.show(
+        bubble,
+        statement.attachment_name,
+        statement.attachment_text,
+        statement.unfinished,
+        statement.recording_session_id,
+      );
     if (statement.feedback)
       chat.kept(bubble, statement.turn_id!, statement.feedback, newest && statement === statements.at(-1));
     if (statement.stopped) chat.halted(statement.conflict ? STOPPED_KEPT : STOPPED);
@@ -1226,7 +1232,8 @@ async function deliver(
   // the bubble carries its statement, so a file still being read on the worker
   // is read back to it once the turn has ended
   bubble.dataset.statement = String(started.statement_id);
-  if (started.attachment_name !== null) attachment.show(bubble, started.attachment_name, started.attachment_text);
+  if (started.attachment_name !== null)
+    attachment.show(bubble, started.attachment_name, started.attachment_text, false, started.recording_session_id);
   sat(started.discussion_id, bubble);
   follow(started.turn_id);
 }
@@ -1496,7 +1503,7 @@ async function readBack(): Promise<void> {
     const bubble = chip.closest<HTMLElement>(".bub")!;
     const said = page.find((one) => one.id === Number(bubble.dataset.statement));
     if (said?.attachment_name != null && said.attachment_text !== null)
-      attachment.show(bubble, said.attachment_name, said.attachment_text);
+      attachment.show(bubble, said.attachment_name, said.attachment_text, false, said.recording_session_id);
   }
 }
 

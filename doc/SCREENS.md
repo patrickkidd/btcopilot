@@ -579,7 +579,8 @@ What it is for: bringing a recorded conversation into the diagram, for anyone wh
 - Once transcribed, a drawer titled "Who is each speaker" opens by itself. Each speaker shows their first words, and the app fills in who it takes them to be where something said points to someone, marked suggested. A speaker can be a person in the diagram, a new person (added to the diagram on Save), the clinician, or someone not in the diagram; any mix is taken, and a recording needs no clinician. The drawer also holds the recording's date, the day the file was made, and its title, the file's name; Save is ready once every speaker is chosen. Going down without Save leaves the chip to tap again. [built] {R-1008, R-1009, R-1010}
 - A message cannot go while its recording is still on its way to being named. [built] {R-1010}
 - A recording too long for one part raises the same drawer as long notes, titled Long recording: the words, the parts, and the dollars, which include what transcribing it cost, and the minutes; Start or Cancel. A short recording goes without it. [built] {R-1011}
-- Once sent, the coach reads the transcript like any attached document: the recording's title is a chip on your message, and a tap on it opens What the coach read with the transcript. [built] {R-1011}
+- Once sent, the coach reads the transcript like any attached document, and the recording's title is a chip on your message. [built] {R-1011}
+- A tap on that chip opens a drawer titled with the recording's title, its date under the title, and the recording as a chat thread from its first turn: one bubble per turn of talk, each under its speaker's name. The clinician's turns sit on the coach's side under the clinician's name, never "Coach"; everyone else's sit on the other side. A document's chip still opens What the coach read. [built] {R-1017}
 - A recording that could not be transcribed says so on its chip with Try again and Remove; one with no speech in it says No speech found with Remove. A refused microphone says that recording needs the microphone. [built] {R-1010, R-1015}
 
 ## Coding a conversation
@@ -598,6 +599,7 @@ What it is for: saying what each line of a conversation tells you happened, so w
 - One green button starts it, and under it is a faint record of the tasks you have already finished. [drawn] {R-0265}
 - Starting opens the conversation as a thread you cannot type into. [drawn]
 - The thread lists every statement of the person and the coach exactly as stored, the same lines in the same order for every coder: a message stored twice is listed twice, a failed first send included. [built] {R-0978}
+- A recording's lines, here and where a cut is placed, each carry their speaker's name above the bubble, the clinician's on the coach's side. [built] {R-1018}
 - The thread opens scrolled to the line just past your last coded one, so you see where you left off; before anything is coded it opens at the start, and once everything is coded at the end. [built] {R-0945}
 - You tap a line and it is outlined in green. [drawn]
 - You then type, in your own words, what that line tells you happened. [drawn]

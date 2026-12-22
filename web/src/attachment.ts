@@ -1,9 +1,11 @@
 import * as api from "./api";
 import { closeX, el, esc } from "./dom";
+import { dragScroll } from "./drag";
 import { KeptRecording } from "./keptrecording";
 import { clock, Recorder } from "./recorder";
 import type { Saved } from "./recording";
 import { Sheet } from "./sheet";
+import { threadSheet } from "./spoken";
 import { store } from "./store";
 import { toast } from "./toast";
 import type { Utterance } from "./types";
@@ -38,12 +40,19 @@ export const fileChip = (name: string, text: string | null = null, untaken = fal
   `<div class="file"><button class="chip file${text !== null ? "" : untaken ? " untaken" : " reading"}" type="button"` +
   `${text === null ? " disabled" : ""}>${esc(name)}</button></div>`;
 
-/** What the coach read from a file, in the sheet a tap on its chip raises. A
- * recording's transcript reads the same way, each turn of talk under the
- * speaker's name as the server writes it. */
+/** What the coach read from a document, in the sheet a tap on its chip
+ * raises; a sent recording opens as a thread instead (R-1017). */
 export const readSheet = (name: string, text: string): string =>
   `${closeX()}<div class="cf-t">${esc(name)}</div><p class="cf-p">What the coach read</p>` +
   `<div class="fl-text">${esc(text)}</div>`;
+
+/** What a tap on a sent message's chip opens: a recording's thread
+ * (R-1017), or what the coach read from a document; nothing while it is
+ * still being read. */
+export type Opens = { recording: number } | { text: string };
+
+export const opensTo = (text: string | null, recording: number | null): Opens | null =>
+  recording !== null ? { recording } : text !== null ? { text } : null;
 
 /** One file per message: a second pick takes the first one's place. */
 export class Picked {
@@ -183,7 +192,7 @@ export class Attachment {
   private kept = new KeptRecording();
   private keptClip: Clip | null = null;
   private offering = false;
-  private texts = new WeakMap<HTMLElement, string>();
+  private opens = new WeakMap<HTMLElement, Opens>();
 
   constructor(
     button: HTMLElement,
@@ -250,8 +259,10 @@ export class Attachment {
     });
     list.addEventListener("click", (e) => {
       const chip = (e.target as Element).closest<HTMLElement>(".bub .chip.file");
-      const text = chip && this.texts.get(chip);
-      if (text != null) this.sheet.show(readSheet(chip!.textContent!, text));
+      const opens = chip && this.opens.get(chip);
+      if (!opens) return;
+      if ("recording" in opens) void this.thread(opens.recording);
+      else this.sheet.show(readSheet(chip!.textContent!, opens.text));
     });
   }
 
@@ -435,11 +446,32 @@ export class Attachment {
     return { transcription: clip.id, ...clip.saved! };
   }
 
-  /** A message's file chip, put on its bubble or filled in once read. */
-  show(bubble: HTMLElement, name: string, text: string | null = null, untaken = false): void {
+  /** A message's file chip, put on its bubble or filled in once read; a
+   * recording's opens the session its turns are kept in. */
+  show(
+    bubble: HTMLElement,
+    name: string,
+    text: string | null = null,
+    untaken = false,
+    recording: number | null = null,
+  ): void {
+    const opens = opensTo(text, recording);
     bubble.querySelector(":scope > .file")?.remove();
-    bubble.insertAdjacentHTML("afterbegin", fileChip(name, text, untaken));
-    if (text !== null) this.texts.set(bubble.querySelector<HTMLElement>(":scope > .file > .chip")!, text);
+    // a sent recording opens its thread even if no transcript text came with it
+    bubble.insertAdjacentHTML("afterbegin", fileChip(name, opens ? (text ?? "") : null, untaken));
+    if (opens) this.opens.set(bubble.querySelector<HTMLElement>(":scope > .file > .chip")!, opens);
+  }
+
+  /** A sent recording, as a chat thread in a drawer of its own (R-1017). */
+  private async thread(id: number): Promise<void> {
+    let session;
+    try {
+      session = await api.recording(id);
+    } catch (error) {
+      return toast(api.whatFailed(error), true);
+    }
+    this.sheet.show(threadSheet(session.title ?? "", session.date, session.statements));
+    dragScroll(this.sheet.panel.querySelector<HTMLElement>(".rc-thread")!);
   }
 
   /** The chips still reading once a turn has failed: none is read any more. */

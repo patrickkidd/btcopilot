@@ -51,6 +51,7 @@ import type {
   Utterance,
   Voice,
 } from "./types";
+import type { Spoken } from "./spoken";
 
 const ROOT = "/app";
 /** The review is its own door, beside the app's own (R-0296). */
@@ -355,6 +356,11 @@ export const productEvents = (sessionId: string, events: ProductEvent[]) =>
 
 export const session = (id: number) =>
   call<Session & { statements: Statement[] }>("GET", `/sessions/${id}`);
+
+/** A sent recording's session: its title, its date and its turns of talk,
+ * each under its speaker (R-1017). */
+export const recording = (id: number) =>
+  call<Session & { statements: (Statement & Spoken)[] }>("GET", `/sessions/${id}`);
 
 export const saveEvent = (
   id: number | null,

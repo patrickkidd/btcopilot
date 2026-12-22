@@ -17,8 +17,10 @@ import { WIDE } from "./pro";
 import { fold } from "./viewport";
 import { fullName, when } from "./rows";
 import type { Reports } from "./report";
+import { nameLabel } from "./spoken";
 import {
   emptyTimeline,
+  Role,
   ItemKind,
   Touch,
   type CodingThread,
@@ -135,10 +137,13 @@ export function given(timeline: Timeline, said: boolean): string {
 /** A line of the conversation, drawn as the chat draws it: the coach's markup
  * is its chips and its closing question, never brackets; nothing in it can be
  * answered from here, and the coder's own copy has nothing for a chip to name. */
-export const line = (turn: Pick<CodingTurn, "client" | "text">): string =>
-  turn.client
-    ? drawn(tokenize(turn.text), asWritten)
-    : reply(tokenize(turn.text), null, asWritten, asWritten);
+export const line = (turn: Pick<CodingTurn, "client" | "text"> & Partial<Pick<CodingTurn, "recorded">>): string =>
+  // a recording's words are what was said aloud, never the coach's markup (R-1018)
+  turn.recorded
+    ? esc(turn.text)
+    : turn.client
+      ? drawn(tokenize(turn.text), asWritten)
+      : reply(tokenize(turn.text), null, asWritten, asWritten);
 
 /** Where the thread opens when it is not opened at one line. */
 export enum Resume {
@@ -267,7 +272,7 @@ export class Coding {
     // It is outlined the way a tapped line is, so the line the item was read
     // from is picked out of the ones around it (R-0337).
     if (atStatement !== undefined) {
-      const line = this.list.querySelector(`[data-turn="${atStatement}"]`);
+      const line = this.list.querySelector(`.bub.line[data-turn="${atStatement}"]`);
       line?.classList.add("sel");
       line?.scrollIntoView({ block: "center" });
     } else this.resume(resumeAt(this.thread));
@@ -654,8 +659,11 @@ export class Coding {
     void document.fonts?.ready.then(place);
   }
 
+  /** A line, and over a recording's line its speaker's name (R-1018). */
   private bubble(turn: CodingTurn): HTMLElement {
-    return this.tagged(el("div", `bub line ${turn.client ? "user" : "coach"}`, line(turn)), turn.id);
+    const side = turn.client ? Role.User : Role.Coach;
+    if (turn.recorded) this.list.insertAdjacentHTML("beforeend", nameLabel(turn.who, side, ` data-turn="${turn.id}"`));
+    return this.tagged(el("div", `bub line ${side}`, line(turn)), turn.id);
   }
 
   /** What hangs under a turn hangs on that turn's side of the thread. */
