@@ -424,6 +424,22 @@ def test_assemblyais_copy_is_deleted_after_the_statement_is_stored(
     assert Statement.query.filter(Statement.attachment_name.isnot(None)).count() == 1
 
 
+def test_a_try_again_of_a_stored_recording_hands_back_its_words_and_reads_nothing(
+    web, token, service, family, monkeypatch
+):
+    # R-0182, R-1011
+    coach(monkeypatch, Model(said("Thank you.")))
+    turn = "0f3c9a2e41b84d6a9c5e7f1a2b3c4d5e"
+    first = send(web, token, form(VOICES, turn_id=turn))
+    calls = len(service.calls)
+    again = send(web, token, form(VOICES, turn_id=turn))
+    assert (first.status_code, again.status_code) == (202, 202), again.get_data(as_text=True)
+    assert again.get_json()["statement_id"] == first.get_json()["statement_id"]
+    assert len(service.calls) == calls
+    assert Statement.query.filter(Statement.attachment_name.isnot(None)).count() == 1
+    assert Observation.query.filter_by(kind=ObservationKind.Import).count() == 1
+
+
 def test_a_failed_delete_is_observed_and_the_message_still_goes(
     web, token, service, family, monkeypatch
 ):

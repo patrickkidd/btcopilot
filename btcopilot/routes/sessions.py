@@ -187,9 +187,13 @@ def _start(
     """The words are stored and the turn is handed to the worker, which answers
     at its own pace. The page follows it on /turns/<id>/events; nothing waits
     here, because a turn takes longer than a request may. A recording is
-    written out as text first, and from there is a text file (R-1011)."""
+    written out as text first, and from there is a text file (R-1011). A try
+    again of a recording already stored is not read again: AssemblyAI's copy
+    went when it was stored, and the stored words are handed back (R-0182)."""
     require_write_access(discussion.diagram)
     heard = attached if isinstance(attached, transcription.Recording) else None
+    if heard and turn_id and turns.sent(discussion, turn_id):
+        heard = attached = None
     if heard:
         attached = heard.read(discussion.diagram, auth.current_user().id)
     sync_chat_speakers(discussion)
