@@ -140,3 +140,18 @@ Commit all artifacts: transcript, deliberation record, meeting notes, results sn
 - Deliberation records are a lossless structured transformation of the transcript
 - Guidelines accumulate across meetings
 - If the IRR dashboard is working, check `/training/irr/` after any re-coding
+
+## Opening the vote in the app
+
+Patrick checks the built ballot on the vote screen first, voting, joining and splitting there
+alone, then opens the vote to the coders [Oracle: R-0980]. He can close it again from the same
+place while the meeting has decided nothing and the cut is not ratified: the ballot is his alone
+again, every vote cast stays, and a join or split then deletes every coder's votes on the
+pairings it changes, so those coders vote on them again once he reopens it [Oracle: R-0987].
+
+## The meeting's result in the app
+
+What the meeting keeps, changes and finds every coder agreed on is written into the ground truth
+diagram of the conversation's diagram, one for every cut taken from it, never into the person's
+own diagram; the export of the ratified result and the coach's score read the cut's entries
+there [Oracle: R-0986].

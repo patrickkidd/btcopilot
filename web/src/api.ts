@@ -3,11 +3,15 @@ import type {
   Attached,
   NextMeeting,
   BallotItem,
+  BallotState,
+  Entry,
+  Repaired,
   Vote,
   VoteChoice,
   CoderLine,
   Coding,
   Cut,
+  CutLines,
   CodingRecord,
   SessionTurns,
   CodingThread,
@@ -217,14 +221,19 @@ export const casePassages = (diagramId: number | null, signal?: AbortSignal) =>
  * "today" is the person's day, not the server's (R-0760). */
 export const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
+/** A new turn's id, in the server's own shape, made once per message and sent
+ * again on every try again of it, so the words are stored once (R-0182). */
+export const turnId = () => crypto.randomUUID().replaceAll("-", "");
+
 /** One agent-loop turn. The send is short: it stores the words and hands the
  * turn to the coach, which answers on the turn's own stream. The server puts
- * them in the sitting they belong to. */
-export const say = (diagramId: number | null, statement: string, attached: File | Heard | null = null) =>
+ * them in the sitting they belong to; words it already holds under this turn
+ * are handed back as they stand. */
+export const say = (diagramId: number | null, turn: string, statement: string, attached: File | Heard | null = null) =>
   call<Started & Attached>(
     "POST",
     onDiagram("/chat", diagramId),
-    attached ? said(statement, timeZone(), attached) : { statement, time_zone: timeZone() },
+    attached ? said(statement, timeZone(), turn, attached) : { statement, time_zone: timeZone(), turn_id: turn },
     attached ? READ_MS : undefined,
   );
 
@@ -232,11 +241,12 @@ export const say = (diagramId: number | null, statement: string, attached: File 
  * answers; a text file's words come back with the answer, a PDF or a photo is
  * read on the worker before the coach's turn, and the thread carries the text
  * once it is in. A recording goes as its transcript and who each speaker is,
- * and the server writes its text from them as it does a file's (R-0954). */
-export function said(statement: string, zone: string, attached: File | Heard): FormData {
+ * and the server writes its text from them as it does a file's (R-1011). */
+export function said(statement: string, zone: string, turn: string, attached: File | Heard): FormData {
   const form = new FormData();
   form.append("statement", statement);
   form.append("time_zone", zone);
+  form.append("turn_id", turn);
   if (attached instanceof File) form.append("file", attached, attached.name);
   else {
     form.append("transcription", attached.transcription);
@@ -636,6 +646,9 @@ export const setMeetingDate = (cutId: number, meetingDate: string) =>
 export const openVote = (cutId: number) =>
   ask<Cut>("PATCH", `/cuts/${cutId}`, { vote_opened_at: true });
 
+export const closeVote = (cutId: number) =>
+  ask<Cut>("PATCH", `/cuts/${cutId}`, { vote_opened_at: false });
+
 /** Off the agenda again, which only works before anyone has started. */
 export const offAgenda = (cutId: number) =>
   ask<{ id: number }>("DELETE", `/cuts/${cutId}`);
@@ -652,6 +665,8 @@ export const nudge = () =>
  * them. Names are not in either answer while people are voting (R-0272). */
 
 export const cut = (cutId: number) => ask<Cut>("GET", `/cuts/${cutId}`);
+
+export const cutLines = (cutId: number) => ask<CutLines>("GET", `/cuts/${cutId}/lines`);
 
 export const items = (cutId: number) =>
   ask<BallotItem[]>("GET", `/items?cut_id=${cutId}`);
@@ -671,6 +686,26 @@ export const castVote = (
   value: Record<string, unknown> | null,
   reason: string | null,
 ) => ask<Vote>("PUT", `/items/${itemId}/vote`, { choice, value, reason });
+
+/** A second tap on what was picked takes the vote back, and the item is open
+ * again (R-0965). */
+export const unvote = (itemId: number) =>
+  ask<{ id: number }>("DELETE", `/items/${itemId}/vote`);
+
+/** ── The pairings ──────────────────────────────────────────────────────
+ * The ballot's pairings are built by a model call in the background; Patrick
+ * looks them over, joins and splits, then opens the vote (R-0961, R-0963). */
+
+export const buildPairings = (cutId: number) =>
+  ask<{ ballot: BallotState }>("POST", "/items", { cut_id: cutId });
+
+/** A split: these entries leave their pairings and become one of their own. */
+export const split = (cutId: number, opinions: Entry[]) =>
+  ask<Repaired>("POST", "/items", { cut_id: cutId, opinions });
+
+/** A join: the pairing's whole entry list, the ones named elsewhere moved in. */
+export const join = (itemId: number, opinions: Entry[]) =>
+  ask<Repaired>("PATCH", `/items/${itemId}`, { opinions });
 
 /** ── The meeting ───────────────────────────────────────────────────────
  * The same items read with the names on, which is where they first appear,

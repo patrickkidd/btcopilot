@@ -15,7 +15,7 @@ export const AUDIO = [
 ];
 
 /** What the picker offers; the server says what it takes and refuses the rest
- * in its own words. A recording is one more kind of document (R-0954). */
+ * in its own words. A recording is one more kind of document (R-1011). */
 export const KINDS =
   ".pdf,.jpg,.jpeg,.png,.heic,.heif,.txt,.text,.md,.markdown,application/pdf,image/jpeg,image/png,image/heic,image/heif,text/plain,text/markdown," +
   [...AUDIO, "audio/*"].join(",");
@@ -120,10 +120,10 @@ export function erred(clip: Clip): void {
 }
 
 /** A recording being made, or one in the box not yet sent, in any state,
- * would be lost to a reload (R-0955). */
+ * would be lost to a reload (R-1012). */
 export const holding = (recording: boolean, clip: Clip | null): boolean => recording || !!clip;
 
-/** What the recording's chip says beside its name, as values (R-0953). */
+/** What the recording's chip says beside its name, as values (R-1010). */
 export function values(clip: Clip, now: number): string[] {
   if (clip.stage === Stage.Uploading) return [`Uploading ${Math.round(clip.sent * 100)}%`];
   if (clip.stage === Stage.Transcribing) return [`Transcribing ${clock((now - clip.since) / 1000)}`];
@@ -156,7 +156,7 @@ export function clipChip(clip: Clip, now: number): string {
 }
 
 /** What the paperclip offers: recording in the app first, the fewest steps
- * for a person on their own (R-0958), then a file already made. */
+ * for a person on their own (R-1015), then a file already made. */
 export const MENU =
   `<div class="cf-t">Attach</div><div class="sn-grp ap-rows">` +
   `<button class="sn-row push" type="button" data-act="record"><span class="sn-t">Record a conversation</span></button>` +
@@ -166,7 +166,7 @@ export const MENU =
 /** The paperclip in the chat bar, a file dropped on the chat on a computer,
  * the picked file's chip in the box, and the sheet of what the coach read. A
  * recording picked, dropped or recorded is transcribed in the box and its
- * speakers named before it goes (R-0953, R-0954). */
+ * speakers named before it goes (R-1010, R-1011). */
 export class Attachment {
   readonly picked = new Picked();
   private clip: Clip | null = null;
@@ -179,7 +179,7 @@ export class Attachment {
   private menu: Sheet;
   private recorder: Recorder;
   /** The recording kept on the device, and its clip while it is in the box
-   * and not yet taken by the server (R-0955). */
+   * and not yet taken by the server (R-1012). */
   private kept = new KeptRecording();
   private keptClip: Clip | null = null;
   private offering = false;
@@ -419,7 +419,7 @@ export class Attachment {
   }
 
   /** The words the page can count before sending: a text file's, or a
-   * recording's transcript, priced the same way (R-0954). */
+   * recording's transcript, priced the same way (R-1011). */
   async text(): Promise<string> {
     if (this.clip) return this.clip.utterances.map((one) => one.text).join("\n");
     const file = this.picked.file;

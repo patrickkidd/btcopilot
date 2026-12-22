@@ -1,5 +1,5 @@
 """The suggestion of who each speaker in a recording is, on an invented family
-and an invented three-speaker conversation (R-0951, R-0952). One speaker is
+and an invented three-speaker conversation (R-1008, R-1009). One speaker is
 called by his first name by another, one runs the meeting the way a clinician
 does, and one says nothing that points to anyone, though the user who sent
 the recording is in the diagram and is the one person left.
@@ -106,7 +106,7 @@ def ask(text: str) -> Guesses:
 
 @passes(2, of=3)
 def test_who_each_speaker_is_rests_on_what_was_said():
-    # R-0951, R-0952
+    # R-1008, R-1009
     answer = ask(prompt(UTTERANCES, Case(), None))
     ids = {p["id"] for p in PEOPLE}
     assert all(g.person_id in ids for g in answer.speakers if g.person_id is not None)

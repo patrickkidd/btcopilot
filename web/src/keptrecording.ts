@@ -1,5 +1,5 @@
 /** A recording kept in the device's own storage as it is made, so a reload,
- * a crash or the phone discarding the page never loses it (R-0955). One is
+ * a crash or the phone discarding the page never loses it (R-1012). One is
  * kept at a time. Its pieces of sound are stored under their order, and what
  * rebuilds it under ABOUT; it goes once the server has taken its upload or the
  * person discards or removes it. */

@@ -18,9 +18,10 @@ it("keeps one file for the next message, a second pick taking the first one's pl
 
 // R-0828
 it("sends the words, the time zone and the file as one form", () => {
-  const form = said("Here is her letter", "America/Anchorage", pdf());
+  const form = said("Here is her letter", "America/Anchorage", "0f3c9a2e41b84d6a9c5e7f1a2b3c4d5e", pdf());
   expect(form.get("statement")).toBe("Here is her letter");
   expect(form.get("time_zone")).toBe("America/Anchorage");
+  expect(form.get("turn_id")).toBe("0f3c9a2e41b84d6a9c5e7f1a2b3c4d5e");
   expect((form.get("file") as File).name).toBe("Mom's letter.pdf");
 });
 
@@ -42,7 +43,7 @@ it("shows the file's name still while it is read, and once read a chip that open
 
 const memo = () => new File(["audio"], "Talk with Uncle Gerald.m4a", { type: "audio/mp4" });
 
-// R-0950
+// R-1007
 it("lets the iPhone's Files picker choose a recording by its file ending, any audio type still allowed", () => {
   const kinds = KINDS.split(",");
   for (const kind of [
@@ -52,7 +53,7 @@ it("lets the iPhone's Files picker choose a recording by its file ending, any au
     expect(kinds).toContain(kind);
 });
 
-// R-0953, R-0954
+// R-1010, R-1011
 it("takes a recording through the same picker as any other document", () => {
   for (const kind of [".pdf", ".txt", ".m4a", ".mp3", "audio/*"]) expect(KINDS.split(",")).toContain(kind);
   expect(isAudio(memo())).toBe(true);
@@ -60,7 +61,7 @@ it("takes a recording through the same picker as any other document", () => {
   expect(isAudio(pdf())).toBe(false);
 });
 
-// R-0953
+// R-1010
 it("says where a recording in the box has got as values, not a sentence", () => {
   const clip = clipOf(memo());
   clip.sent = 0.4;
@@ -81,15 +82,16 @@ it("says where a recording in the box has got as values, not a sentence", () => 
   expect(clipChip(clip, 0)).not.toContain('data-act="again"');
 });
 
-// R-0954
+// R-1011
 it("sends a recording as its transcript and who each speaker is, in the form a file goes in", () => {
-  const form = said("This is the talk with my uncle", "America/Phoenix", {
+  const form = said("This is the talk with my uncle", "America/Phoenix", "7a1e2c3d4b5f60718293a4b5c6d7e8f9", {
     transcription: "t-7",
     voices: { A: { person_id: 5 }, B: { name: "Aunt Rosalie" } },
     title: "Talk with Uncle Gerald",
     date: "2026-11-02",
   });
   expect(form.get("file")).toBeNull();
+  expect(form.get("turn_id")).toBe("7a1e2c3d4b5f60718293a4b5c6d7e8f9");
   expect(form.get("transcription")).toBe("t-7");
   expect(JSON.parse(form.get("voices") as string)).toEqual({ A: { person_id: 5 }, B: { name: "Aunt Rosalie" } });
   expect(form.get("title")).toBe("Talk with Uncle Gerald");
@@ -97,13 +99,13 @@ it("sends a recording as its transcript and who each speaker is, in the form a f
   expect(nameOf(memo())).toBe("Talk with Uncle Gerald.m4a");
 });
 
-// R-0958
+// R-1015
 it("offers recording in the app first, then a file already made", () => {
   expect(MENU.indexOf("Record a conversation")).toBeGreaterThan(-1);
   expect(MENU.indexOf("Record a conversation")).toBeLessThan(MENU.indexOf("Choose a file"));
 });
 
-// R-0953
+// R-1010
 it("deletes the service's copy of a recording left unsent, but never one whose transcription ended in error", async () => {
   vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
   const asked: string[] = [];
@@ -123,7 +125,7 @@ it("deletes the service's copy of a recording left unsent, but never one whose t
   vi.unstubAllGlobals();
 });
 
-// R-0955
+// R-1012
 it("holds a new release back while a recording is made or sits unsent in the box, in any state", () => {
   const clip = clipOf(new File(["a"], "Recording 2026-11-21 14.05.m4a", { type: "audio/mp4" }));
   expect(holding(true, null)).toBe(true);

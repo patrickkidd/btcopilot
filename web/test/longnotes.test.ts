@@ -29,7 +29,7 @@ describe("pricing notes too long for one part", () => {
     );
   });
 
-  // R-0897, R-0954
+  // R-0897, R-1011
   it("adds what transcribing a recording cost to the dollars, so the figure is the whole cost of bringing it in", () => {
     expect(costLine(4000, AT, 1.27)).toBe("About 4,000 words in 3 parts. Roughly $9.05 and 5 minutes.");
   });

@@ -7,8 +7,8 @@ import { toast } from "./toast";
 import type { Person } from "./types";
 
 /** Who each speaker of a recording put into the chat is, said in the drawer
- * that opens once the transcript is in, before the message goes (R-0951,
- * R-0953). */
+ * that opens once the transcript is in, before the message goes (R-1008,
+ * R-1010). */
 
 /** Who a voice is: a person in the diagram, a person to add to it on Save,
  * the clinician, or someone the diagram leaves out. */
@@ -54,7 +54,7 @@ export const ready = (labels: string[], chosen: Map<string, Choice>) =>
   labels.every((label) => chosen.has(label));
 
 /** Who each speaker of a recording sent with a message is. Any mix is
- * taken, the clinician or not (R-0952); a new person goes in with the id made
+ * taken, the clinician or not (R-1009); a new person goes in with the id made
  * for them on Save. */
 export const namedFor = (chosen: Map<string, Choice>, made: Map<string, number>): Record<string, api.Named> =>
   Object.fromEntries(
@@ -169,7 +169,7 @@ export class Recording {
   }
 
   /** A recording put into the chat, transcribed: who each speaker is, and the
-   * date and title it is kept under (R-0951, R-0953). */
+   * date and title it is kept under (R-1008, R-1010). */
   name(file: File, voices: api.Suggested[]): Promise<Saved | null> {
     this.saved?.(null);
     this.title = file.name;

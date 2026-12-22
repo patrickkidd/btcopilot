@@ -2,7 +2,7 @@
 call suggests a person in the diagram, the clinician, or nobody, with the
 words it rests on; a suggestion whose words are not in the transcript, or that
 names no one in the diagram, is dropped. The person picks, the suggestion only
-puts a pick first (R-0951, R-0952)."""
+puts a pick first (R-1008, R-1009)."""
 
 import enum
 import uuid

@@ -156,7 +156,7 @@ class File:
 
 class Written:
     """Words already text when they arrive, kept under a name as a text
-    file's are: a recording's transcript (R-0954, R-0959)."""
+    file's are: a recording's transcript (R-1011, R-1016)."""
 
     ready = True
 

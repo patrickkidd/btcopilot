@@ -182,11 +182,12 @@ def _start(
     statement: str,
     zone: str | None,
     attached: attachments.File | transcription.Recording | None,
+    turn_id: str | None,
 ):
     """The words are stored and the turn is handed to the worker, which answers
     at its own pace. The page follows it on /turns/<id>/events; nothing waits
     here, because a turn takes longer than a request may. A recording is
-    written out as text first, and from there is a text file (R-0954)."""
+    written out as text first, and from there is a text file (R-1011)."""
     require_write_access(discussion.diagram)
     heard = attached if isinstance(attached, transcription.Recording) else None
     if heard:
@@ -196,22 +197,24 @@ def _start(
         discussion.user.timezone = zone
     db.session.commit()
     try:
-        started = turns.start(discussion, statement, zone, attached)
-    except turns.Busy as busy:
-        abort(409, description=str(busy))
+        started = turns.start(discussion, statement, zone, attached, turn_id)
+    except (turns.Busy, turns.Unfinished) as refused:
+        abort(409, description=str(refused))
     if heard:
         heard.done(discussion.diagram_id, started["turn_id"])
     return jsonify(started), 202
 
 
-def _statement_text() -> (
-    tuple[str, str | None, attachments.File | transcription.Recording | None]
-):
+def _statement_text() -> tuple[
+    str, str | None, attachments.File | transcription.Recording | None, str | None
+]:
     """The words, the browser's IANA time zone sent beside them, so the
     coach's day is the person's; a zone the server does not know is left out
     and the day is UTC's [Oracle: R-0760]. As a multipart form the words may
     carry one file, checked here before anything is stored or spent
-    [Oracle: R-0830], or one recording, by its transcript (R-0959)."""
+    [Oracle: R-0830], or one recording, by its transcript (R-1016). The turn
+    id is the one the page made for these words, the same on every try again
+    of them [Oracle: R-0182]."""
     kind = request.headers.get("Content-Type", "")
     if kind == "application/json":
         body, attached = request.json, None
@@ -232,15 +235,17 @@ def _statement_text() -> (
             description="Only 'Content-Type: application/json' or "
             "'multipart/form-data' is supported",
         )
-    return body["statement"], clock.zone(body.get("time_zone")), attached
+    return (
+        body["statement"],
+        clock.zone(body.get("time_zone")),
+        attached,
+        body.get("turn_id"),
+    )
 
 
 @bp.route("/chat", methods=["POST"])
 def chat():
-    statement, zone, attached = _statement_text()
-    return _start(
-        current_session(auth.current_user(), create=True), statement, zone, attached
-    )
+    return _start(current_session(auth.current_user(), create=True), *_statement_text())
 
 
 @bp.route("/statements")
@@ -303,7 +308,7 @@ def session_create():
     """A new session belongs to the diagram the app is on, not to whichever one
     happens to be free. A note is a session of its own, which only a
     professional starts (R-0281); a recording is no session of its own, it
-    goes with a message, as a file does (R-0959)."""
+    goes with a message, as a file does (R-1016)."""
     body = request.get_json(silent=True) or {}
     unknown = set(body) - {"kind"}
     if unknown:
@@ -362,5 +367,4 @@ def session_delete(session_id: int):
 
 @bp.route("/sessions/<int:session_id>/statements", methods=["POST"])
 def add_statement(session_id: int):
-    statement, zone, attached = _statement_text()
-    return _start(owned_session(session_id), statement, zone, attached)
+    return _start(owned_session(session_id), *_statement_text())

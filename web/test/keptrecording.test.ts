@@ -45,7 +45,7 @@ function recorded(memory = new Memory()) {
 
 const text = (pieces: ArrayBuffer[]) => pieces.map((one) => new TextDecoder().decode(one)).join("");
 
-// R-0955
+// R-1012
 it("keeps every piece of sound in order, with the running time of the last", async () => {
   const { kept } = recorded();
   const found = await kept.find();
@@ -53,7 +53,7 @@ it("keeps every piece of sound in order, with the running time of the last", asy
   expect(found!.about).toEqual({ ...about, seconds: 12 });
 });
 
-// R-0955
+// R-1012
 it("finds the recording again after the page reloads, from the device's storage alone", async () => {
   const { kept, memory } = recorded();
   await kept.written();
@@ -63,7 +63,7 @@ it("finds the recording again after the page reloads, from the device's storage 
   expect(found!.pieces).toHaveLength(12);
 });
 
-// R-0955
+// R-1012
 it("rebuilds on Keep the same bytes, kind and name Stop would have given", async () => {
   const { kept, memory } = recorded();
   await kept.written();
@@ -73,7 +73,7 @@ it("rebuilds on Keep the same bytes, kind and name Stop would have given", async
   expect(file.name).toBe("Recording 2026-11-21 14.05.m4a");
 });
 
-// R-0955
+// R-1012
 it("is removed once the server has taken the upload, or the person discards it, and not before", async () => {
   const { kept, memory } = recorded();
   await kept.written();
@@ -83,7 +83,7 @@ it("is removed once the server has taken the upload, or the person discards it, 
   expect(memory.kept.size).toBe(0);
 });
 
-// R-0955
+// R-1012
 it("keeps one recording at a time: a new one takes the old one's place", async () => {
   const { kept } = recorded();
   kept.begin({ ...about, started: about.started + 60_000 });
@@ -94,7 +94,7 @@ it("keeps one recording at a time: a new one takes the old one's place", async (
   expect(found!.about.started).toBe(about.started + 60_000);
 });
 
-// R-0955
+// R-1012
 it("goes on recording in memory when the device will not store it, and says so in the console", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const memory = new Memory();

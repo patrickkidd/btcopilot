@@ -93,10 +93,18 @@ class Metered:
         response_format,
         schema: dict | None = None,
         limit: int | None = None,
+        model: str | None = None,
+        effort: str | None = None,
     ):
+        named = {} if effort is None else {"effort": effort}
         return self._parsed(
             lambda: gemini_structured_sync(
-                prompt, response_format, schema=schema, limit=limit
+                prompt,
+                response_format,
+                model=model,
+                schema=schema,
+                limit=limit,
+                **named,
             )
         )
 

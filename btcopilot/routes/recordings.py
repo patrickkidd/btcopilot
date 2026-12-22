@@ -1,7 +1,7 @@
 """A recording sent in the chat. The browser sends the audio here, this server
 sends it on to be transcribed and hands the transcript back (R-0348), with a
-suggestion of who each speaker is (R-0951); the message that carries it is
-sent to /chat like a file's (R-0954, R-0959)."""
+suggestion of who each speaker is (R-1008); the message that carries it is
+sent to /chat like a file's (R-1011, R-1016)."""
 
 from flask import abort, jsonify, request
 

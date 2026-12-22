@@ -2,7 +2,7 @@
 holds the account key (R-0348): the audio comes here and goes on, the
 transcript is read back through here, and once a message carries it the
 transcript is written out as the message's attachment text, the way a text
-file's is (R-0954, R-0959), and deleted at AssemblyAI."""
+file's is (R-1011, R-1016), and deleted at AssemblyAI."""
 
 import datetime
 import enum
@@ -173,7 +173,7 @@ def full_name(person: dict) -> str:
 def names(voices: dict, people: list[dict]) -> dict[str, dict]:
     """Each speaker label to {name, person_id}, from what the person said
     each one is: a person in the diagram, the clinician, or a name typed
-    (R-0951, R-0952)."""
+    (R-1008, R-1009)."""
     found = {p["id"]: p for p in people}
     out = {}
     for label, said in voices.items():

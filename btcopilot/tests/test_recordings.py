@@ -2,7 +2,7 @@
 server, any user who may write to the diagram transcribes, the app suggests
 who each speaker is from what was said, and the message carries the
 transcript written out as text, stored and read exactly as a text file's
-(R-0951 to R-0955, R-0959). AssemblyAI and the model are stood in for here.
+(R-1008 to R-1012, R-1016). AssemblyAI and the model are stood in for here.
 
 Invented names and words only.
 """
@@ -140,7 +140,7 @@ def words(model: Model) -> str:
 
 
 def test_a_user_without_a_professional_licence_transcribes(web, token, service):
-    # R-0953, R-0348
+    # R-1010, R-0348
     started = web.post(
         "/app/transcriptions",
         data={"audio": (io.BytesIO(b"RIFF"), "uncle.m4a")},
@@ -156,7 +156,7 @@ def test_a_user_without_a_professional_licence_transcribes(web, token, service):
 def test_a_user_who_may_only_read_the_diagram_does_not_transcribe(
     web, token, service, test_user, test_user_2
 ):
-    # R-0951
+    # R-1008
     shared = Diagram(user_id=test_user_2.id, name="Shared", data=diagramjson.dumps({}))
     db.session.add(shared)
     db.session.commit()
@@ -173,7 +173,7 @@ def test_a_user_who_may_only_read_the_diagram_does_not_transcribe(
 def test_a_recording_over_the_size_limit_is_refused_and_not_sent(
     web, token, service, monkeypatch
 ):
-    # R-0951
+    # R-1008
     monkeypatch.setattr(transcription, "MAX_BYTES", 10)
     refused = web.post(
         "/app/transcriptions",
@@ -216,7 +216,7 @@ def test_a_completed_transcript_always_carries_its_length_and_price(
 def test_the_diagram_the_page_names_is_the_one_checked_and_charged(
     web, token, service, guessed, test_user
 ):
-    # R-0951, R-0348
+    # R-1008, R-0348
     other = Diagram(user_id=test_user.id, name="Second", data=diagramjson.dumps({}))
     db.session.add(other)
     db.session.commit()
@@ -241,7 +241,7 @@ def test_a_transcript_still_running_has_no_length_or_price(web, service):
 
 
 def test_a_transcription_that_fails_at_assemblyai_is_observed_once(web, service):
-    # R-0951
+    # R-1008
     service.body = {"status": "error", "error": "Audio file has no sound"}
     read = web.get("/app/transcriptions/t1").get_json()
     web.get("/app/transcriptions/t1")
@@ -319,7 +319,7 @@ def test_a_removal_whose_delete_fails_is_recorded_and_still_answers(
 def test_only_a_user_who_may_write_removes_a_recording(
     web, token, service, test_user, test_user_2
 ):
-    # R-0951
+    # R-1008
     shared = Diagram(user_id=test_user_2.id, name="Shared", data=diagramjson.dumps({}))
     db.session.add(shared)
     db.session.commit()
@@ -332,7 +332,7 @@ def test_only_a_user_who_may_write_removes_a_recording(
 
 
 def test_the_text_names_a_clinician_and_two_people_and_joins_one_speakers_lines():
-    # R-0951, R-0954
+    # R-1008, R-1011
     named = transcription.names(
         {"A": {"clinician": True}, "B": {"person_id": 1}, "C": {"person_id": 2}},
         [{"id": 1, "name": "Ada", "last_name": "Hale"}, {"id": 2, "name": "Hugh", "last_name": "Hale"}],
@@ -355,7 +355,7 @@ def test_the_text_names_a_clinician_and_two_people_and_joins_one_speakers_lines(
 
 
 def test_the_text_of_a_recording_with_no_clinician_and_a_typed_name():
-    # R-0952, R-0953
+    # R-1009, R-1010
     named = transcription.names(
         {"A": {"person_id": 1}, "B": {"name": " Uncle Rory "}},
         [{"id": 1, "name": "Ada", "last_name": None}],
@@ -376,7 +376,7 @@ def test_the_text_of_a_recording_with_no_clinician_and_a_typed_name():
 
 
 def test_a_speaker_left_unnamed_or_a_person_not_in_the_diagram_is_refused():
-    # R-0951
+    # R-1008
     with pytest.raises(ValueError):
         transcription.names({"A": {"person_id": 9}}, [{"id": 1, "name": "Ada"}])
     with pytest.raises(ValueError):
@@ -388,7 +388,7 @@ def test_a_speaker_left_unnamed_or_a_person_not_in_the_diagram_is_refused():
 def test_a_recording_is_stored_as_a_text_files_attachment_and_the_coach_reads_it(
     web, token, service, family, monkeypatch
 ):
-    # R-0954, R-0959
+    # R-1011, R-1016
     model = coach(monkeypatch, Model(said("Thank you.")))
     sent = send(web, token, form(VOICES))
     assert sent.status_code == 202, sent.get_data(as_text=True)
@@ -406,7 +406,7 @@ def test_a_recording_is_stored_as_a_text_files_attachment_and_the_coach_reads_it
 def test_a_recording_not_yet_transcribed_is_refused_and_nothing_is_stored(
     web, token, service, family
 ):
-    # R-0954
+    # R-1011
     service.body = {"status": "processing", "audio_duration": None}
     refused = send(web, token, form(VOICES))
     assert refused.status_code == 409
@@ -444,7 +444,7 @@ def test_a_failed_delete_is_observed_and_the_message_still_goes(
 def test_the_import_leaves_one_record_of_who_each_speaker_was_said_to_be(
     web, token, service, family, monkeypatch
 ):
-    # R-0954
+    # R-1011
     coach(monkeypatch, Model(said("Thank you.")))
     sent = send(web, token, form(VOICES))
     row = Observation.query.filter_by(kind=ObservationKind.Import).one()
@@ -497,7 +497,7 @@ class Prompts:
 def test_a_suggestion_needs_its_words_in_the_transcript_from_the_speaker_named(
     web, token, family, guessed, test_user
 ):
-    # R-0951
+    # R-1008
     guessed.guesses = [
         Guess("A", Who.Clinician, None, "What brings you both in today?", "A"),
         Guess("B", Who.Person, 1, "That's not how I remember it, Ada.", "C"),
@@ -523,7 +523,7 @@ def test_a_suggestion_needs_its_words_in_the_transcript_from_the_speaker_named(
 def test_a_suggestion_of_someone_not_in_the_diagram_or_of_nobody_is_dropped(
     web, token, family, guessed
 ):
-    # R-0951
+    # R-1008
     guessed.guesses = [
         Guess("A", Who.Nobody, None, "", ""),
         Guess("B", Who.Person, 7, "Hugh and I keep fighting about his mother.", "B"),
@@ -559,6 +559,6 @@ def test_the_key_is_in_no_answer(web, token, service, family, guessed, monkeypat
 
 
 def test_the_old_recording_session_route_is_gone(web, token):
-    # R-0959
+    # R-1016
     gone = web.post("/app/recordings", json={}, headers={"X-CSRFToken": token})
     assert gone.status_code in (404, 405)
