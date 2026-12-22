@@ -67,7 +67,17 @@ class Statement(db.Model, ModelMixin):
     approved_at = Column(DateTime)
     exported_at = Column(DateTime)  # Track when exported as test case
 
-    discussion = relationship("Discussion", back_populates="statements")
+    discussion = relationship(
+        "Discussion", foreign_keys=[discussion_id], back_populates="statements"
+    )
+    # The session of the recording this message carried, if it carried one.
+    recording = relationship(
+        "Discussion",
+        foreign_keys="Discussion.sent_in_statement_id",
+        back_populates="sent_in",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
     speaker = relationship("Speaker", back_populates="statements")
 
     @property

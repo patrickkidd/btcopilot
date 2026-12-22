@@ -338,7 +338,7 @@ def test_the_text_names_a_clinician_and_two_people_and_joins_one_speakers_lines(
         [{"id": 1, "name": "Ada", "last_name": "Hale"}, {"id": 2, "name": "Hugh", "last_name": "Hale"}],
     )
     text = transcription.written(
-        UTTERANCES,
+        transcription.turns(UTTERANCES),
         {label: one["name"] for label, one in named.items()},
         "First meeting",
         datetime.date(2026, 10, 12),
@@ -361,7 +361,9 @@ def test_the_text_of_a_recording_with_no_clinician_and_a_typed_name():
         [{"id": 1, "name": "Ada", "last_name": None}],
     )
     text = transcription.written(
-        [{"speaker": "A", "text": "Where were you born?"}, {"speaker": "B", "text": "Galway."}],
+        transcription.turns(
+            [{"speaker": "A", "text": "Where were you born?"}, {"speaker": "B", "text": "Galway."}]
+        ),
         {label: one["name"] for label, one in named.items()},
         "Rory",
         datetime.date(2026, 3, 1),
@@ -382,7 +384,9 @@ def test_a_speaker_left_unnamed_or_a_person_not_in_the_diagram_is_refused():
     with pytest.raises(ValueError):
         transcription.names({"A": {"name": "  "}}, [])
     with pytest.raises(ValueError):
-        transcription.written(UTTERANCES, {"A": "Ada"}, "x", datetime.date(2026, 1, 1))
+        transcription.written(
+            transcription.turns(UTTERANCES), {"A": "Ada"}, "x", datetime.date(2026, 1, 1)
+        )
 
 
 def test_a_recording_is_stored_as_a_text_files_attachment_and_the_coach_reads_it(

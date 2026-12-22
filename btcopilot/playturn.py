@@ -279,7 +279,7 @@ class PlayTurn:
         if self.discussion is None:
             return None
         kept = (
-            Statement.query.join(Discussion)
+            Statement.query.join(Statement.discussion)
             .filter(
                 Discussion.diagram_id == self.discussion.diagram_id,
                 Statement.kind == StatementKind.Play,

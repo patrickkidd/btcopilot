@@ -363,6 +363,23 @@ person already there [Oracle: R-0986].
 serialization/deserialization. Version tracking and transport mechanics are in
 [DATA_SYNC_FLOW.md](../../familydiagram/doc/specs/DATA_SYNC_FLOW.md).
 
+### Discussion Model
+
+`btcopilot/models/discussion.py`. A `discussions` row is a session. `kind`
+(`DiscussionKind`: chat, recording, note) says what it holds; `Discussion.coached`
+is the one rule for "a conversation with the coach", true for every kind but
+recording, and every reader of sessions or statements outside the coders' side
+goes through it [Oracle: R-1017].
+
+`sent_in_statement_id` (nullable, a foreign key to `statements.id`): the statement
+a recording's session arrived with; null on chat and note sessions. A
+recording sent in the chat keeps its turns of talk as a session of kind
+recording on the same diagram for the same user, with no chat speakers: one
+`speakers` row per speaker (the clinician `expert`, everyone else `subject`,
+`person_id` when the speaker is a person of the diagram) and one `statements`
+row per turn of talk, in order, with no turn id. Deleting the session that holds
+the message deletes the recording's session with it [Oracle: R-1017, R-1018].
+
 ### Statement Model
 
 `btcopilot/models/statement.py`

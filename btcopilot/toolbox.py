@@ -924,9 +924,11 @@ def said_label(statement: Statement) -> str:
 
 
 def said_in(*where):
-    """The person's and the coach's words in the sessions `where` picks."""
-    return Statement.query.join(Discussion).filter(
+    """The person's and the coach's words in the sessions `where` picks, never
+    a recording's lines (R-1017)."""
+    return Statement.query.join(Statement.discussion).filter(
         *where,
+        Discussion.coached,
         Statement.text.isnot(None),
         Statement.text != "",
         or_(
@@ -1281,7 +1283,8 @@ class Toolbox:
                     turns.setdefault(int(event), row.turn_id)
         said = {
             s.turn_id: s.text
-            for s in Statement.query.join(Discussion).filter(
+            for s in Statement.query.join(Statement.discussion).filter(
+                Discussion.coached,
                 Statement.turn_id.in_(set(turns.values())),
                 Statement.speaker_id == Discussion.chat_user_speaker_id,
                 Discussion.user_id == self.user_id,
@@ -2124,8 +2127,12 @@ class Toolbox:
         if kind is not EvidenceKind.Statement:
             return {"kind": kind.value, "id": one["id"]}
         statement = (
-            Statement.query.join(Discussion)
-            .filter(Statement.id == int(one["id"]), Discussion.diagram_id == self.diagram_id)
+            Statement.query.join(Statement.discussion)
+            .filter(
+                Statement.id == int(one["id"]),
+                Discussion.diagram_id == self.diagram_id,
+                Discussion.coached,
+            )
             .one_or_none()
             if str(one["id"]).isdigit()
             else None
@@ -2147,10 +2154,11 @@ class Toolbox:
     def _own(self, statement_id: int) -> Statement | None:
         """The person's own message in this family's sessions, if it is one."""
         return (
-            Statement.query.join(Discussion)
+            Statement.query.join(Statement.discussion)
             .filter(
                 Statement.id == statement_id,
                 Discussion.diagram_id == self.diagram_id,
+                Discussion.coached,
                 Statement.speaker_id == Discussion.chat_user_speaker_id,
             )
             .one_or_none()
@@ -2182,10 +2190,11 @@ class Toolbox:
 
     def _said(self, statement_id: int) -> Statement:
         statement = (
-            Statement.query.join(Discussion)
+            Statement.query.join(Statement.discussion)
             .filter(
                 Statement.id == statement_id,
                 Discussion.diagram_id == self.diagram_id,
+                Discussion.coached,
                 Statement.speaker_id == Discussion.chat_ai_speaker_id,
             )
             .one_or_none()

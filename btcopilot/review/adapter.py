@@ -455,22 +455,30 @@ def commit(diagram_id: int, deltas: list[dict], user_id: int, turn_id: str) -> C
 
 def thread(diagram_id: int) -> list[Statement]:
     """Every sitting's lines on one family as the chat app shows them: the
-    sittings in the order they started, each one's lines in their order."""
+    sittings in the order they started, each one's lines in their order. A
+    recording's lines come straight after the message that carried it, before
+    anything stored later, such as the coach's reply (R-1017, R-1018)."""
     found = (
-        Statement.query.join(Discussion)
+        Statement.query.join(Statement.discussion)
         .filter(Discussion.diagram_id == diagram_id)
         .all()
     )
+    chat = [s for s in found if s.discussion.coached]
+    recorded: dict[int, list[Statement]] = {}
+    for s in sorted(found, key=lambda s: (s.order or 0, s.id)):
+        if not s.discussion.coached:
+            recorded.setdefault(s.discussion.sent_in_statement_id, []).append(s)
     started: dict[int, datetime.datetime] = {}
-    for s in found:
+    for s in chat:
         was = started.get(s.discussion_id)
         started[s.discussion_id] = (
             s.created_at if was is None else min(was, s.created_at)
         )
-    return sorted(
-        found,
+    ordered = sorted(
+        chat,
         key=lambda s: (started[s.discussion_id], s.discussion_id, s.order or 0, s.id),
     )
+    return [line for s in ordered for line in (s, *recorded.get(s.id, []))]
 
 
 def sitting(discussion_id: int) -> list[Statement]:
@@ -539,9 +547,8 @@ def replay_into(
     a failing one."""
     if copy is None:
         copy = scratch_session(diagram, discussion)
-    said = [s.text for s in spoken(statements)]
     replies = [] if replies is None else replies
-    for text in said:
+    for text in replayed(statements):
         turn = CoachTurn(
             copy,
             text,
@@ -621,12 +628,24 @@ def scratch_session(diagram: Diagram, discussion: Discussion) -> Discussion:
 
 
 def spoken(statements) -> list[Statement]:
-    """The person's words among a cut's statements, each one coach turn."""
+    """The person's words among a cut's statements, each one coach turn. A
+    recording is read whole with the message that carried it, as the coach
+    read it in the chat, never line by line (R-1017, R-1018)."""
     return [
         s
         for s in statements
-        if s.text and s.speaker and s.speaker.type == SpeakerType.Subject
+        if s.discussion.coached
+        and (s.text or s.recording)
+        and s.speaker
+        and s.speaker.type == SpeakerType.Subject
     ]
+
+
+def replayed(statements) -> list[str]:
+    """What each coach turn of a replay is given: the person's words, and a
+    message that carried a recording with its transcript, as the coach read
+    it in the chat (R-1017, R-1018)."""
+    return [s.spoken if s.recording else s.text for s in spoken(statements)]
 
 
 def spent(diagram_id: int) -> Decimal:

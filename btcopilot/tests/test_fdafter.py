@@ -165,7 +165,7 @@ def coach_lines(diagram: Diagram) -> list[str]:
     """What the coach has said in the diagram's chat, oldest first."""
     return [
         statement.text
-        for statement in Statement.query.join(Discussion)
+        for statement in Statement.query.join(Statement.discussion)
         .filter(Discussion.diagram_id == diagram.id)
         .order_by(Statement.order)
         if statement.speaker.type == SpeakerType.Expert

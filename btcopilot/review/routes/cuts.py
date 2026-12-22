@@ -26,9 +26,11 @@ from btcopilot.review.routes import (
     cut_or_404,
     open_items,
     reads_ballot,
+    recorded,
     session_name,
+    who,
 )
-from btcopilot.review.routes.codings import _client, _who
+from btcopilot.review.routes.codings import _client
 
 # What the meeting leaves on an item once it has chosen for it.
 DECIDED = (ReviewStatus.Decided, ReviewStatus.Unresolved)
@@ -106,8 +108,9 @@ def cut_lines(cut_id: int):
                 {
                     "id": s.id,
                     "number": at,
-                    "who": _who(s),
+                    "who": who(s),
                     "client": _client(s),
+                    "recorded": recorded(s),
                     "text": s.text or "",
                 }
                 for at, s in enumerate(lines, start=1)

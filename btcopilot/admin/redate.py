@@ -231,9 +231,10 @@ def thread(change: Change, cut: Cut | None, coding: Coding | None) -> str:
     was written from, when the copy still has its coding."""
     last = db.session.get(Statement, change.statement_id)
     if cut is None:
-        said = Statement.query.join(Discussion).filter(
+        said = Statement.query.join(Statement.discussion).filter(
             Discussion.diagram_id == last.discussion.diagram_id,
             Discussion.user_id == last.discussion.user_id,
+            Discussion.coached,
         )
         ordered = sorted(
             said, key=lambda s: (s.discussion.created_at, s.discussion_id, s.order or 0, s.id)

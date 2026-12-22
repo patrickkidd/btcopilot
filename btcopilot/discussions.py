@@ -121,7 +121,7 @@ def listed(found) -> list[dict]:
             )
             .label("at"),
         )
-        .join(Discussion)
+        .join(Statement.discussion)
         .filter(
             ids,
             Statement.text.isnot(None),
@@ -143,8 +143,10 @@ def listed(found) -> list[dict]:
 def all_sessions():
     """Every session on every family. A discussion missing either chat speaker
     id is not one: its speakers are not the two chat roles, so every line would
-    render as the user's."""
+    render as the user's. A recording's session is no conversation with the
+    coach (R-1017)."""
     return Discussion.query.filter(
+        Discussion.coached,
         Discussion.chat_user_speaker_id.isnot(None),
         Discussion.chat_ai_speaker_id.isnot(None),
     )

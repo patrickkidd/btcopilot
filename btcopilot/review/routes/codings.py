@@ -11,8 +11,10 @@ from btcopilot.review.routes import (
     cut_or_404,
     day,
     my_coding,
+    recorded,
     sees_others,
     session_name,
+    who,
 )
 
 
@@ -148,8 +150,9 @@ def coding_thread(coding_id: int):
                 {
                     "id": turn.id,
                     "order": orders[turn.id],
-                    "who": _who(turn),
+                    "who": who(turn),
                     "client": _client(turn),
+                    "recorded": recorded(turn),
                     "text": turn.text or "",
                     "said": said.get(turn.id, []),
                     "above": agreed_order is not None
@@ -232,11 +235,6 @@ def _said_by_turn(
     for statement_id, said in scribe.statements(coding_id, diagram_id, data):
         by_turn.setdefault(statement_id, []).append(said)
     return by_turn
-
-
-def _who(statement) -> str:
-    speaker = statement.speaker
-    return (speaker.name if speaker and speaker.name else None) or "Someone"
 
 
 def _client(statement) -> bool:

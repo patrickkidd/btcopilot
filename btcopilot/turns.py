@@ -11,7 +11,7 @@ import re
 import uuid
 
 import btcopilot
-from btcopilot import attachments, extensions
+from btcopilot import attachments, extensions, transcription
 from btcopilot.extensions import db
 from btcopilot import chips, coverage, observer, record, shadow, turnlog, turnstore
 from btcopilot.admin import setting
@@ -80,14 +80,16 @@ def start(
     discussion: Discussion,
     statement: str,
     zone: str | None = None,
-    attached: attachments.File | None = None,
+    attached: attachments.File | attachments.Written | None = None,
     turn_id: str | None = None,
 ) -> dict:
     """Store what the user said, reserve the turn, and hand it over, with the
     person's time zone so the coach's day is theirs. A text file's words are
     stored with the message; a PDF or a photo is left in Redis for the worker,
     which reads it before the coach's turn, so the statement goes in with its
-    file's name and no text yet (R-0828, R-0829). A busy session holds nothing.
+    file's name and no text yet (R-0828, R-0829). A recording's turns of talk go
+    in with it, as a session of the recording's own (R-1017). A busy session
+    holds nothing.
 
     The page names the turn when the person sends and names it again on a try
     again, so words already stored are handed back as they stand, never stored
@@ -119,6 +121,8 @@ def start(
         attachment_text=attached.text if attached and attached.ready else None,
     )
     db.session.add(said)
+    if isinstance(attached, transcription.Transcript):
+        attached.keep(discussion, said)
     db.session.commit()
     enqueue(turn_id, discussion.id, said.id, zone=zone)
     return started(said)

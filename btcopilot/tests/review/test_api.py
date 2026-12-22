@@ -1032,8 +1032,8 @@ def test_the_conversation_behind_the_i_is_only_what_the_person_and_the_coach_sai
     lines = coder.get(f"/review/cuts/{cut.id}/lines").get_json()
     assert lines["count"] == 2
     assert lines["lines"] == [
-        {"id": turns[0].id, "number": 1, "who": "Client", "client": True, "text": "turn 0"},
-        {"id": turns[1].id, "number": 2, "who": "Coach", "client": False, "text": "turn 1"},
+        {"id": turns[0].id, "number": 1, "who": "Client", "client": True, "recorded": False, "text": "turn 0"},
+        {"id": turns[1].id, "number": 2, "who": "Coach", "client": False, "recorded": False, "text": "turn 1"},
     ]
     assert "scribe" not in str(lines)
 

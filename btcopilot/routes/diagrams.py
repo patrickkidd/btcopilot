@@ -77,7 +77,7 @@ def diagram_payload(diagram: Diagram, user, viewer=None) -> dict:
     viewer = viewer or user
     discussions = Discussion.query.filter_by(
         diagram_id=diagram.id, user_id=user.id
-    ).all()
+    ).filter(Discussion.coached).all()
     latest = max((last_activity(d) for d in discussions), default=None)
     saved = diagram.saved_at()
     when = max(filter(None, (latest, saved)), default=None)

@@ -23,6 +23,7 @@ from btcopilot.models import (
     Discussion,
     DiscussionKind,
     ShadowTurn,
+    SpeakerType,
     Statement,
     StatementKind,
 )
@@ -51,7 +52,8 @@ def statements_payload(statements: list[Statement], user) -> list[dict]:
     calls that led to it, and the words of a turn that never answered carry the
     calls it made before it failed, marked unfinished with why it stopped. A
     coach reply also says how many shadow replies its turn has, and the words
-    of a turn the person stopped say so (R-0636)."""
+    of a turn the person stopped say so (R-0636). A message that carried a
+    recording names the recording's session (R-1017)."""
     turn_ids = {s.turn_id for s in statements if s.turn_id}
     kept = turnstore.kept(turn_ids)
     # a turn whose worker died kept nothing; ended here, it can be tried again
@@ -62,6 +64,11 @@ def statements_payload(statements: list[Statement], user) -> list[dict]:
         db.session.query(ShadowTurn.turn_id, func.count())
         .filter(ShadowTurn.turn_id.in_(turn_ids))
         .group_by(ShadowTurn.turn_id)
+    )
+    recorded = dict(
+        db.session.query(Discussion.sent_in_statement_id, Discussion.id).filter(
+            Discussion.sent_in_statement_id.in_([s.id for s in statements])
+        )
     )
     out = []
     for s in statements:
@@ -93,6 +100,7 @@ def statements_payload(statements: list[Statement], user) -> list[dict]:
                 "case": s.told_case,
                 "digest": s.digest,
                 "turn_id": s.turn_id,
+                "recording_session_id": recorded.get(s.id),
                 "feedback": shadowed.get(s.turn_id, 0) if coach else 0,
                 "tools": (
                     [
@@ -330,11 +338,21 @@ def session_create():
 
 @bp.route("/sessions/<int:session_id>")
 def session_get(session_id: int):
-    discussion = owned_session(session_id)
+    """A recording's session is read by whoever may read the message it was
+    sent in, each line with its speaker (R-1017)."""
+    found = db.session.get(Discussion, session_id)
+    recording = found is not None and found.sent_in is not None
+    if recording:
+        owned_session(found.sent_in.discussion_id)
+    discussion = found if recording else owned_session(session_id)
     payload = session_payload(discussion)
     payload["statements"] = statements_payload(
         discussion.statements, auth.current_user()
     )
+    if recording:
+        for line, s in zip(payload["statements"], discussion.statements):
+            line["speaker_name"] = s.speaker.name
+            line["speaker_type"] = SpeakerType(s.speaker.type).value
     return jsonify(payload)
 
 

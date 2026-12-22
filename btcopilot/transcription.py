@@ -15,7 +15,17 @@ from werkzeug.exceptions import Conflict
 from btcopilot.attachments import Written
 from btcopilot.extensions import db
 from btcopilot.metered import Metered
-from btcopilot.models import Diagram, Observation, ObservationKind
+from btcopilot.models import (
+    Diagram,
+    Discussion,
+    DiscussionKind,
+    Observation,
+    ObservationKind,
+    Speaker,
+    SpeakerType,
+    Statement,
+    StatementKind,
+)
 from btcopilot.models.modelcall import ModelCall, Purpose
 from btcopilot.pricing import heard
 
@@ -191,30 +201,47 @@ def names(voices: dict, people: list[dict]) -> dict[str, dict]:
     return out
 
 
+def turns(utterances: list[dict]) -> list[tuple[str, str]]:
+    """Each turn of talk as (speaker label, words): one speaker's consecutive
+    utterances are one turn. The text the coach reads and the recording's own
+    session are both built from these (R-1017)."""
+    out: list[tuple[str, list[str]]] = []
+    for utterance in utterances:
+        if out and out[-1][0] == utterance["speaker"]:
+            out[-1][1].append(utterance["text"])
+        else:
+            out.append((utterance["speaker"], [utterance["text"]]))
+    return [(label, " ".join(said)) for label, said in out]
+
+
 def written(
-    utterances: list[dict], named: dict[str, str], title: str, date: datetime.date
+    talk: list[tuple[str, str]], named: dict[str, str], title: str, date: datetime.date
 ) -> str:
     """The recording as the text the coach reads: a heading, then each turn of
-    talk under its speaker's name, one speaker's consecutive utterances one
-    turn."""
-    turns: list[list] = []
-    for utterance in utterances:
-        if turns and turns[-1][0] == utterance["speaker"]:
-            turns[-1][1].append(utterance["text"])
-        else:
-            turns.append([utterance["speaker"], [utterance["text"]]])
-    unnamed = {label for label, _ in turns} - set(named)
+    talk under its speaker's name."""
+    unnamed = {label for label, _ in talk} - set(named)
     if unnamed:
         raise ValueError(f"Who speaker {', '.join(sorted(unnamed))} is was not said")
-    speakers = ", ".join(dict.fromkeys(named[label] for label, _ in turns))
+    speakers = ", ".join(dict.fromkeys(named[label] for label, _ in talk))
     head = (
         f"Recording: {title}\n"
         f"Recorded on {date.day} {date:%B %Y}.\n"
         f"Speakers: {speakers}."
     )
-    return "\n\n".join(
-        [head, *(f"{named[label]}\n{' '.join(said)}" for label, said in turns)]
-    )
+    return "\n\n".join([head, *(f"{named[label]}\n{said}" for label, said in talk)])
+
+
+class Transcript(Written):
+    """A recording's transcript as the message's attachment, which also keeps
+    the recording's turns of talk as a session of their own once the message
+    is stored (R-1017)."""
+
+    def __init__(self, recording: "Recording", text: str):
+        super().__init__(recording.title, text)
+        self.recording = recording
+
+    def keep(self, discussion: Discussion, said: Statement) -> None:
+        db.session.add(self.recording.session(discussion, said))
 
 
 class Recording:
@@ -239,14 +266,53 @@ class Recording:
             raise Conflict(UNFINISHED)
         self.seconds = data["audio_duration"]
         self.named = names(self.voices, diagram.get_diagram_data().people)
-        return Written(
-            self.title,
+        self.talk = turns(data.get("utterances") or [])
+        return Transcript(
+            self,
             written(
-                data.get("utterances") or [],
+                self.talk,
                 {label: one["name"] for label, one in self.named.items()},
                 self.title,
                 self.date,
             ),
+        )
+
+    def session(self, discussion: Discussion, said: Statement) -> Discussion:
+        """The recording's own session on the same diagram for the same user,
+        sent in `said`: one speaker per voice, the clinician the expert and
+        everyone else a subject, and one line per turn of talk, in order. It
+        has no chat speakers: it is no conversation with the coach (R-1017,
+        R-1008, R-1009)."""
+        speakers = {
+            label: Speaker(
+                name=one["name"],
+                person_id=one["person_id"],
+                type=(
+                    SpeakerType.Expert
+                    if self.voices[label] == {"clinician": True}
+                    else SpeakerType.Subject
+                ),
+            )
+            for label, one in self.named.items()
+        }
+        return Discussion(
+            user_id=discussion.user_id,
+            diagram_id=discussion.diagram_id,
+            kind=DiscussionKind.Recording,
+            title=self.title,
+            title_set_by_user=True,
+            discussion_date=self.date,
+            sent_in=said,
+            speakers=list(speakers.values()),
+            statements=[
+                Statement(
+                    text=words,
+                    speaker=speakers[label],
+                    order=at,
+                    kind=StatementKind.Turn,
+                )
+                for at, (label, words) in enumerate(self.talk, start=1)
+            ],
         )
 
     def done(self, diagram_id: int, turn_id: str) -> None:

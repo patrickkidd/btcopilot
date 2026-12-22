@@ -10,7 +10,7 @@ from flask import jsonify, request
 
 from btcopilot.review import adapter
 from btcopilot.review.models import Cut
-from btcopilot.review.routes import admin, bp, day, sitting_name
+from btcopilot.review.routes import admin, bp, day, recorded, sitting_name, who
 
 
 @bp.route("/turns")
@@ -41,8 +41,10 @@ def turn_index():
                 {
                     "id": line.id,
                     "order": orders[line.id],
-                    "sitting_id": line.discussion_id,
+                    "sitting_id": _sitting(line).id,
+                    "who": who(line),
                     "client": _client(line),
+                    "recorded": recorded(line),
                     "text": line.text or "",
                     "day": day(line.id),
                 }
@@ -57,13 +59,14 @@ def _sittings(lines) -> list[dict]:
     one before it started, which is what the chat app's divider is drawn from."""
     out: list[dict] = []
     for line in lines:
-        if out and out[-1]["id"] == line.discussion_id:
+        sitting = _sitting(line)
+        if out and out[-1]["id"] == sitting.id:
             continue
         started = adapter.utc_iso(line.created_at)
         out.append(
             {
-                "id": line.discussion_id,
-                "title": (line.discussion.title or "").strip(),
+                "id": sitting.id,
+                "title": (sitting.title or "").strip(),
                 "started": started,
                 "previous_started": out[-1]["started"] if out else None,
                 "first_statement_id": line.id,
@@ -92,6 +95,12 @@ def _last(diagram_id: int, state) -> Cut | None:
         .order_by(Cut.id.desc())
         .first()
     )
+
+
+def _sitting(line):
+    """The sitting a line shows in: a recording's lines show in the sitting of
+    the message that carried it (R-1017)."""
+    return line.discussion if line.discussion.coached else line.discussion.sent_in.discussion
 
 
 def _client(statement) -> bool:
