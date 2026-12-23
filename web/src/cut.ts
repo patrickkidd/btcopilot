@@ -1,6 +1,7 @@
 import * as api from "./api";
 import { Feature, tap } from "./track";
 import { toast } from "./toast";
+import { spokenBubble, type Spoken } from "./spoken";
 import type { Cut } from "./types";
 
 /** Selecting a cut inside the chat, on someone else's diagram (R-0629).
@@ -43,6 +44,12 @@ export function spanWords(
     first.toDateString() === last.toDateString() ? end : `${start} to ${end}`;
   return `${days}${year ? " ·" : ","} ${sittings} sitting${sittings === 1 ? "" : "s"}`;
 }
+
+/** A sent recording's lines as placing a cut shows them: one bubble per turn
+ * under its speaker's name, each a line a cut can start or end on by its
+ * statement id (R-1018). */
+export const recordingLines = (lines: (Spoken & { id: number | null })[]): string =>
+  lines.map((line) => spokenBubble(line, ` data-rec data-statement="${line.id}"`)).join("");
 
 export class CutSelect {
   private on = false;
@@ -97,7 +104,7 @@ export class CutSelect {
     day: string | null,
     editing: Cut | null = null,
   ): Promise<void> {
-    const cuts = await api.diagramCuts(diagramId);
+    const [cuts] = await Promise.all([api.diagramCuts(diagramId), this.expand()]);
     const done = cuts.filter((cut) => cut.ratified_at !== null).at(-1);
     this.ratified = done?.end_statement_id ?? null;
     this.day = day;
@@ -114,6 +121,10 @@ export class CutSelect {
   stop(): void {
     if (!this.on) return;
     this.on = false;
+    // outside placing a cut a recording is its one message again
+    for (const node of this.list.querySelectorAll("[data-rec]")) node.remove();
+    for (const bubble of this.list.querySelectorAll<HTMLElement>(".bub[data-expanded]"))
+      delete bubble.dataset.expanded;
     this.first = this.last = null;
     this.editing = null;
     this.strip.hidden = true;
@@ -122,9 +133,25 @@ export class CutSelect {
     this.handlers.onSelecting(false);
   }
 
-  /** Lit lines and dividers are redrawn once older pages are read in. */
-  repaint(): void {
-    if (this.on) this.paint();
+  /** Older pages read in while selecting: their recordings open under their
+   * messages, and lit lines and dividers are redrawn. */
+  async repaint(): Promise<void> {
+    if (!this.on) return;
+    await this.expand();
+    this.paint();
+  }
+
+  /** Each sent recording not yet open shows its lines directly under the
+   * message that carried it, before whatever came next (R-1018). */
+  private async expand(): Promise<void> {
+    const carriers = [...this.list.querySelectorAll<HTMLElement>(".bub[data-recording]:not([data-expanded])")];
+    await Promise.all(
+      carriers.map(async (bubble) => {
+        bubble.dataset.expanded = "";
+        const read = await api.recording(Number(bubble.dataset.recording));
+        bubble.insertAdjacentHTML("afterend", recordingLines(read.statements));
+      }),
+    );
   }
 
   private bubble(statementId: number): HTMLElement | null {

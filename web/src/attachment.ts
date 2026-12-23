@@ -460,6 +460,7 @@ export class Attachment {
     // a sent recording opens its thread even if no transcript text came with it
     bubble.insertAdjacentHTML("afterbegin", fileChip(name, opens ? (text ?? "") : null, untaken));
     if (opens) this.opens.set(bubble.querySelector<HTMLElement>(":scope > .file > .chip")!, opens);
+    if (recording !== null) bubble.dataset.recording = String(recording);
   }
 
   /** A sent recording, as a chat thread in a drawer of its own (R-1017). */

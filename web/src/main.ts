@@ -913,7 +913,10 @@ function addStatements(statements: api.Said[], newest = false): void {
     chat.warn(last.failure!, () => void resume(last.turn_id!));
 }
 
-const thread = new Thread($("chat"), (page) => addStatements(page));
+const thread = new Thread($("chat"), (page) => {
+  addStatements(page);
+  void selecting.repaint();
+});
 
 /** Words that went into another sitting than the newest on screen start it:
  * the line goes in above them, dated now, and the thread stays on its foot,
