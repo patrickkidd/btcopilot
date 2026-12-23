@@ -8,14 +8,17 @@ Read this first, every session. This is the current truth; the derivation lives 
 **append to HISTORY, revise STATE** as part of any work that changes either.
 Ten-minute read by design.
 
-## FD-395 — a recording in the chat (2026-11-21)
+## FD-395 — a recording in the chat (2026-12-23)
 
-Jira FD-395, branch FD-395, draft PR 170. Nothing deployed.
-- **Built.** Page and server for a recording in the chat: the paperclip's drawer offers "Record a conversation" and "Choose a file"; the recording is transcribed with speakers told apart, and a drawer, "Who is each speaker", lets the person say who each is (a person in the diagram, a new person, the clinician, someone not in the diagram), with a suggestion and the words it rests on.
-- The transcript is kept in the statements table's attachment_name and attachment_text columns and the coach reads it as any attached document; no schema change. The old "Upload a recording" button and POST /recordings are gone; recordings are open to every user who may write to the diagram [Oracle: R-1010, R-1011, R-1016].
-- The copy at AssemblyAI is deleted on send, on removal and on failure; failures are Import rows in the observations table and counted on the quality dashboard. On an iPhone audio files can be picked and an in-app recording carries on with the phone locked (24 seconds tried).
-- **Checked** by independent agents on a sandbox made from a copy of production, with the transcription service replaced by a local stand-in and the coach on the local model.
-- **Not yet done:** Patrick's own walk on the real model with a real recording; a full-hour recording on a locked phone; the full test suite and the pre-deploy bar. Decisions: decisions/log.md, 2026-11-21.
+Jira FD-395, branch FD-395, draft PR 170. Nothing deployed. The branch contains the open coding branch FD-393 (merged in on 2026-12-22), so PR 168 merges first.
+- **Built and pushed.** A recording made in the app or picked as a file is transcribed with the speakers told apart. The drawer "Who is each speaker" lets the person say who each is (a person in the diagram, a new person, the clinician, someone not in the diagram), with a suggestion and the words it rests on. The coach reads the recording once, like an attached document [Oracle: R-1008, R-1009, R-1010, R-1011, R-1012, R-1015, R-1016]. Recordings are open to every user who may write to the diagram; the old "Upload a recording" button and POST /recordings are gone.
+- **A recording is a chat thread in a drawer.** A sent recording is one message; a tap opens the recording as a chat thread in a drawer, each turn under its speaker's name. Each turn is a statement with its speaker, in a session of kind recording that names the message it was sent in. The one new column is discussions.sent_in_statement_id (migration 1b00000000c9) [Oracle: R-1017]. The transcript is also kept in the statements table's attachment_name and attachment_text columns on the message, so the coach reads it as any attached document.
+- **A recording can be a cut.** While a cut is being selected, its turns show under the message and can be picked. The coding screen shows each recorded line under its speaker's name and opens at the cut's first line. The coach's own coding reads the cut's recorded lines whole [Oracle: R-1018].
+- **On the device.** A recording is kept on the device as it is made and offered back after a reload. On an iPhone audio files can be picked and an in-app recording carries on with the phone locked (24 seconds tried).
+- **The copy at AssemblyAI** is deleted on send, on removal and on failure; failures are Import rows in the observations table and counted on the quality dashboard.
+- **Checked** on 2026-12-23 by agents that did not build it, on sandboxes made from a fresh copy of production with a stand-in for the transcription service and the coach on the local model: the person's path at phone and desktop sizes, the stored rows, the failure states, a cut placed on a recording and opened by a coder, the whole Python unit suite (2378 passed) and the whole web unit suite (758 passed).
+- **Not yet done:** Patrick's own walk on the real model and the real transcription service; an hour-long recording on a locked phone; the pre-deploy bar. Nothing is deployed.
+- **Known, owned by the coding work, not this ticket:** nothing in the app queues the coach's own coding of a cut; a coder with an open vote on the first cut is not offered a second cut. Decisions: decisions/log.md, 2026-11-21.
 
 ## Production now (revised 2026-10-27, after FD-389 and FD-390)
 
