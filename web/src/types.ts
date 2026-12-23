@@ -913,6 +913,9 @@ export interface Agreed {
 export interface CodingThread {
   coding_id: number;
   cut_id: number;
+  /** The cut's first line, where the thread opens before anything is coded;
+   * the lines above it are there to scroll up to. */
+  start_statement_id: number;
   diagram_id: number;
   done_at: string | null;
   meeting_date: string | null;

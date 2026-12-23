@@ -623,9 +623,11 @@ async function openCut(cut: Cut): Promise<void> {
   await openDiagram(cut.diagram_id, async () => {
     // a retry can land after the person has gone back to the agenda
     if (here !== Screen.Chat) return;
-    const first = await thread.reach(bubbleOf(cut.start_statement_id));
+    await thread.reach(bubbleOf(cut.start_statement_id));
     await selecting.start(cut.diagram_id, cut.meeting_date, cut);
-    first?.scrollIntoView({ block: "center" });
+    // read again: a cut that starts on a recording's line has it only now
+    // that selecting has opened the recording under its message (R-1018)
+    $("chat").querySelector(bubbleOf(cut.start_statement_id))?.scrollIntoView({ block: "center" });
   });
 }
 

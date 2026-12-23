@@ -147,21 +147,16 @@ export const line = (turn: Pick<CodingTurn, "client" | "text"> & Partial<Pick<Co
 
 /** Where the thread opens when it is not opened at one line. */
 export enum Resume {
-  Top = "top",
   End = "end",
 }
 
 /** The coder picks up where they left off: the line after the last one they
- * coded sits at the top of the thread. Nothing coded yet opens where coding
- * starts, under the last ratified cut or at the top; everything coded opens
- * on the last line. */
+ * coded sits at the top of the thread. Nothing coded yet opens with the cut's
+ * first line at the top; everything coded opens on the last line. */
 export function resumeAt(thread: CodingThread): number | Resume {
   const { turns } = thread;
   const last = turns.map((turn) => turn.said.length > 0).lastIndexOf(true);
-  if (last === -1)
-    return thread.agreed
-      ? (turns.find((turn) => !turn.above)?.id ?? Resume.End)
-      : Resume.Top;
+  if (last === -1) return thread.start_statement_id;
   return turns[last + 1]?.id ?? Resume.End;
 }
 
@@ -646,8 +641,7 @@ export class Coding {
    * grows, so the place is held in view until the page has settled. */
   private resume(at: number | Resume): void {
     const place = () => {
-      if (at === Resume.Top) this.list.scrollTop = 0;
-      else if (at === Resume.End) this.list.scrollTop = this.list.scrollHeight;
+      if (at === Resume.End) this.list.scrollTop = this.list.scrollHeight;
       else {
         const line = this.list.querySelector(`[data-turn="${at}"]`)!;
         this.list.scrollTop +=

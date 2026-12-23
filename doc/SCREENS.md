@@ -600,7 +600,7 @@ What it is for: saying what each line of a conversation tells you happened, so w
 - Starting opens the conversation as a thread you cannot type into. [drawn]
 - The thread lists every statement of the person and the coach exactly as stored, the same lines in the same order for every coder: a message stored twice is listed twice, a failed first send included. [built] {R-0978}
 - A recording's lines, here and where a cut is placed, each carry their speaker's name above the bubble, the clinician's on the coach's side. [built] {R-1018}
-- The thread opens scrolled to the line just past your last coded one, so you see where you left off; before anything is coded it opens at the start, and once everything is coded at the end. [built] {R-0945}
+- The thread opens scrolled to the line just past your last coded one, so you see where you left off; before anything is coded it opens with the cut's first line at the top, the lines before it there to scroll up to, and once everything is coded at the end. [built] {R-0945}
 - You tap a line and it is outlined in green. [drawn]
 - You then type, in your own words, what that line tells you happened. [drawn]
 - A cheap scribe turns your words into an event in the record, and the line it wrote appears under your words. [drawn]

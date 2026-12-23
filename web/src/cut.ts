@@ -49,7 +49,12 @@ export function spanWords(
  * under its speaker's name, each a line a cut can start or end on by its
  * statement id (R-1018). */
 export const recordingLines = (lines: (Spoken & { id: number | null })[]): string =>
-  lines.map((line) => spokenBubble(line, ` data-rec data-statement="${line.id}"`)).join("");
+  lines
+    .map((line) => {
+      if (line.id === null) throw new Error(`a recording's line has no statement id: ${line.text}`);
+      return spokenBubble(line, ` data-rec data-statement="${line.id}"`);
+    })
+    .join("");
 
 export class CutSelect {
   private on = false;
@@ -148,7 +153,14 @@ export class CutSelect {
     await Promise.all(
       carriers.map(async (bubble) => {
         bubble.dataset.expanded = "";
-        const read = await api.recording(Number(bubble.dataset.recording));
+        let read;
+        try {
+          read = await api.recording(Number(bubble.dataset.recording));
+        } catch (error) {
+          delete bubble.dataset.expanded;
+          const title = bubble.querySelector(".chip.file")!.textContent;
+          return toast(`${title}: ${api.whatFailed(error)}`, true);
+        }
         bubble.insertAdjacentHTML("afterend", recordingLines(read.statements));
       }),
     );
