@@ -130,6 +130,7 @@ def coding_thread(coding_id: int):
         {
             "coding_id": coding.id,
             "cut_id": cut.id,
+            "start_statement_id": cut.start_statement_id,
             "diagram_id": coding.diagram_id,
             "done_at": coding.done_at.isoformat() if coding.done_at else None,
             "meeting_date": (

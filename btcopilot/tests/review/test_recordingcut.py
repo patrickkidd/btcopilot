@@ -117,7 +117,9 @@ def test_a_cut_ending_on_a_recordings_last_line_shows_the_coder_no_later_line(
     coding = Coding(cut_id=recording_cut.id, user_id=test_user_2.id, diagram_id=recording_cut.diagram_id)
     db.session.add(coding)
     db.session.commit()
-    shown = coder.get(f"/review/codings/{coding.id}/thread").get_json()["turns"]
+    read = coder.get(f"/review/codings/{coding.id}/thread").get_json()
+    assert read["start_statement_id"] == recording_cut.start_statement_id
+    shown = read["turns"]
     assert [t["text"] for t in shown] == texts(thread[:4])
     assert [(t["who"], t["recorded"]) for t in shown] == [
         ("Ada", False),
