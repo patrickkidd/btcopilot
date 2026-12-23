@@ -17,12 +17,13 @@ from sqlalchemy import func
 import btcopilot
 from btcopilot import diagramjson
 from btcopilot.extensions import db
-from btcopilot import observer, proactive, profile, prompts, push, record, turnstore
+from btcopilot import observer, proactive, profile, prompts, push, record, transcription, turnstore
 from btcopilot import turnlog
 from btcopilot.record import Invalid, no_person
 from btcopilot.coachmodel import COACH_EFFORT, CoachModel, model_for
 from btcopilot.coachturn import CoachTurn
 from btcopilot.discussions import utc_iso
+from btcopilot.models.statement import attached
 from btcopilot.metered import Metered, OverCap
 from btcopilot.models import (
     Author,
@@ -628,24 +629,53 @@ def scratch_session(diagram: Diagram, discussion: Discussion) -> Discussion:
 
 
 def spoken(statements) -> list[Statement]:
-    """The person's words among a cut's statements, each one coach turn. A
-    recording is read whole with the message that carried it, as the coach
-    read it in the chat, never line by line (R-1017, R-1018)."""
+    """The person's typed words among a cut's chat statements."""
     return [
         s
         for s in statements
         if s.discussion.coached
-        and (s.text or s.recording)
+        and s.text
         and s.speaker
         and s.speaker.type == SpeakerType.Subject
     ]
 
 
+def who(statement: Statement) -> str:
+    speaker = statement.speaker
+    return (speaker.name if speaker and speaker.name else None) or "Someone"
+
+
+def heard(lines: list[Statement]) -> str:
+    """A run of a recording's lines as the coach reads a recording: its
+    transcript, each turn under its speaker's name, as an attached file."""
+    session = lines[0].discussion
+    talk = [(who(s), s.text) for s in lines]
+    return attached(
+        session.title,
+        transcription.written(
+            talk, {name: name for name, _ in talk}, session.title, session.discussion_date
+        ),
+    )
+
+
 def replayed(statements) -> list[str]:
-    """What each coach turn of a replay is given: the person's words, and a
-    message that carried a recording with its transcript, as the coach read
-    it in the chat (R-1017, R-1018)."""
-    return [s.spoken if s.recording else s.text for s in spoken(statements)]
+    """What each coach turn of a replay is given: the person's typed words,
+    and the recording's lines that fall inside the cut, whole, as one turn at
+    the first of them, so a transcript is never read twice; a cut holding all
+    of a recording reads what the coach read in the chat (R-1017, R-1018)."""
+    out: list[str] = []
+    run: list[Statement] = []
+    for s in statements:
+        if run and (s.discussion.coached or s.discussion_id != run[0].discussion_id):
+            out.append(heard(run))
+            run = []
+        if not s.discussion.coached:
+            run.append(s)
+        elif spoken([s]):
+            out.append(s.text)
+    if run:
+        out.append(heard(run))
+    return out
 
 
 def spent(diagram_id: int) -> Decimal:

@@ -260,8 +260,7 @@ def cited(item: Item, turns: dict, statements: list) -> str | None:
         return None
     most = min(counts, key=lambda s: (-counts[s], s))
     line = next(s for s in statements if s.id == most)
-    who = (line.speaker.name if line.speaker else None) or "Someone"
-    return f"[line {line.id}] {who}: “{line.text or ''}”"
+    return f"[line {line.id}] {adapter.who(line)}: “{line.text or ''}”"
 
 
 def broken(answer: Answer, wanted: dict[int, list[str]]) -> dict[int, Broke]:

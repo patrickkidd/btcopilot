@@ -182,10 +182,9 @@ def _line(statement_id: int | None, places: dict[int, int]) -> dict | None:
     said = adapter.statement(statement_id)
     if said is None:
         return None
-    speaker = said.speaker
     return {
         "statement_id": said.id,
-        "who": (speaker.name if speaker and speaker.name else None) or "Someone",
+        "who": adapter.who(said),
         "text": said.text or "",
         "number": places.get(said.id),
     }

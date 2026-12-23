@@ -169,9 +169,7 @@ def sitting_name(discussion) -> str:
     return (discussion.title or "").strip() or "an untitled conversation"
 
 
-def who(statement) -> str:
-    speaker = statement.speaker
-    return (speaker.name if speaker and speaker.name else None) or "Someone"
+who = adapter.who
 
 
 def recorded(statement) -> bool:

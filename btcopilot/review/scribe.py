@@ -226,7 +226,7 @@ def write(coding, statement, said: str, chosen=None, model=None) -> dict:
             "role": "user",
             "content": given(coding.cut.diagram_id)
             + _earlier(coding, record)
-            + TURN.format(who=_who(statement), turn=statement.text or "", said=said)
+            + TURN.format(who=adapter.who(statement), turn=statement.text or "", said=said)
             + about,
         }
     ]
@@ -469,11 +469,6 @@ def made(deltas: list[dict]) -> list[dict]:
         if delta.get("item_id") is not None and one not in out:
             out.append(one)
     return out
-
-
-def _who(statement) -> str:
-    speaker = statement.speaker
-    return (speaker.name if speaker and speaker.name else None) or "someone"
 
 
 def given(case_id: int) -> str:

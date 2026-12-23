@@ -397,7 +397,7 @@ def reworded(reason: str, names) -> str:
 def transcript(cut: Cut) -> str:
     """The cut's lines as a model call reads them, each by its statement id."""
     return "\n".join(
-        f"[line {s.id}] {(s.speaker.name if s.speaker else None) or 'Someone'}: "
+        f"[line {s.id}] {adapter.who(s)}: "
         f"{s.text or ''}"
         for s in adapter.statements_between(
             cut.diagram_id, cut.start_statement_id, cut.end_statement_id
