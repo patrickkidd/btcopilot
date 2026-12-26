@@ -29,7 +29,9 @@ const item = (id: number, status: ItemStatus, kept?: number): BallotItem => ({
 const side = (label: string, coding: number): Side => ({
   label,
   names: ["ballot1"],
+  votes: [],
   opinion: { coding_id: coding, item: {} } as Opinion,
+  entries: [],
 });
 
 describe("seated", () => {
@@ -242,12 +244,12 @@ describe("who stands where at the meeting", () => {
     one.opinions.forEach((opinion, at) => (opinion.user_id = at + 1));
     return { ...one, coders: 3, not_coded: 1 };
   };
-  const vote = (user: number, name: string, choice: VoteChoice, coding?: number) => ({
+  const vote = (user: number, name: string, choice: VoteChoice, coding?: number, reason: string | null = null) => ({
     user_id: user,
     name,
     choice,
     value: coding === undefined ? null : { coding_id: coding },
-    reason: null,
+    reason,
   });
   const sideOf = (html: string, label: string) =>
     html.match(new RegExp(`<span class="slab">${label}</span><span class="swho">([^<]*)</span>`))?.[1] ?? null;
@@ -275,5 +277,49 @@ describe("who stands where at the meeting", () => {
     expect(sideOf(html, "left this event out")).toBeNull();
     expect(html.match(/coder2/g)).toHaveLength(1);
     expect(html).toMatch(/coder1, coder2<\/span>/);
+  });
+
+  /** Each row of a card, by what it is labelled with. */
+  const rows = (html: string) =>
+    new Map(html.split(/<div class="side[ "]/).slice(1).map((row) => [row.match(/class="slab">([^<]*)/)![1], row]));
+  const why = (name: string, reason: string) =>
+    `<div class="swhy"><span class="swho">${name}</span><span>${reason}</span></div>`;
+
+  // R-1019
+  it("shows a voter's reason under the option they chose, their name once, and no row for a voter without one", () => {
+    const { meeting } = room([argued()]);
+    meeting.tallies = new Map([[5, { review_item_id: 5, votes: [
+      vote(1, "coder0", VoteChoice.Opinion, 51, "He says <he> left"),
+      vote(2, "coder1", VoteChoice.Opinion, 51),
+    ] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    const left = [...rows(html)].find(([label]) => label.includes("left") && !label.includes("this"))![1];
+    expect(left).toContain(`<span class="swho">coder1</span>${why("coder0", "He says &lt;he&gt; left")}`);
+    expect(html.match(/swhy/g)).toHaveLength(1);
+    expect(html.match(/coder0/g)).toHaveLength(1);
+  });
+
+  // R-1019
+  it("shows a drop voter's reason under the left-out line", () => {
+    const { meeting } = room([argued()]);
+    meeting.tallies = new Map([[5, { review_item_id: 5, votes: [vote(1, "coder0", VoteChoice.Drop, undefined, "Not an event")] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    expect(rows(html).get("left this event out")).toContain(`<span class="swho"> + 1</span>${why("coder0", "Not an event")}`);
+    expect(html.match(/coder0/g)).toHaveLength(1);
+  });
+
+  // R-0252, R-0970
+  it("stands a vote under one option when the coder it is for wrote two entries in the item", () => {
+    const one = argued();
+    one.opinions.push({ ...one.opinions[1], item_id: 99, item: { ...one.opinions[1].item, title: "stayed away", description: "stayed away" } });
+    const { meeting } = room([one]);
+    const tapped = pairOpinions(toPairing({ ...one, opinions: one.opinions.map((entry) => ({ ...entry, box: `${entry.coding_id}`, same: `${entry.item_id}` })) }, new Map()));
+    expect(tapped).toHaveLength(2);
+    meeting.tallies = new Map([[5, { review_item_id: 5, votes: [vote(3, "coder2", VoteChoice.Opinion, 51)] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    expect(html.match(/data-coding=/g)).toHaveLength(2);
+    expect(html.match(/coder2/g)).toHaveLength(1);
+    expect(html.match(/coder1/g)).toHaveLength(1);
+    expect(html).toMatch(/left[^<]*\n[^<]*stayed away/);
   });
 });

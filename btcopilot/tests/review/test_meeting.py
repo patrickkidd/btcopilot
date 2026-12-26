@@ -177,7 +177,7 @@ def test_a_coder_cannot_ask_for_the_names(coder, test_user, test_user_2, cut):
 def test_the_tally_names_who_voted_which_way(
     patrick, coder, test_user, test_user_2, cut
 ):
-    # R-0252
+    # R-0252, R-1019
     coded(test_user, cut, {"people": [person(1, "Ann")], "events": [shift(10, 1, "a")]})
     coded(test_user_2, cut, {"people": [person(1, "Ann")], "events": []})
     open_vote(patrick, cut)
@@ -186,12 +186,16 @@ def test_the_tally_names_who_voted_which_way(
         for i in db.session.get(Cut, cut.id).items
         if i.status is ReviewStatus.Disputed and i.item_kind.value == "event"
     )
-    coder.put(f"/review/items/{item.id}/vote", json={"choice": "drop"})
+    coder.put(
+        f"/review/items/{item.id}/vote",
+        json={"choice": "drop", "reason": "Not an event"},
+    )
 
     tally = patrick.get(f"/review/tallies?cut_id={cut.id}").get_json()
     row = next(t for t in tally if t["review_item_id"] == item.id)
     assert row["counts"]["drop"] == 1
     assert row["votes"][0]["name"]
+    assert row["votes"][0]["reason"] == "Not an event"
 
 
 def test_ratify_waits_until_every_open_item_has_a_choice(

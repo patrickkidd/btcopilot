@@ -3599,7 +3599,7 @@ body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: c
   border: 1px solid transparent;
   border-radius: 10px;
 }
-.side .slab { color: var(--ink); }
+.side .slab { color: var(--ink); white-space: pre-line; }
 .side .swho { color: var(--faint); }
 /* A version is kept by tapping it, and the kept one lights the way a chosen
  * opinion lights on the ballot (R-0339). */
@@ -3613,6 +3613,10 @@ body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: c
  * under the names rather than squeezed in beside them (R-0338). */
 .side .quote, .side .frag { flex-basis: 100%; }
 .side .quote { margin: 2px 0 0; }
+/* Why a voter chose it, beside their name (R-1019). */
+.side .swhy { flex-basis: 100%; display: flex; align-items: baseline; gap: 8px; margin-top: 4px; font: 400 15px/1.45 var(--sans); color: var(--ink); }
+.swhy .swho { flex: none; min-width: 32px; font: 400 13px/1.4 var(--mono); }
+.swhy > :last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .collapsed {
   cursor: pointer;
