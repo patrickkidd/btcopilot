@@ -14,9 +14,7 @@ import {
   group,
   names,
   quote,
-  telling,
   when,
-  words,
 } from "./ballot";
 import { conceptLinks, conceptsOf } from "./concepts";
 import { closeX, esc, el, type Title } from "./dom";
@@ -30,7 +28,6 @@ import {
   drawVersion,
   isStructure,
   structureName,
-  versionWords,
 } from "./structure";
 import { toast } from "./toast";
 import {
@@ -79,7 +76,10 @@ export function choiceOf(item: Pick<BallotItem, "status">): Decision | null {
 export interface Side {
   label: string;
   names: string[];
+  votes: CastVote[];
+  /** What a tap keeps, and every entry its coder wrote for the item. */
   opinion: Opinion;
+  entries: Opinion[];
 }
 
 /** The seats the list keeps. A choice never moves an item: it stays where the
@@ -102,7 +102,7 @@ export function markOf(
   const kept = sides.find(
     (one) => one.opinion.coding_id === item.kept_coding_id,
   );
-  return kept?.label ?? "agreed";
+  return kept?.label.replaceAll("\n", " and ") ?? "agreed";
 }
 
 /** The order the list is read in: the most split first, or the day each event
@@ -136,6 +136,24 @@ function travel(scroller: HTMLElement, to: number, ms: number): void {
 const dots = (filled: number, empty: number): string =>
   `<i class="vt on"></i>`.repeat(Math.max(filled, 0)) +
   `<i class="vt"></i>`.repeat(Math.max(empty, 0));
+
+/** Who is behind a choice, each named once: the ones who gave no reason in one
+ * list, then a row for each who did, the name beside the words (R-1019). */
+const behind = (names: string[], votes: CastVote[], silent = ""): string => {
+  const said = votes.filter((vote) => vote.reason);
+  const rest = names.filter((name) => !said.some((vote) => vote.name === name));
+  const list = esc(rest.join(", ")) + silent;
+  return (
+    (list ? `<span class="swho">${list}</span>` : "") +
+    said
+      .map(
+        (vote) =>
+          `<div class="swhy"><span class="swho">${esc(vote.name)}</span>` +
+          `<span>${esc(vote.reason!)}</span></div>`,
+      )
+      .join("")
+  );
+};
 
 export class Meeting {
   private cut: Cut | null = null;
@@ -451,10 +469,10 @@ export class Meeting {
           }" data-coding="${one.opinion.coding_id}">` +
           `<span class="sdots">${dots(one.names.length, 0)}</span>` +
           `<span class="slab">${esc(one.label)}</span>` +
-          `<span class="swho">${esc(one.names.join(", "))}</span>` +
+          behind(one.names, one.votes) +
           (structure
             ? `<div class="frag">` +
-              drawVersion(this.records, item.item_kind, one.opinion) +
+              one.entries.map((entry) => drawVersion(this.records, item.item_kind, entry)).join("") +
               `</div>`
             : "") +
           `</div>`,
@@ -465,8 +483,12 @@ export class Meeting {
       out.names.length || out.silent
         ? `<div class="side"><span class="sdots">${dots(out.names.length, out.silent)}</span>` +
           `<span class="slab">left this ${structure ? "out" : "event out"}</span>` +
-          `<span class="swho">${esc(out.names.join(", "))}` +
-          `${out.silent ? `${out.names.length ? " + " : "= "}${out.silent}` : ""}</span></div>`
+          behind(
+            out.names,
+            out.votes,
+            out.silent ? `${out.names.length ? " + " : "= "}${out.silent}` : "",
+          ) +
+          `</div>`
         : "";
     const line = item.line ? quote(item.line) : "";
     return (
@@ -499,31 +521,23 @@ export class Meeting {
    * beside a reading is how many people it is, not how many opinions (R-0252,
    * R-0274). */
   private sides(item: BallotItem): Side[] {
-    const fields = telling(item.opinions, item.item_kind);
-    const said = (opinion: Opinion) =>
-      (isStructure(item.item_kind)
-        ? versionWords(
-            this.records.get(opinion.coding_id ?? -1),
-            opinion.item,
-            fields,
-          )
-        : words(opinion, fields)) || "as written";
     const votes = this.votes(item);
     // A vote is a coder's last word: whoever voted counts on the side they
     // voted for, not on the one they first wrote.
     const voters = new Set(votes.map((vote) => vote.user_id));
     return group(item, this.records)
       .map((one) => {
-        const wrote = item.opinions
-          .filter((opinion) => said(opinion) === one.label && !voters.has(opinion.user_id!))
+        const wrote = one.opinions
+          .filter((opinion) => !voters.has(opinion.user_id!))
           .map((opinion) => opinion.coder!);
-        const voted = votes
-          .filter((vote) => this.votedFor(vote, one.opinion))
-          .map((vote) => vote.name);
+        const voted = votes.filter((vote) => this.votedFor(vote, one.opinions));
+        const [opinion] = one.opinions;
         return {
           label: one.label,
-          names: [...new Set([...wrote, ...voted])],
-          opinion: one.opinion,
+          names: [...new Set([...wrote, ...voted.map((vote) => vote.name)])],
+          votes: voted,
+          opinion,
+          entries: one.opinions.filter((entry) => entry.coding_id === opinion.coding_id),
         };
       })
       // A reading everybody who wrote it has since voted away from is not a
@@ -540,19 +554,21 @@ export class Meeting {
   /** Who stands behind leaving the item out: every coder who voted drop, by
    * name, and the coders who left it out and have not voted, as a count; a
    * coder who left it out and voted for an opinion is on that side (R-0252). */
-  private leftOut(item: BallotItem): { names: string[]; silent: number } {
+  private leftOut(item: BallotItem): { names: string[]; silent: number; votes: CastVote[] } {
     const votes = this.votes(item);
+    const dropped = votes.filter((vote) => vote.choice === VoteChoice.Drop);
     const wrote = new Set(item.opinions.map((one) => one.user_id));
     return {
-      names: votes.filter((vote) => vote.choice === VoteChoice.Drop).map((vote) => vote.name),
+      names: dropped.map((vote) => vote.name),
+      votes: dropped,
       silent: item.not_coded - votes.filter((vote) => !wrote.has(vote.user_id)).length,
     };
   }
 
-  private votedFor(vote: CastVote, opinion: Opinion): boolean {
+  private votedFor(vote: CastVote, opinions: Opinion[]): boolean {
     return (
       vote.choice === VoteChoice.Opinion &&
-      vote.value?.coding_id === opinion.coding_id
+      opinions.some((one) => one.coding_id === vote.value?.coding_id)
     );
   }
 

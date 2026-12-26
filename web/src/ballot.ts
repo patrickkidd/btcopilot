@@ -270,28 +270,37 @@ export function telling(
   return isStructure(kind) ? all : REST;
 }
 
-/** Opinions worded the same way are one opinion with a count beside it: the ballot
- * is about the readings, not about how many people are in the room. */
+/** The coders' versions that read the same are one: the meeting is about the
+ * readings, not about how many people are in the room. */
 export interface Grouped {
+  /** One line per entry that says something of its own. */
   label: string;
-  coders: number;
-  opinion: Opinion;
+  /** Every entry behind it, the first coder's first. */
+  opinions: Opinion[];
 }
 
+/** A coder's several entries in one item are that coder's one version, as they
+ * are one option on the ballot (R-0965, R-0970), and versions of two ballot
+ * options are never one, so every coding is in exactly one group. */
 export function group(
   item: BallotItem,
   records?: Map<number, CodingRecord>,
 ): Grouped[] {
   const fields = telling(item.opinions, item.item_kind);
+  const said = (opinion: Opinion) =>
+    (isStructure(item.item_kind)
+      ? versionWords(records?.get(opinion.coding_id ?? -1), opinion.item, fields)
+      : words(opinion, fields)) || "as written";
+  const byCoder = new Map<number, Opinion[]>();
+  for (const opinion of item.opinions)
+    byCoder.set(opinion.coding_id!, [...(byCoder.get(opinion.coding_id!) ?? []), opinion]);
   const found = new Map<string, Grouped>();
-  for (const opinion of item.opinions) {
-    const label =
-      (isStructure(item.item_kind)
-        ? versionWords(records?.get(opinion.coding_id ?? -1), opinion.item, fields)
-        : words(opinion, fields)) || "as written";
-    const already = found.get(label);
-    if (already) already.coders += 1;
-    else found.set(label, { label, coders: 1, opinion });
+  for (const opinions of byCoder.values()) {
+    const label = [...new Set(opinions.map(said))].join("\n");
+    const key = `${opinions[0].box}:${label}`;
+    const already = found.get(key);
+    if (already) already.opinions.push(...opinions);
+    else found.set(key, { label, opinions });
   }
   return [...found.values()];
 }
