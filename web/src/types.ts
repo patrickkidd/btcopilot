@@ -134,6 +134,8 @@ export interface TimelineEvent {
   endDateTime: string | null;
   dateCertainty: string | null;
   datePrecision: string | null;
+  /** The person's own words about when, verbatim; null when nothing was said (R-0957). */
+  dateEvidence?: string | null;
   kind: string | null;
   /** The few words a noted event or a shift is shown by (R-0681). */
   title: string | null;
@@ -362,6 +364,9 @@ export enum StatementKind {
 export interface Attached {
   attachment_name: string | null;
   attachment_text: string | null;
+  /** The session a sent recording's turns are kept in; null on every other
+   * message (R-1017). */
+  recording_session_id: number | null;
 }
 
 export interface Statement extends Attached {
@@ -534,13 +539,6 @@ export interface Utterance {
 export interface Voice {
   label: string;
   said: string;
-}
-
-/** Who a voice turns out to be. The clinician's lines become the coach's side
- * of the thread; the client's become the reader's. */
-export enum VoiceRole {
-  Clinician = "expert",
-  Client = "subject",
 }
 
 /** A session is a chat with the coach, a recording read in, or a note the
@@ -896,6 +894,8 @@ export interface CodingTurn {
   /** The client's turn, drawn as the user's bubble; otherwise the coach's. */
   client: boolean;
   text: string;
+  /** A turn of talk in a recording, drawn under its speaker's name (R-1018). */
+  recorded: boolean;
   /** What the coder typed about this turn, each with what the scribe wrote
    * from those words, oldest first. */
   said: Said[];
@@ -913,6 +913,9 @@ export interface Agreed {
 export interface CodingThread {
   coding_id: number;
   cut_id: number;
+  /** The cut's first line, where the thread opens before anything is coded;
+   * the lines above it are there to scroll up to. */
+  start_statement_id: number;
   diagram_id: number;
   done_at: string | null;
   meeting_date: string | null;
@@ -997,6 +1000,35 @@ export interface Cut {
     first_pass?: Agreement | null;
     ratified?: Agreement | null;
   } | null;
+  /** Where the ballot's pairings stand: built by a model call, looked over by
+   * Patrick, then opened (R-0961, R-0963). */
+  ballot: BallotState;
+  /** The last opening of the vote failed; cleared when it is asked for again. */
+  vote_open_failed: boolean;
+  pairing_agent: { model: string; prompt: string } | null;
+}
+
+export enum BallotState {
+  None = "none",
+  Building = "building",
+  Built = "built",
+  Failed = "failed",
+  Opening = "opening",
+  Open = "open",
+}
+
+/** How sure the pairing call was that a pairing's entries are one thing said;
+ * Patrick looks at the unsure ones first (R-0963). */
+export enum Confidence {
+  Unsure = "unsure",
+  Likely = "likely",
+  Sure = "sure",
+}
+
+/** One coder's entry in a pairing, which is what a join or a split moves. */
+export interface Entry {
+  coding_id: number;
+  item_id: number | string;
 }
 
 export enum CoderState {
@@ -1070,6 +1102,17 @@ export interface TranscriptLine {
   statement_id: number;
   who: string;
   text: string;
+  /** Its place among the cut's own lines, from 1, or null outside the cut;
+   * the cut's statement ids skip (R-0974). */
+  number: number | null;
+}
+
+/** A cut's conversation behind the (i) on the ballot: only what the person and the coach said, never anything a
+ * coder wrote (R-0977). */
+export interface CutLines {
+  /** How many lines the cut holds, which a line's number is out of. */
+  count: number;
+  lines: { id: number; number: number; who: string; client: boolean; text: string }[];
 }
 
 /** One coder's reading of one item, without their name (R-0252). */
@@ -1083,10 +1126,16 @@ export interface Opinion {
   line?: TranscriptLine | null;
   /** The person this opinion is about, named on the record it was written on. */
   person_name?: string | null;
+  /** The names of its relationship targets in that coder's copy. */
+  toward_names?: string[];
   /** Who wrote this opinion, which appears at the meeting and nowhere before it
    * (R-0252). */
   coder?: string;
   user_id?: number;
+  /** The letter of the box this opinion is drawn in, in screen order. */
+  box?: string;
+  /** Equal strings read the same on screen, which a box's twins share. */
+  same?: string;
   item: Record<string, unknown>;
 }
 
@@ -1125,6 +1174,8 @@ export interface BallotItem {
   /** The first version's transcript line, which an event shows for the whole
    * item. A person or a bond shows one line per version instead. */
   line: TranscriptLine | null;
+  /** How many lines the cut holds (R-0974). */
+  lines: number;
   /** The matcher could not tell which person of another coding this is, so the
    * room decides who is who before anything else about them (R-0326). */
   ambiguous?: boolean;
@@ -1133,6 +1184,22 @@ export interface BallotItem {
   /** Which coding's version the room kept, so the kept row lights again on
    * every reading of a decided item (R-0339). */
   kept_coding_id?: number | null;
+  /** Patrick's alone, before the vote opens (R-0961). */
+  pairing_reason?: string | null;
+  pairing_confidence?: Confidence | null;
+  /** The left-out box's letter, after the opinions' last, or null when nobody
+   * left the item out. */
+  left_out_box?: string | null;
+  /** The open vote's two sentences on the choices, each box written {A};
+   * null on an agreed item. */
+  choices_description?: string | null;
+}
+
+/** What a join or a split answers: the pairings it changed and the ones it
+ * emptied. */
+export interface Repaired {
+  items: BallotItem[];
+  deleted: number[];
 }
 
 export enum PickChoice {

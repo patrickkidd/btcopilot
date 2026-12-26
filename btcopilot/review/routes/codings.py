@@ -11,8 +11,10 @@ from btcopilot.review.routes import (
     cut_or_404,
     day,
     my_coding,
+    recorded,
     sees_others,
     session_name,
+    who,
 )
 
 
@@ -108,8 +110,9 @@ def _previous_coding(user, case_diagram_id: int, cut_id: int) -> Coding | None:
 @bp.route("/codings/<int:coding_id>/thread")
 def coding_thread(coding_id: int):
     """The conversation this coding is of: every turn from the thread's first
-    up to the cut, what this coder has already written from each, and the two
-    lines across the thread — the last ratified cut and this one (R-0267)."""
+    up to the cut as stored, the same for every coder (R-0978), what this coder
+    has already written from each, and the two lines across the thread — the
+    last ratified cut and this one (R-0267)."""
     coding = _mine_or_404(coding_id)
     cut = coding.cut
     orders = adapter.statement_order(cut.diagram_id)
@@ -122,17 +125,12 @@ def coding_thread(coding_id: int):
     agreed_order = orders[agreed.end_statement_id] if agreed else None
     data = adapter.record_of(adapter.diagram_of(coding.diagram_id))
     said = _said_by_turn(coding.id, coding.diagram_id, data)
-    # a line the coder wrote from, or one a cut ends on, stays even when it
-    # was sent again after a failed turn
-    kept = {s.id for s in adapter.heard(lines)} | said.keys() | {cut.end_statement_id}
-    if agreed:
-        kept.add(agreed.end_statement_id)
-    turns = [s for s in lines if s.id in kept]
 
     return jsonify(
         {
             "coding_id": coding.id,
             "cut_id": cut.id,
+            "start_statement_id": cut.start_statement_id,
             "diagram_id": coding.diagram_id,
             "done_at": coding.done_at.isoformat() if coding.done_at else None,
             "meeting_date": (
@@ -153,14 +151,15 @@ def coding_thread(coding_id: int):
                 {
                     "id": turn.id,
                     "order": orders[turn.id],
-                    "who": _who(turn),
+                    "who": who(turn),
                     "client": _client(turn),
+                    "recorded": recorded(turn),
                     "text": turn.text or "",
                     "said": said.get(turn.id, []),
                     "above": agreed_order is not None
                     and orders[turn.id] <= agreed_order,
                 }
-                for turn in turns
+                for turn in lines
             ],
         }
     )
@@ -237,11 +236,6 @@ def _said_by_turn(
     for statement_id, said in scribe.statements(coding_id, diagram_id, data):
         by_turn.setdefault(statement_id, []).append(said)
     return by_turn
-
-
-def _who(statement) -> str:
-    speaker = statement.speaker
-    return (speaker.name if speaker and speaker.name else None) or "Someone"
 
 
 def _client(statement) -> bool:

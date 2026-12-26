@@ -6,10 +6,10 @@ means the review can be read, moved or replaced without hunting for the places
 it reached into the app.
 """
 
+import contextlib
 import datetime
 import re
 import uuid
-from collections import Counter
 from decimal import Decimal
 
 from sqlalchemy import func
@@ -17,11 +17,13 @@ from sqlalchemy import func
 import btcopilot
 from btcopilot import diagramjson
 from btcopilot.extensions import db
-from btcopilot import observer, proactive, profile, prompts, push, record, turnstore
-from btcopilot.record import Invalid
+from btcopilot import observer, proactive, profile, prompts, push, record, transcription, turnstore
+from btcopilot import turnlog
+from btcopilot.record import Invalid, no_person
 from btcopilot.coachmodel import COACH_EFFORT, CoachModel, model_for
 from btcopilot.coachturn import CoachTurn
 from btcopilot.discussions import utc_iso
+from btcopilot.models.statement import attached
 from btcopilot.metered import Metered, OverCap
 from btcopilot.models import (
     Author,
@@ -33,7 +35,6 @@ from btcopilot.models import (
     Speaker,
     SpeakerType,
     Statement,
-    TurnEvent,
 )
 from btcopilot.recordtext import date_text, render, version_line
 from btcopilot.toolnames import toolcall
@@ -124,10 +125,32 @@ __all__ = [
     "sitting",
     "utc_iso",
     "thread",
-    "heard",
     "report_schema",
     "statement_order",
 ]
+
+# How long a job's hold lasts without a beat from its worker.
+JOB_HOLD = turnlog.RUNNING_TTL
+
+
+def job_holder(key: str) -> str | None:
+    """The job holding this name, while its worker is alive."""
+    return turnlog.holder(key)
+
+
+def seize_job(key: str, job: str) -> bool:
+    return turnlog.seize(key, job, JOB_HOLD)
+
+
+@contextlib.contextmanager
+def job_held(key: str, job: str):
+    """The name stays held for the job while its worker runs it, and is let go
+    after, so a hold that ran out is a job whose worker is gone."""
+    try:
+        with turnlog.beating(lambda: turnlog.prolong(key, job, JOB_HOLD), key):
+            yield
+    finally:
+        turnlog.let_go(key, job)
 
 
 def meanings() -> dict:
@@ -155,6 +178,11 @@ def deltas_by_turn(diagram_id: int, turn_ids: set[str]) -> dict[str, list[dict]]
     ):
         by_turn.setdefault(change.turn_id, []).extend(change.deltas or [])
     return by_turn
+
+
+def prompt_text(name: str, **inputs) -> str:
+    """A review prompt by name, private over open source like every prompt."""
+    return prompts.files().text(name, **inputs)
 
 
 def scribe_prompt(record_text: str) -> str:
@@ -313,6 +341,26 @@ def coding_diagram(
     return diagram
 
 
+def ground_truth(case: Diagram, user) -> Diagram:
+    """The diagram the coding meeting writes into for this original diagram,
+    one for every cut taken from it, made by the first meeting that needs it
+    and owned as a coding copy is [Oracle: R-0986]."""
+    if case.ground_truth_diagram_id is not None:
+        return diagram_of(case.ground_truth_diagram_id)
+    made = coding_diagram(user, f"ground truth of {case.name or case.id}")
+    case.ground_truth_diagram_id = made.id
+    db.session.flush()
+    return made
+
+
+def next_id(diagram: Diagram) -> int:
+    return record.next_id(diagram.get_diagram_data())
+
+
+def change(change_id: int) -> Change:
+    return db.session.get(Change, change_id)
+
+
 #: What a coding copy holds of the case before anything is coded: the person
 #: the case belongs to and their birth, which every user gives first (R-0940).
 GIVEN_PERSON = ("name", "last_name", "gender", "primary")
@@ -408,71 +456,30 @@ def commit(diagram_id: int, deltas: list[dict], user_id: int, turn_id: str) -> C
 
 def thread(diagram_id: int) -> list[Statement]:
     """Every sitting's lines on one family as the chat app shows them: the
-    sittings in the order they started, each one's lines in their order."""
+    sittings in the order they started, each one's lines in their order. A
+    recording's lines come straight after the message that carried it, before
+    anything stored later, such as the coach's reply (R-1017, R-1018)."""
     found = (
-        Statement.query.join(Discussion)
+        Statement.query.join(Statement.discussion)
         .filter(Discussion.diagram_id == diagram_id)
         .all()
     )
+    chat = [s for s in found if s.discussion.coached]
+    recorded: dict[int, list[Statement]] = {}
+    for s in sorted(found, key=lambda s: (s.order or 0, s.id)):
+        if not s.discussion.coached:
+            recorded.setdefault(s.discussion.sent_in_statement_id, []).append(s)
     started: dict[int, datetime.datetime] = {}
-    for s in found:
+    for s in chat:
         was = started.get(s.discussion_id)
         started[s.discussion_id] = (
             s.created_at if was is None else min(was, s.created_at)
         )
-    return sorted(
-        found,
+    ordered = sorted(
+        chat,
         key=lambda s: (started[s.discussion_id], s.discussion_id, s.order or 0, s.id),
     )
-
-
-def heard(lines: list[Statement]) -> list[Statement]:
-    """Lines less the person's words whose turn failed with no reply and that
-    they sent again word for word later on: those never became part of the
-    conversation. A repeat the coach answered stays."""
-    sharing = Counter(s.turn_id for s in lines if s.turn_id)
-    failed = _failed(set(sharing))
-    return [
-        s
-        for at, s in enumerate(lines)
-        if not (
-            s.turn_id
-            and sharing[s.turn_id] == 1
-            and s.turn_id in failed
-            and any(
-                later.speaker_id == s.speaker_id
-                and (later.text or "").strip() == (s.text or "").strip()
-                for later in lines[at + 1 :]
-            )
-        )
-    ]
-
-
-def _failed(turn_ids: set[str]) -> set[str]:
-    """The turns whose last ending event is a failure, read from the kinds of
-    their ending events alone in one query."""
-    if not turn_ids:
-        return set()
-    last = (
-        db.session.query(TurnEvent.turn_id, func.max(TurnEvent.seq).label("seq"))
-        .filter(
-            TurnEvent.turn_id.in_(turn_ids),
-            TurnEvent.kind.in_(
-                (TurnEventKind.Done.value, TurnEventKind.Failed.value)
-            ),
-        )
-        .group_by(TurnEvent.turn_id)
-        .subquery()
-    )
-    return {
-        turn_id
-        for (turn_id,) in db.session.query(TurnEvent.turn_id)
-        .join(
-            last,
-            (TurnEvent.turn_id == last.c.turn_id) & (TurnEvent.seq == last.c.seq),
-        )
-        .filter(TurnEvent.kind == TurnEventKind.Failed.value)
-    }
+    return [line for s in ordered for line in (s, *recorded.get(s.id, []))]
 
 
 def sitting(discussion_id: int) -> list[Statement]:
@@ -541,9 +548,8 @@ def replay_into(
     a failing one."""
     if copy is None:
         copy = scratch_session(diagram, discussion)
-    said = [s.text for s in spoken(statements)]
     replies = [] if replies is None else replies
-    for text in said:
+    for text in replayed(statements):
         turn = CoachTurn(
             copy,
             text,
@@ -623,12 +629,53 @@ def scratch_session(diagram: Diagram, discussion: Discussion) -> Discussion:
 
 
 def spoken(statements) -> list[Statement]:
-    """The person's words among a cut's statements, each one coach turn."""
+    """The person's typed words among a cut's chat statements."""
     return [
         s
         for s in statements
-        if s.text and s.speaker and s.speaker.type == SpeakerType.Subject
+        if s.discussion.coached
+        and s.text
+        and s.speaker
+        and s.speaker.type == SpeakerType.Subject
     ]
+
+
+def who(statement: Statement) -> str:
+    speaker = statement.speaker
+    return (speaker.name if speaker and speaker.name else None) or "Someone"
+
+
+def heard(lines: list[Statement]) -> str:
+    """A run of a recording's lines as the coach reads a recording: its
+    transcript, each turn under its speaker's name, as an attached file."""
+    session = lines[0].discussion
+    talk = [(who(s), s.text) for s in lines]
+    return attached(
+        session.title,
+        transcription.written(
+            talk, {name: name for name, _ in talk}, session.title, session.discussion_date
+        ),
+    )
+
+
+def replayed(statements) -> list[str]:
+    """What each coach turn of a replay is given: the person's typed words,
+    and the recording's lines that fall inside the cut, whole, as one turn at
+    the first of them, so a transcript is never read twice; a cut holding all
+    of a recording reads what the coach read in the chat (R-1017, R-1018)."""
+    out: list[str] = []
+    run: list[Statement] = []
+    for s in statements:
+        if run and (s.discussion.coached or s.discussion_id != run[0].discussion_id):
+            out.append(heard(run))
+            run = []
+        if not s.discussion.coached:
+            run.append(s)
+        elif spoken([s]):
+            out.append(s.text)
+    if run:
+        out.append(heard(run))
+    return out
 
 
 def spent(diagram_id: int) -> Decimal:

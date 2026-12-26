@@ -163,7 +163,7 @@ button { font-family: inherit; }
   color: var(--data);
   font: inherit;
 }
-:root[data-access="admin-view"] :is(#inbar .field, #send, .fs-act, .rmore, .fs-note, .fs-upload, .iacts, .det .foot) {
+:root[data-access="admin-view"] :is(#inbar .field, #send, .fs-act, .rmore, .fs-note, .iacts, .det .foot, #cap-play, #cap-chip, .cf-go[data-act="refresh"], .cf-can) {
   display: none;
 }
 
@@ -249,7 +249,8 @@ button { font-family: inherit; }
 .pl-btn svg { display: block; }
 /* the about page: words, at the height they need, clear of its close button on
    the right and of its book, which stands in the bottom corner, below */
-.ss.about { padding: 4px 52px calc(44px + var(--corner)) 16px; box-sizing: border-box; }
+:root { --ab-side: 16px; }
+.ss.about { padding: 4px 52px calc(44px + var(--corner)) var(--ab-side); box-sizing: border-box; }
 /* The about page: a card over the chat, from the top of the
    picture down, on ground of its own (R-0230), so opening one resizes nothing
    and the bubbles stay where they are under it (R-0460). */
@@ -273,6 +274,8 @@ button { font-family: inherit; }
 .ab-list li.on .ab-what { color: var(--data); font-weight: 500; }
 .ab-dot.on { filter: drop-shadow(0 0 1.5px var(--move)) drop-shadow(0 0 1px var(--move)); }
 .ab-yr { flex: none; width: 44px; color: var(--data); }
+/* each row's event mark, the drawing's own, in one column left of the year (R-0955) */
+.ss.about svg.ab-mark { position: static; flex: none; align-self: flex-start; margin-top: 1px; width: 16px; height: 16px; overflow: visible; }
 .ab-what { color: var(--ink); }
 /* the cluster's drawing: dots by date, a line at each event they cluster around, the years at the ends */
 .ss.about svg.ab-draw { position: static; width: 100%; height: auto; margin: 4px 0 2px; overflow: visible; }
@@ -863,7 +866,7 @@ button { font-family: inherit; }
    thin outline in its own colour and nothing filled in, 26 tall in the middle
    of the 44 band. What answers the thumb is the whole band, the way the chat
    chip already grows its own target. */
-.caption .tok {
+.caption .tok, .tok.mark {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -979,8 +982,13 @@ button { font-family: inherit; }
 }
 /* The same three dots after a word on a button that is working. */
 .dots3::after { margin-left: 8px; margin-right: 24px; }
-/* who is speaking, on the coach's side (approved play-by-play) */
-.bub .who {
+@media (prefers-reduced-motion: reduce) {
+  .dots3::after { animation: none; }
+}
+/* who is speaking, on the coach's side (approved play-by-play), and over each
+   turn of a recording, on its bubble's side (R-1017, R-1018) */
+.bub .who,
+.spk {
   font: 500 13px/1.2 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -1298,6 +1306,17 @@ button { font-family: inherit; }
 .field > .attached[hidden] { display: none; }
 .field > .attached .chip { max-width: calc(100% - 44px); cursor: default; }
 .field > .attached .cardx { position: static; flex: none; }
+/* a recording in the box: where it has got, as values beside its name */
+.field > .attached { flex-wrap: wrap; gap: 4px 8px; }
+.field > .attached .chip:disabled { opacity: 1; }
+.att-v { font: 400 12px/1.35 var(--mono); color: var(--faint); white-space: nowrap; }
+.att-act { min-height: 44px; padding: 0 4px; background: none; border: none; font: 500 15px var(--sans); color: var(--data); cursor: pointer; }
+.ap-rows { margin: 0 -16px 8px; }
+.ap-rows .sn-row { width: 100%; border-left: none; border-right: none; border-bottom: none; background: none; color: inherit; font: inherit; text-align: left; }
+/* recording in the app: the running time, and why it stopped early */
+.rc-time { margin: 4px 0 12px; font: 500 40px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.rc-vals { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.rc-v { font: 400 15px/1.35 var(--mono); color: var(--ink); }
 /* The paperclip sits inside the message box at its left edge, so the
    sessions button stays beside the box (R-0090); its 44px target spills over
    the box's hairline rather than making the box taller than 44px. */
@@ -1316,6 +1335,11 @@ button { font-family: inherit; }
 #chat-screen.dropping .chat { outline: 2px dashed var(--data); outline-offset: -6px; }
 .fs-sheet.fl { max-height: min(85%, 85dvh); }
 .fs-sheet.fl .cf-t { padding-right: 44px; overflow-wrap: anywhere; }
+.spk { max-width: 82%; margin: 0 4px -6px; overflow-wrap: anywhere; }
+.spk.coach { align-self: flex-start; }
+.spk.user { align-self: flex-end; text-align: right; }
+/* a sent recording's thread fills the drawer's width, as the chat fills the screen */
+.fs-sheet.fl .rc-thread { flex: 1 1 auto; margin: 0 -20px calc(-20px - env(safe-area-inset-bottom)); padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
 .fl-text { min-height: 0; overflow-y: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; font: 400 15px/1.45 var(--sans); color: var(--ink); }
 .chip.merge .nm { display: block; font-weight: 500; }
 .chip.merge .facts { color: var(--faint); }
@@ -1893,6 +1917,8 @@ button { font-family: inherit; }
 /* the close button stands beside the search field, just under the grabber */
 .fs-sheet > .cardx { top: 22px; }
 .fs-sheet > .cardx + .fs-search { padding-right: 52px; }
+/* a drawer's plain title in place of the search field, beside its close button */
+.rv-head { flex: none; padding: 0 52px 0 16px; border-bottom: 1px solid var(--line); }
 .fs-search input {
   width: 100%;
   height: 44px;
@@ -2415,12 +2441,37 @@ button { font-family: inherit; }
 .sn-alt { display: inline-block; min-height: 44px; margin-top: -4px; padding: 4px 8px 0 0; border: none; background: none; color: var(--data); font: inherit; text-align: left; vertical-align: top; cursor: pointer; }
 .sn-row:has(.sn-alt) { padding-bottom: 0; }
 /* the people to say which one you are, in the import's sheet */
-.fdc-who { max-height: 40dvh; overflow-y: auto; margin: 0 -16px 8px; }
-.fdc-who .sn-row { width: 100%; border-left: none; border-right: none; border-bottom: none; background: none; color: inherit; font: inherit; text-align: left; }
-.fdc-find { padding: 0 0 10px; }
+.fdc-who, .rv-who { max-height: 40dvh; overflow-y: auto; margin: 0 -16px 8px; }
+.fdc-who .sn-row, .rv-who .sn-row { width: 100%; border-left: none; border-right: none; border-bottom: none; background: none; color: inherit; font: inherit; text-align: left; }
+.fdc-find, .rv-find, .rv-in { padding: 0 0 10px; }
+.rv-who { touch-action: pan-y; overscroll-behavior: contain; }
+.fs-sheet.rv > .cardx { top: 2px; }
+.rv-who .sn-t { flex: 1; min-width: 0; }
+.rv-who .sn-s { flex: none; }
+.cf-go:disabled, .fs-new:disabled { opacity: 0.4; cursor: default; }
+/* who each speaker of a recording is: the speaker and their first words above
+   the block, the person a value in a field inside it */
+.rv-voice { padding: 10px 16px 0; }
+.rv-said {
+  padding: 0 4px 6px;
+  font: 400 13px/1.3 var(--mono);
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rv-lab { font: 600 13px/1.3 var(--sans); color: var(--ink); }
+.rv-box { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.rv-field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.rv-pick { flex: 1; min-width: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-pick.rv-none { color: var(--faint); }
+.rv-pick:focus-visible { border-color: var(--data); }
+.rv-sugg { font: 500 13px/1 var(--mono); color: var(--ask-text); }
+.rv-because { padding: 2px 4px 4px; font: 400 15px/1.35 var(--sans); color: var(--faint); }
+.rv-because q { color: var(--ink); }
 .fdc-cost { color: var(--faint); font-size: 13px; }
 .sn-stack .dropping { outline: 2px dashed var(--data); outline-offset: -6px; }
-.sn-srch input {
+.sn-srch input, .rv-pick {
   width: 100%;
   height: 44px;
   padding: 0 16px;
@@ -3124,6 +3175,7 @@ button.qwhen:active { background: var(--tint); border-radius: 8px; }
 .tkcard .r1, .tkcard .r2 { white-space: normal; }
 .tkcard.waiting { opacity: 0.45; }
 .tkcard .addbtn { margin-top: 8px; }
+#agenda-body .addbtn { display: block; width: calc(100% - 32px); margin: 14px 16px; }
 .plrow .r1, .plrow .r2 { white-space: normal; }
 .tkdone { border-bottom: none; background: none; }
 .plrow.done { opacity: 0.5; }
@@ -3309,8 +3361,118 @@ button.qwhen:active { background: var(--tint); border-radius: 8px; }
 .tl .d-ok { fill: var(--data); }
 .tl .d-no { fill: var(--ask); }
 .tl .d-on { fill: var(--move); }
+/* How sure a pairing is, one colour per state wherever it shows: its dot, its
+ * chip on the card and in the join list, the strip's "N unsure" badge (R-0972).
+ * The dot on screen keeps its state's fill inside the green ring of "now". */
+.c-unsure { --mark: var(--ask); --mark-text: var(--ask-text); }
+.c-likely { --mark: var(--faint); --mark-text: var(--faint); }
+.c-sure { --mark: var(--data); --mark-text: var(--data); }
+.tl .mark { fill: var(--mark); }
+.tl .mark.d-on { fill: var(--mark); stroke: var(--move); stroke-width: 2.5; }
+.tok.mark { color: var(--mark-text); border-color: var(--mark); }
+span.tok.mark { cursor: inherit; }
+.pv-ask { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pv-why .pv-label { padding-top: 0; }
+.pv-row .rsub { display: flex; align-items: center; gap: 8px; }
 .tl .d-n { font: 400 12px var(--mono); fill: var(--ask-text); }
 .bl-sheet { height: round(down, 88%, 1px); }
+.bl-sheet.pv-split { height: auto; }
+.pv-split .cf-t, .pv-split .pv-label { padding: 0 16px; }
+/* The vote by pairing: each opinion is one coder's whole set of entries for a
+ * thing said, read top to bottom, position carrying the meaning (R-0965, R-0966).
+ * Only a value the opinions part ways on takes the accent; a shared one is quiet. */
+.caption.pv-wrap { flex-wrap: wrap; height: auto; min-height: 44px; overflow-x: visible; padding-block: 8px; row-gap: 6px; }
+:root { --pv-bar-h: 61px; }
+.pv-bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: calc(var(--pv-bar-h) + env(safe-area-inset-bottom)); padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--panel); }
+/* On the pairing check and the vote the home-screen card stands above the
+   bar, never over its buttons. */
+body:has(#ballot-screen:not([hidden])) .hs-scrim { padding-bottom: calc(16px + var(--pv-bar-h) + env(safe-area-inset-bottom)); }
+/* before the vote opens the bar has a second row of the same height */
+body:has(#ballot-screen:not([hidden]) .pv-bar.two) .hs-scrim { padding-bottom: calc(16px + 2 * var(--pv-bar-h) - 9px + env(safe-area-inset-bottom)); }
+.pv-bar:empty { display: none; }
+.pv-bar .btn { flex: 1 1 0; min-width: 0; padding: 0 8px; }
+.pv-card { padding: 10px; gap: 8px; margin: 12px 12px 8px; }
+.pv-ops { display: flex; flex-direction: column; gap: 2px; }
+.pv-label { font: 400 12px/16px var(--mono); color: var(--faint); padding-top: 4px; }
+/* a box's letter, on its box and in the text that points at it: one solid round mark */
+.pv-letter { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--panel); font: 500 14px/1 var(--mono); }
+/* in the text under the cited chat statement, slightly smaller so the lines keep their rhythm */
+.note .pv-letter { width: 18px; height: 18px; font-size: 12px; vertical-align: -4px; }
+.pv-ops .opinion.pv + .pv-label { padding-top: 6px; }
+.opinion.pv { grid-template-columns: minmax(0, 1fr); align-items: start; gap: 4px; padding: 6px 9px; min-height: 0; font: 400 13px/18px var(--mono); }
+.pv-entry { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.opinion.pv.many { padding: 0; gap: 0; overflow: hidden; }
+.pv-many { padding: 6px 9px 0; color: var(--faint); }
+.opinion.pv.many .pv-entry { padding: 6px 9px; }
+.opinion.pv.many .pv-entry + .pv-entry { border-top: 1px solid var(--line); }
+.opinion.pv.many .pv-words { padding: 0 9px 6px; }
+.pv-same { color: var(--faint); }
+.pv-diff { color: var(--data); font-weight: 600; }
+.pv-words { font: 400 13px/18px var(--sans); color: var(--faint); }
+.pv-words, .bl-card .note { overflow-wrap: anywhere; }
+.opinion.pv.on .pv-words { color: var(--faint); }
+.pv-l1 { display: flex; justify-content: space-between; gap: 8px; font: 400 13px/18px var(--mono); }
+.pv-tag { font: 500 11px/18px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.pv-l2 { font: 400 14px/20px var(--sans); color: var(--ink); overflow-wrap: anywhere; }
+.pv-arrow { color: var(--faint); }
+.pv-l3 { display: flex; flex-wrap: wrap; gap: 4px; }
+.pv-l2 .chip, .pv-l3 .chip { margin: 0; cursor: inherit; }
+.pv-l2 .chip::before, .pv-l3 .chip::before { content: none; }
+.pv-l2 .chip.pv-same, .pv-l3 .chip.pv-same { color: var(--faint); border-color: var(--line); }
+.quote.clip .qt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* The (i) on a pairing's passage and beside a box's "opinion N": the coach's
+   notes mark (.bub > .info), 16px in a 44px target, opening the conversation
+   (R-0975, R-0977). */
+:is(.ctx-is, .quote) > .info {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border: none;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+:is(.ctx-is, .quote) > .info svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
+:is(.ctx-is, .quote) > .info:active { color: var(--data-press); }
+/* the passage's sits in its top-right corner, level with its first row; the
+   words stop where its target begins */
+.quote { position: relative; }
+.quote > .info { position: absolute; top: 0; right: 0; padding: 0 10px 9.8px 0; }
+.quote:has(> .info) > .qt { padding-right: 34px; }
+/* a box's sits at the right end of its "opinion N" label, outside the box: the
+   label keeps its height and its place 3px over its box, and the space above
+   it is opened so the 44px target stands 8px clear of the box above and of its
+   own; several stand side by side, 8px apart */
+.pv-label.ctx-row { position: relative; }
+.pv-ops > .pv-label.ctx-row, .pv-ops .opinion.pv + .pv-label.ctx-row { padding-top: 40px; }
+.ctx-is { position: absolute; right: 0; bottom: 6px; display: flex; gap: 8px; }
+.ctx-is > .info { align-items: flex-end; padding: 0 9px 0 0; }
+/* The conversation's card, given the screen's height under the strip's name;
+   its holder is a .view, so the card is the about page's own (.view .card);
+   its head holds still while the conversation under it scrolls. */
+.view.ctx-clip { position: absolute; left: 0; right: 0; overflow: hidden; z-index: 6; pointer-events: none; transition: none; }
+.ctx-clip > .card { display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
+.ctx-head { position: relative; flex: none; padding: 16px 12px 10px var(--ab-side); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.ctx-box .opinion { cursor: default; }
+.pv-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 44px; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.pv-row .rtitle { font: 400 15px/1.3 var(--sans); }
+.pv-row .rsub { font: 400 13px var(--mono); color: var(--faint); }
+/* The join list: a heading and the search above the rows, each row's values
+ * in fixed places, the year column one width down the list (R-0966, R-0974). */
+.pv-jtop { flex: none; }
+.pv-jtop .cf-t { padding: 0 16px; }
+.pv-join [data-section] > .pv-label { padding: 12px 16px 4px; }
+.pv-row.pv-jrow { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 2px; align-items: center; }
+.pv-jy { grid-row: 1 / span 2; align-self: start; font: 400 13px/20px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.pv-jl { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+/* the kind in a column as wide as the longest, "separated", so who starts at
+   one place on every row; who and toward wrap rather than cut */
+.pv-jl .pv-tag { flex: none; width: calc(9ch + 0.72em); overflow: hidden; color: var(--faint); }
+.pv-jw { min-width: 0; font: 400 14px/20px var(--sans); overflow-wrap: anywhere; }
+.pv-jrow > .tok { justify-self: end; }
+.pv-jt { grid-column: 2 / span 2; font: 400 13px/18px var(--sans); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Tapping the meeting date row opens the phone's own date picker: the field
  * covers the whole row and is not drawn, so the row reads as any other. */
@@ -3482,7 +3644,7 @@ button.qwhen:active { background: var(--tint); border-radius: 8px; }
   border: 1px solid transparent;
   border-radius: 10px;
 }
-.side .slab { color: var(--ink); }
+.side .slab { color: var(--ink); white-space: pre-line; }
 .side .swho { color: var(--faint); }
 /* A version is kept by tapping it, and the kept one lights the way a chosen
  * opinion lights on the ballot (R-0339). */
@@ -3496,6 +3658,10 @@ button.qwhen:active { background: var(--tint); border-radius: 8px; }
  * under the names rather than squeezed in beside them (R-0338). */
 .side .quote, .side .frag { flex-basis: 100%; }
 .side .quote { margin: 2px 0 0; }
+/* Why a voter chose it, beside their name (R-1019). */
+.side .swhy { flex-basis: 100%; display: flex; align-items: baseline; gap: 8px; margin-top: 4px; font: 400 15px/1.45 var(--sans); color: var(--ink); }
+.swhy .swho { flex: none; min-width: 32px; font: 400 13px/1.4 var(--mono); }
+.swhy > :last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .collapsed {
   cursor: pointer;
@@ -3658,3 +3824,67 @@ button.qwhen:active { background: var(--tint); border-radius: 8px; }
    for the home bar, which the keyboard covers, so the message box sits on it
    (R-0949). */
 #coding-screen .typing > .inbar { padding-bottom: 8px; }
+
+/* ── The ballot: the figures under the title, the numbered list, How to vote (R-0981, R-0983) ── */
+.tok.bl-fig, .tok.bl-f, .tok.bl-why {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; height: 44px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink);
+  font: 500 13px/1 var(--mono); white-space: nowrap; cursor: pointer;
+}
+.tok.bl-fig.mark, .tok.bl-f.mark, .tok.bl-why.mark { color: var(--mark-text); border-color: var(--mark); }
+.tok.bl-f.on:not(.mark) { color: var(--data); border-color: var(--data); background: var(--tint); }
+.tok.bl-f.mark.on { background: var(--ask-tint); }
+.tok.bl-fig:active, .tok.bl-f:active, .tok.bl-why:active { background: var(--tint); }
+.caption.bl-figs { gap: 8px; padding-block: 6px; overflow: visible; }
+.caption.bl-figs::before, .caption.bl-figs .tok::before { content: none; }
+.bl-list .ctx-head { padding-left: 12px; }
+.bl-head { margin: 0; padding-right: 44px; font: 600 15px/1.3 var(--sans); color: var(--ink); }
+.bl-list .ctx-head .fs-search { padding: 0; border: 0; }
+.bl-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.bl-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.pv-row.pv-jrow.bl-row { grid-template-columns: 30px minmax(0, 1fr) auto; padding: 8px 12px; }
+.bl-row.on { background: var(--tint); }
+.bl-row.on .pv-jy { color: var(--data); font-weight: 500; }
+.bl-row .pv-jl .pv-tag { width: auto; max-width: 11ch; }
+.bl-year { flex: none; font: 400 13px/20px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; }
+.bl-end { display: flex; align-items: center; gap: 8px; justify-self: end; }
+.bl-mark { width: 16px; display: flex; justify-content: center; align-items: center; }
+.bl-check { color: var(--data); font: 600 16px/1 var(--sans); }
+.bl-mark .st { width: 10px; height: 10px; }
+.bl-note { padding: 12px 16px; border-bottom: 1px solid var(--line); font: 400 14px/1.4 var(--sans); color: var(--ink); }
+.bl-foot { padding: 16px 12px; }
+.bl-foot .btn { width: 100%; min-height: 44px; }
+.pv-bar .stepbtn { height: 44px; border-radius: 22px; }
+.pv-bar.two { flex-direction: column; align-items: stretch; }
+.bl-bar1, .bl-bar2 { display: flex; align-items: center; gap: 8px; }
+.bl-bar2 .btn { flex: 1 1 0; }
+.bl-sure { display: flex; justify-content: flex-end; margin-bottom: -4px; }
+.opinion.pv.pv-out { min-height: 44px; }
+/* How to vote: a question mark in the title row, drawn at the home-screen
+   icon's size and stroke beside it, in a 44px target; its card lists the rules, each beside a small still copy of
+   the part of the ballot it is about. */
+.titlerow .bl-help { width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; padding: 0; border: none; background: none; color: var(--faint); cursor: pointer; }
+.titlerow .bl-help svg { width: 24px; height: 24px; display: block; }
+.titlerow .bl-help:active { color: var(--data-press); }
+.bl-how .bl-rows { padding: 4px 0 16px; }
+.bl-rule { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.bl-rule p { margin: 0; font: 400 15px/1.4 var(--sans); color: var(--ink); }
+.bl-pic { display: flex; justify-content: flex-start; zoom: 0.8; pointer-events: none; }
+.bl-pic .opinion.pv { min-width: 104px; }
+.bl-pic .opinion.pv.many { padding: 6px 9px; }
+.bl-pic .tok.bl-fig, .bl-pic .stepbtn { display: inline-flex; align-items: center; height: 40px; }
+.opinion.pv.many .pv-entry { position: relative; }
+.pv-entry > .ctx-is.bl-rowi { top: 0; bottom: auto; right: 0; }
+.bl-rowi > .info { align-items: flex-start; padding: 6px 9px 0 0; }
+.opinion.pv.many .pv-entry:has(> .bl-rowi) { padding-right: 44px; }
+.mband .seg { min-height: 44px; padding: 0 10px; font-size: 13px; }
+.mband .mkey { gap: 8px; }
+.titlerow .bl-chip { flex: none; display: flex; align-items: center; }
+.titlerow .bl-chip .tok.bl-why { padding: 0 10px; }
+.pv-bar .btn:disabled { opacity: 0.35; cursor: default; }
+.bl-why { height: 44px; display: flex; align-items: center; padding: 0 4px; }
+.ctx-head > .bl-foot { width: 100%; min-height: 44px; }
+/* the list and How to vote come down over the ballot or the meeting only */
+#ballot-screen, #meeting-screen { position: relative; }
+/* the "?" and the model's chip belong to the ballot's title row only */
+.app:has(#ballot-screen[hidden]) .titlerow > .bl-chip { display: none; }

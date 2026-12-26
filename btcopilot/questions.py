@@ -99,6 +99,7 @@ def sessions(diagram: Diagram) -> list[Discussion]:
     return (
         Discussion.query.filter(
             Discussion.diagram_id == diagram.id,
+            Discussion.coached,
             Discussion.chat_ai_speaker_id.isnot(None),
             Discussion.statements.any(
                 Statement.speaker_id == Discussion.chat_ai_speaker_id

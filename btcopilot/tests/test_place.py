@@ -34,6 +34,12 @@ def test_an_address_reads_back_as_its_place_and_values():
     assert place.parse("/elsewhere/account") is None
 
 
+def test_patrick_checks_the_pairings_at_the_votes_own_address():
+    # R-0980
+    assert place.parse("/app/vote/2/41") == (Place.VoteItem, ["2", "41"])
+    assert place.parse("/app/pairings/2") is None
+
+
 def test_the_case_report_has_an_address_the_coach_may_open(family):
     # R-0714
     assert place.parse("/app/case-report") == (Place.CaseReport, [])

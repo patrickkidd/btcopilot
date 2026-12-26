@@ -207,11 +207,13 @@ def owned_session(session_id: int) -> Discussion:
     a session it will not show exists. An admin viewing another person's
     diagram reads that person's sessions; every write on one still passes
     `require_write_access`. A discussion missing either chat
-    speaker id is not a session either — see `user_sessions`."""
+    speaker id is not a session either — see `user_sessions` — and a
+    recording's session is no conversation with the coach (R-1017)."""
     discussion = db.session.get(Discussion, session_id)
     if (
         discussion is None
         or discussion.user_id != chatter(auth.current_user(), discussion.diagram).id
+        or not discussion.coached
         or discussion.chat_user_speaker_id is None
         or discussion.chat_ai_speaker_id is None
     ):

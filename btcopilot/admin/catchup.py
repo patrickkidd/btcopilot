@@ -140,7 +140,7 @@ def said(diagram: Diagram) -> tuple[str, dict[int, Statement], dict[int, Stateme
     lines, mine, coach = [], {}, {}
     sessions = Discussion.query.filter_by(
         diagram_id=diagram.id, user_id=diagram.user_id
-    ).order_by(
+    ).filter(Discussion.coached).order_by(
         Discussion.created_at, Discussion.id
     )
     for discussion in sessions:
