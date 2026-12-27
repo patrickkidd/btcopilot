@@ -85,10 +85,12 @@ def tally_index():
     """What the meeting screen reads: the counts per choice, and every vote
     with the name of the coder who cast it. The meeting is where names appear
     for the first time (R-0252)."""
-    me = admin()
+    admin()
     cut = cut_or_404(request.args.get("cut_id", type=int) or 0)
     rows = Item.query.filter_by(cut_id=cut.id).all()
-    names = _names(me)
+    # Initials for everyone, the reader too, as on the versions the coders
+    # wrote: the room reads this screen together (R-0342).
+    names = {user.id: initials(user) for user in User.query.all()}
     return jsonify(
         [
             {
@@ -108,13 +110,6 @@ def tally_index():
             for item in sorted(rows, key=lambda i: i.id)
         ]
     )
-
-
-def _names(me) -> dict[int, str]:
-    return {
-        user.id: "you" if user.id == me.id else initials(user)
-        for user in User.query.all()
-    }
 
 
 def _counts(item: Item) -> dict:
