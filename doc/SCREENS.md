@@ -753,7 +753,7 @@ What it is for: closing what the vote could not, and ratifying the record.
 - Tapping a version's row keeps that version, and the kept row lights the way a chosen opinion lights on the ballot; tapping another version changes the choice, and tapping the kept one does nothing. [built] {R-0339}
 - Under the versions are the two other choices, "change…" and "mark unresolved"; the meeting keeps its "change…". [built] {R-0339, R-1006}
 - A vote is a coder's last word: a coder who voted for an opinion stands on that version's side, whatever they wrote; a coder who voted drop is named on the "left this event out" line and on no version's side; a coder who left the item out and has not voted is counted on that line ("= 1", or "+ 1" after the names). A vote made with "change…" on the ballot does not count until its coder picks or drops. [built] {R-0252, R-1005}
-- A version row carries the initials of the coders who wrote it and no count. [built] {R-0342}
+- A version row carries the initials of the coders who wrote it or voted for it, the admin's own included, and no count. [built] {R-0342}
 - Under each option, the voters who gave no reason are named in one list, then each voter who gave one has a row: the name, and the reason in full beside it. A drop voter's reason is under "left this event out" the same way. [built] {R-1019}
 - A coder who wrote several entries for one item has one version row for them, one line per entry, as on the ballot, so a vote stands under one row only. [built] {R-0252, R-0970}
 - Structure cards are laid out like the event cards: the version rows and the family picture line up the same way. [built] {R-0338}

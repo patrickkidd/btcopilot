@@ -198,6 +198,25 @@ def test_the_tally_names_who_voted_which_way(
     assert row["votes"][0]["reason"] == "Not an event"
 
 
+def test_the_admin_has_one_name_on_what_they_wrote_and_what_they_voted(
+    patrick, test_user, test_user_2, cut
+):
+    # R-0342
+    three_readings_users(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    rows = patrick.get(f"/review/items?cut_id={cut.id}&named=true").get_json()
+    item = next(one for one in rows if one["status"] == "disputed")
+    wrote = next(o for o in item["opinions"] if o["user_id"] == patrick.user.id)
+    patrick.put(
+        f"/review/items/{item['id']}/vote",
+        json={"choice": "opinion", "value": {"coding_id": wrote["coding_id"]}},
+    )
+
+    tally = patrick.get(f"/review/tallies?cut_id={cut.id}").get_json()
+    row = next(t for t in tally if t["review_item_id"] == item["id"])
+    assert [vote["name"] for vote in row["votes"]] == [wrote["coder"]]
+
+
 def test_ratify_waits_until_every_open_item_has_a_choice(
     patrick, test_user, test_user_2, cut
 ):

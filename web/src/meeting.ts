@@ -155,6 +155,10 @@ const behind = (names: string[], votes: CastVote[], silent = ""): string => {
   );
 };
 
+const votedFor = (vote: CastVote, opinions: Opinion[]): boolean =>
+  vote.choice === VoteChoice.Opinion &&
+  opinions.some((one) => one.coding_id === vote.value?.coding_id);
+
 export class Meeting {
   private cut: Cut | null = null;
   private items: BallotItem[] = [];
@@ -530,7 +534,7 @@ export class Meeting {
         const wrote = one.opinions
           .filter((opinion) => !voters.has(opinion.user_id!))
           .map((opinion) => opinion.coder!);
-        const voted = votes.filter((vote) => this.votedFor(vote, one.opinions));
+        const voted = votes.filter((vote) => votedFor(vote, one.opinions));
         const [opinion] = one.opinions;
         return {
           label: one.label,
@@ -563,13 +567,6 @@ export class Meeting {
       votes: dropped,
       silent: item.not_coded - votes.filter((vote) => !wrote.has(vote.user_id)).length,
     };
-  }
-
-  private votedFor(vote: CastVote, opinions: Opinion[]): boolean {
-    return (
-      vote.choice === VoteChoice.Opinion &&
-      opinions.some((one) => one.coding_id === vote.value?.coding_id)
-    );
   }
 
   /** What a row is named by: an event by its date and who it is about, a person
