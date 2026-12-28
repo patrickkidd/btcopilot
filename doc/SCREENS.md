@@ -761,6 +761,7 @@ What it is for: closing what the vote could not, and ratifying the record.
 - A version row carries the initials of the coders who wrote it or voted for it, the admin's own included, and no count. [built] {R-0342}
 - Under each option, the voters who gave no reason are named in one list, then each voter who gave one has a row: the name, and the reason in full beside it. A drop voter's reason is under "left this event out" the same way. [built] {R-1019}
 - A coder who wrote several entries for one item has one version row for them, one line per entry, as on the ballot, so a vote stands under one row only. [built] {R-0252, R-0970}
+- The meeting's rows for an item are the ballot's options, in the ballot's order and wording: versions the ballot merged are one row, with everyone who wrote or voted for any of them under it. Keeping the row stores the entries of the coder whose wording leads it, and an item kept with another of its versions lights the same row. An option nobody stands behind any more has no row. [built] {R-1020}
 - Structure cards are laid out like the event cards: the version rows and the family picture line up the same way. [built] {R-0338}
 - Work on the screens goes on while the meeting screen is being read; a page reloading under you is accepted. [built] {R-0338}
 - How many people and bonds the cut holds is a count on the header's line of figures. [built] {R-0326, R-0340}

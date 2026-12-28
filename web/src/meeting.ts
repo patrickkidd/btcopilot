@@ -15,6 +15,7 @@ import {
   names,
   quote,
   when,
+  type Who,
 } from "./ballot";
 import { conceptLinks, conceptsOf } from "./concepts";
 import { closeX, esc, el, type Title } from "./dom";
@@ -77,10 +78,17 @@ export interface Side {
   label: string;
   names: string[];
   votes: CastVote[];
-  /** What a tap keeps, and every entry its coder wrote for the item. */
-  opinion: Opinion;
+  /** The coding a tap keeps, the one whose wording leads the option, and every
+   * entry that coder wrote for the item. */
+  coding: number;
   entries: Opinion[];
+  /** Every coding whose version the option stands for (R-1020). */
+  codings: number[];
 }
+
+/** The option the room kept, whichever of its versions was the one stored. */
+const isKept = (item: Pick<BallotItem, "kept_coding_id">, side: Side): boolean =>
+  side.codings.includes(item.kept_coding_id ?? -1);
 
 /** The seats the list keeps. A choice never moves an item: it stays where the
  * sort put it and only the sort control seats the list again (R-0341). What
@@ -99,9 +107,7 @@ export function markOf(
   sides: Side[],
 ): string {
   if (item.status === ItemStatus.Unresolved) return "unresolved";
-  const kept = sides.find(
-    (one) => one.opinion.coding_id === item.kept_coding_id,
-  );
+  const kept = sides.find((one) => isKept(item, one));
   return kept?.label.replaceAll("\n", " and ") ?? "agreed";
 }
 
@@ -155,9 +161,9 @@ const behind = (names: string[], votes: CastVote[], silent = ""): string => {
   );
 };
 
-const votedFor = (vote: CastVote, opinions: Opinion[]): boolean =>
+const votedFor = (vote: CastVote, codings: number[]): boolean =>
   vote.choice === VoteChoice.Opinion &&
-  opinions.some((one) => one.coding_id === vote.value?.coding_id);
+  codings.includes(vote.value?.coding_id as number);
 
 export class Meeting {
   private cut: Cut | null = null;
@@ -166,6 +172,8 @@ export class Meeting {
   /** The family each coding was written on, which a person or a bond is drawn
    * against (R-0326). */
   private records = new Map<number, CodingRecord>();
+  /** Who each coder's person is, across the whole cut (R-0968). */
+  private who: Who = whoOf([]);
   private sort = Sort.Divergence;
   /** The seats the sort gave, and how many of them were disputed when it did:
    * a choice leaves both alone (R-0341). */
@@ -237,6 +245,7 @@ export class Meeting {
     ]);
     this.cut = cut;
     this.items = items;
+    this.who = whoOf(items);
     if (!this.numbers.size) this.number(items);
     this.tallies = new Map(tallies.map((one) => [one.review_item_id, one]));
     this.records = new Map(records.map((one) => [one.coding_id, one]));
@@ -406,7 +415,6 @@ export class Meeting {
   /** The numbered list in the order the page is in: every kind of item, the
    * agreed marked as agreed, the settled with the check mark. */
   private showList(filter: string, slide = true): void {
-    const who = whoOf(this.items);
     const seats = this.seats();
     this.list.open({
       heading: this.cut?.session ?? "",
@@ -421,7 +429,7 @@ export class Meeting {
       note: "",
       foot: "",
       rows: seats.map((item) => ({
-        ...rowOf(toPairing(item, this.records, who), this.numbers.get(item.id) ?? 0, item.kept_coding_id),
+        ...rowOf(toPairing(item, this.records, this.who), this.numbers.get(item.id) ?? 0, item.kept_coding_id),
         in: [item.status === ItemStatus.Disputed ? "open" : ""],
         chip: item.status === ItemStatus.Agreed ? AGREED : "",
         end: item.status === ItemStatus.Agreed || item.status === ItemStatus.Disputed ? "" : CHECK,
@@ -469,8 +477,8 @@ export class Meeting {
       .map(
         (one) =>
           `<div class="side tap${
-            item.kept_coding_id === one.opinion.coding_id ? " on" : ""
-          }" data-coding="${one.opinion.coding_id}">` +
+            isKept(item, one) ? " on" : ""
+          }" data-coding="${one.coding}">` +
           `<span class="sdots">${dots(one.names.length, 0)}</span>` +
           `<span class="slab">${esc(one.label)}</span>` +
           behind(one.names, one.votes) +
@@ -520,31 +528,31 @@ export class Meeting {
     );
   }
 
-  /** Each reading of an item with everybody behind it: whoever wrote it and
-   * whoever voted for it. The meeting is where the names appear, and the count
-   * beside a reading is how many people it is, not how many opinions (R-0252,
-   * R-0274). */
+  /** Each option of an item, as the ballot lists them, with everybody behind
+   * it: whoever wrote it and whoever voted for it. The meeting is where the
+   * names appear, and the count beside an option is how many people it is, not
+   * how many versions (R-0252, R-0274, R-1020). */
   private sides(item: BallotItem): Side[] {
     const votes = this.votes(item);
     // A vote is a coder's last word: whoever voted counts on the side they
     // voted for, not on the one they first wrote.
     const voters = new Set(votes.map((vote) => vote.user_id));
-    return group(item, this.records)
-      .map((one) => {
-        const wrote = one.opinions
-          .filter((opinion) => !voters.has(opinion.user_id!))
-          .map((opinion) => opinion.coder!);
-        const voted = votes.filter((vote) => votedFor(vote, one.opinions));
-        const [opinion] = one.opinions;
+    return group(item, this.records, this.who)
+      .map(({ label, opinions, codings }) => {
+        const wrote = item.opinions
+          .filter((one) => codings.includes(one.coding_id!) && !voters.has(one.user_id!))
+          .map((one) => one.coder!);
+        const voted = votes.filter((vote) => votedFor(vote, codings));
         return {
-          label: one.label,
+          label,
           names: [...new Set([...wrote, ...voted.map((vote) => vote.name)])],
           votes: voted,
-          opinion,
-          entries: one.opinions.filter((entry) => entry.coding_id === opinion.coding_id),
+          coding: codings[0],
+          entries: opinions,
+          codings,
         };
       })
-      // A reading everybody who wrote it has since voted away from is not a
+      // An option everybody who wrote it has since voted away from is not a
       // side of the argument any more.
       .filter((one) => one.names.length > 0);
   }
@@ -627,8 +635,8 @@ export class Meeting {
     const side = target.closest<HTMLElement>(".side.tap");
     if (side) {
       const coding = Number(side.dataset.coding);
-      // Keeping the version that is already kept is no decision at all.
-      if (item.kept_coding_id === coding) return;
+      // Keeping the option that is already kept is no decision at all.
+      if (this.sides(item).some((one) => one.coding === coding && isKept(item, one))) return;
       tap(Feature.MeetingKeep);
       const before = item.kept_coding_id ?? null;
       item.kept_coding_id = coding;

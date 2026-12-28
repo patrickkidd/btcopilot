@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as api from "../src/api";
-import { pairOpinions, quote, toPairing, type ListFill } from "../src/ballot";
+import { pairOpinions, quote, toPairing, whoOf, type ListFill } from "../src/ballot";
 import { Meeting, choiceOf, markOf, seated, type Side } from "../src/meeting";
 import {
   Decision,
@@ -8,7 +8,6 @@ import {
   ItemStatus,
   type BallotItem,
   VoteChoice,
-  type Opinion,
 } from "../src/types";
 
 const item = (id: number, status: ItemStatus, kept?: number): BallotItem => ({
@@ -30,8 +29,9 @@ const side = (label: string, coding: number): Side => ({
   label,
   names: ["ballot1"],
   votes: [],
-  opinion: { coding_id: coding, item: {} } as Opinion,
+  coding,
   entries: [],
+  codings: [coding],
 });
 
 describe("seated", () => {
@@ -109,6 +109,8 @@ const told = (id: number, status: ItemStatus, readings: string[], year: number):
       coding_id: id * 10 + at,
       item_id: id * 10 + at,
       coder: `coder${at}`,
+      box: status === ItemStatus.Agreed ? "A" : "ABC"[at],
+      same: `${status === ItemStatus.Agreed ? 0 : at}`,
       item: { kind: "shift", title: description, description, dateTime: `${year}-05-01`, anxiety: at ? "down" : "up" },
     })),
   }) as unknown as BallotItem;
@@ -131,6 +133,7 @@ function room(items: BallotItem[]) {
     items,
     tallies: new Map(),
     records: new Map(),
+    who: whoOf(items),
     numbers: new Map(),
     order: [],
     settled: 0,
@@ -213,7 +216,7 @@ describe("the meeting's list", () => {
   // R-0986
   it("names a kept item's list row in the kept coder's own words when another coder wrote the same version", () => {
     const same = told(4, ItemStatus.Decided, ["Blowout with friend", "Conflict with friend"], 1998);
-    for (const one of same.opinions) one.item.anxiety = "up";
+    for (const one of same.opinions) Object.assign(one, { box: "A", same: "0", item: { ...one.item, anxiety: "up" } });
     const kept = { ...same, kept_coding_id: 41 };
     expect(pairOpinions(toPairing(kept, new Map()))).toHaveLength(1);
     const { meeting, opened } = room([kept, ...items()]);
@@ -321,5 +324,67 @@ describe("who stands where at the meeting", () => {
     expect(html.match(/coder2/g)).toHaveLength(1);
     expect(html.match(/coder1/g)).toHaveLength(1);
     expect(html).toMatch(/left[^<]*\n[^<]*stayed away/);
+  });
+
+  /** Item 6: coders 1 and 2 wrote one ballot option, B, in their own words;
+   * coder 3 wrote option A; a fourth left it out. */
+  const merged = (kept?: number): BallotItem => {
+    const one = told(6, kept ? ItemStatus.Decided : ItemStatus.Disputed, ["blew up", "argued", "left"], 1990);
+    one.opinions.forEach((opinion, at) =>
+      Object.assign(opinion, {
+        user_id: at + 1,
+        box: at < 2 ? "B" : "A",
+        same: at < 2 ? "b" : "a",
+        item: { ...opinion.item, anxiety: at < 2 ? "up" : "down" },
+      }),
+    );
+    return { ...one, coders: 4, not_coded: 1, kept_coding_id: kept ?? null };
+  };
+  const codingsOf = (html: string) => [...html.matchAll(/data-coding="(\d+)"/g)].map((one) => Number(one[1]));
+
+  // R-1020, R-0970, R-1019
+  it("lists the ballot's options in the ballot's order, each once in its first coder's words, with every voter and reason of it", () => {
+    const { meeting } = room([merged()]);
+    meeting.tallies = new Map([[6, { review_item_id: 6, votes: [
+      vote(2, "coder1", VoteChoice.Opinion, 60, "It was loud"),
+      vote(4, "coder3", VoteChoice.Opinion, 61, "Both shouted"),
+    ] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    const ballot = pairOpinions(toPairing(meeting.items[0], new Map(), meeting.who));
+    expect(codingsOf(html)).toEqual(ballot.map((one) => one.codings[0]));
+    expect(codingsOf(html)).toEqual([62, 60]);
+    expect(html).not.toContain("argued");
+    const [, option] = [...rows(html)].find(([label]) => label.includes("blew up"))!;
+    expect(option).toContain(
+      `<span class="swho">coder0</span>${why("coder1", "It was loud")}${why("coder3", "Both shouted")}`,
+    );
+  });
+
+  // R-1020, R-0252
+  it("leaves off an option nobody stands behind any more", () => {
+    const { meeting } = room([merged()]);
+    meeting.tallies = new Map([[6, { review_item_id: 6, votes: [
+      vote(3, "coder2", VoteChoice.Opinion, 60),
+      vote(4, "coder3", VoteChoice.Opinion, 60),
+    ] }]]);
+    const html: string = meeting.row(meeting.items[0]);
+    expect(codingsOf(html)).toEqual([60]);
+    expect(html.match(/coder[23]/g)).toHaveLength(2);
+  });
+
+  // R-1020, R-0339
+  it("shows an option as kept when another of its versions was the one kept, and a tap on it decides nothing", async () => {
+    const { meeting } = room([merged(61)]);
+    const html: string = meeting.row(meeting.items[0]);
+    expect(html).toContain('<div class="side tap on" data-coding="60">');
+    expect(html.match(/side tap on/g)).toHaveLength(1);
+    expect(meeting.agreed(meeting.items[0])).toMatch(/class="mark">[^<]*blew up/);
+    vi.mocked(api.decide).mockClear();
+    const parts: Record<string, unknown> = {
+      "[data-item]": { dataset: { item: "6" }, classList: { contains: () => false } },
+      ".side.tap": { dataset: { coding: "60" } },
+    };
+    await meeting.onTap({ target: { closest: (asked: string) => parts[asked] ?? null } });
+    expect(api.decide).not.toHaveBeenCalled();
   });
 });
