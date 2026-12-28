@@ -1680,12 +1680,8 @@ What the record holds today, field by field with line references, is in
 - **The record belongs to the client, not the clinician.** A clinician only gets access
   granted to them. The client pays for their own chat subscription and keeps the record
   both outside of and after any work with a human clinician. [R-0080]
-- **Nothing is ruled about the Pro app.** Its role and its stack are both open; everything
-  said about Pro this session was brainstorm input, and no irreversible decision about Pro
-  is to be made. The chat app must not corner it. [R-0081] Proposed and unratified, held as
-  an interim only: the Pro app can read a record made by the chat app, but only the chat
-  app can write to it, until something exists to merge changes from more than one
-  writer. [R-0082]
+- **The old desktop program is out of scope.** It lives on `master-legacy`, and work here
+  does not have to stay compatible with it. [R-0471]
 - **The record becomes pure JSON.** The stored diagram data column stops being a Python
   pickle; the Qt-specific values are written out as tagged plain types instead. When the
   currently released Pro app asks for the data, the server converts it back to a pickle on
@@ -1779,11 +1775,9 @@ the oracle store as R-0165..R-0228; what follows is only what constrains future 
   carrying RESOLVED #28 is superseded by it. Its control row is always back, explain, forward,
   with explain dead only while the coach is answering the last one. The way onto the board
   from the timeline is the play mark alone, no words.
-- **Each move stays on screen until its narration finishes typing, plus about two more
-  seconds.** A separate eight-second animation timer runs alongside but is never adjusted
-  to match it [R-0171]. Tapping a step's chip moves the board forward and never jumps back
-  to the timeline; the kind of statement (a play turn) and which cluster it belongs to are
-  saved with it. [R-0170]
+- **The play-by-play is tap-through only.** It never plays itself [R-0562]; each move's
+  animation loops while it is on screen [R-0763]. The kind of statement (a play turn) and
+  which cluster it belongs to are saved with it. [R-0170]
 - **The words under the board are a person and their own words** — no count, no clinical
   term — in a block keeping two lines of room; the date is written once, under the dot.
   Nothing is drawn behind the move being played; the dot itself is drawn last, in action green.

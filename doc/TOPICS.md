@@ -62,7 +62,7 @@ Added 2026-09-25, not yet numbered: a build for him to test goes to the box by a
 dispatched from the ticket branch, never by a merge, and only after the 14-point pre-deploy
 test bar passes; production and testing run on separate keys. The deploy credentials live in a
 GitHub environment only branch FD-363 may use, deploying only on a manual dispatch [R-0530]; a
-paid response is paid for once and replayed after [R-0531]. Added 2026-10-01 and 02: nothing goes to production until his message names the release [R-0670], and a release from a ticket branch makes no git tag [R-0651]; a person or an event is added by telling the coach, with the two forms kept for editing [R-0663]; a reload never changes what any screen shows [R-0652]; Send is Stop while the coach replies, a message typed meanwhile goes when the reply ends, and a stopped turn's record edits are taken back and seen to be gone [R-0674]; the events list emphasises the kind word on every row [R-0675]; the coach composing shows moving dots [R-0653].
+paid response is paid for once and replayed after [R-0531]. Added 2026-10-01 and 02: nothing goes to production until his message names the release [R-0670], and a release from a ticket branch makes no git tag [R-0651]; a person or an event is added by telling the coach, with the two forms read only for now [R-0887]; a reload never changes what any screen shows [R-0652]; Send is Stop while the coach replies, a message typed meanwhile goes when the reply ends, and a stopped turn's record edits are taken back and seen to be gone [R-0674]; the events list emphasises the kind word on every row [R-0675]; the coach composing shows moving dots [R-0653].
 **Open:** (1) [ruling] whether the 4 questions the backfill found in his whole history
 are too few; (2) [build] production's
 title bar reads "Free Diagram" instead of the diagram's real name; (3) [build] onboarding the
@@ -812,9 +812,7 @@ exact file and line it would change, and one prediction against one of four meas
 hours from brief to walk, his findings per walk, re-walks per screen, suite minutes; it opens
 draft pull requests touching only process files and never applies its own proposals [R-0333].
 Everything proposed at either level comes from a cited development outside this project, with a
-link and a date [R-0335]. A conservative auditor and a progressive designer form one two-agent
-review of the scout itself, writing one ledger entry and touching only the scout's own brief
-[R-0334]. The loop is local and event-driven, not scheduled: the flush invokes the scout after
+link and a date [R-0335]. The scout and the loop review were later retired [R-0420]. The loop is local and event-driven, not scheduled: the flush invokes the scout after
 any build that handed him a walk, and the review after every fourth scout run or two measured
 outcomes; two cloud routines exist as a fallback for weeks with no build and stay disabled
 [R-0336]. Kill rules: fewer than one proposal in six merged after eight runs retires the scout;
@@ -943,8 +941,8 @@ R-0643]; the vote is a gate [R-0638]; acceptable marks and one best, an optional
 [R-0639, R-0645]; model names never shown after a vote [R-0644]; the notes mark hidden while
 voting [R-0646]; votes stored in the picks table [R-0640]; the switch's name, the strip and the
 amber replies [R-0673]; it turns itself off after 5 minutes [R-0672]; a small sample is enough for
-a directional choice [R-0641]; Gemini Flash, Gemini Pro and Haiku-class models are out as
-candidates [R-0635, R-0656, R-0659]; no new model and no outside key until he asks [R-0660]; the
+a directional choice [R-0641]; Gemini Pro and Haiku-class models are out as
+candidates [R-0656, R-0659] and Gemini is back as a coach [R-0849]; no new model and no outside key until he asks [R-0660]; the
 next step is his own Opus-against-Sonnet votes on production [R-0657], with no pass rule and
 nothing tracked until he has data [R-0666]; no synthetic clients for the choice, the synthetic
 client code and learnings kept for later [R-0655, R-0665]; the voting framework stays reusable for
