@@ -270,41 +270,6 @@ export function telling(
   return isStructure(kind) ? all : REST;
 }
 
-/** The coders' versions that read the same are one: the meeting is about the
- * readings, not about how many people are in the room. */
-export interface Grouped {
-  /** One line per entry that says something of its own. */
-  label: string;
-  /** Every entry behind it, the first coder's first. */
-  opinions: Opinion[];
-}
-
-/** A coder's several entries in one item are that coder's one version, as they
- * are one option on the ballot (R-0965, R-0970), and versions of two ballot
- * options are never one, so every coding is in exactly one group. */
-export function group(
-  item: BallotItem,
-  records?: Map<number, CodingRecord>,
-): Grouped[] {
-  const fields = telling(item.opinions, item.item_kind);
-  const said = (opinion: Opinion) =>
-    (isStructure(item.item_kind)
-      ? versionWords(records?.get(opinion.coding_id ?? -1), opinion.item, fields)
-      : words(opinion, fields)) || "as written";
-  const byCoder = new Map<number, Opinion[]>();
-  for (const opinion of item.opinions)
-    byCoder.set(opinion.coding_id!, [...(byCoder.get(opinion.coding_id!) ?? []), opinion]);
-  const found = new Map<string, Grouped>();
-  for (const opinions of byCoder.values()) {
-    const label = [...new Set(opinions.map(said))].join("\n");
-    const key = `${opinions[0].box}:${label}`;
-    const already = found.get(key);
-    if (already) already.opinions.push(...opinions);
-    else found.set(key, { label, opinions });
-  }
-  return [...found.values()];
-}
-
 /** A line of the conversation quoted on the vote or in the meeting, who said
  * it and their words, the coach's markup drawn as the chat draws it rather
  * than as brackets (R-0072). */
@@ -382,6 +347,34 @@ const called = (who: Who, coding: number, id: unknown, own: string): string => {
   const pairing = who.pairing.get(personKey(coding, id));
   return (pairing === undefined ? "" : who.name.get(pairing)) || own;
 };
+
+/** An entry and the copy it was written on, a person's own name being the one
+ * the cards show them by (R-0968). */
+function renamed(
+  kind: ItemKind,
+  opinion: Opinion,
+  record: CodingRecord | undefined,
+  who: Who,
+): { item: Record<string, unknown>; record: CodingRecord | undefined } {
+  const coding = opinion.coding_id!;
+  return {
+    item:
+      kind === ItemKind.Person
+        ? { ...opinion.item, name: called(who, coding, opinion.item.id, text(opinion.item.name)) }
+        : opinion.item,
+    record: record && {
+      ...record,
+      people: record.people.map((one) => ({ ...one, name: called(who, coding, one.id, one.name) })),
+    },
+  };
+}
+
+/** The person an event is about, by the name the cards show them by. */
+function aboutName(opinion: Opinion, who: Who): string {
+  const about = opinion.item.child ?? opinion.item.person;
+  const own = opinion.person_name ?? "";
+  return about === null || about === undefined ? own : called(who, opinion.coding_id!, about, own);
+}
 
 /** One coder's entry, as the card draws it: fields by place, never a sentence
  * (R-0966). */
@@ -480,7 +473,7 @@ function eventEntry(opinion: Opinion, record: CodingRecord | undefined, who: Who
       field: "relationship",
       said: `relationship · ${text(event.relationship).replaceAll("-", " ")}`,
     });
-  const named = about === null || about === undefined ? own : called(who, coding, about, own);
+  const named = aboutName(opinion, who);
   return {
     coding_id: opinion.coding_id!,
     item_id: opinion.item_id!,
@@ -523,14 +516,7 @@ function structureEntry(
   who: Who,
 ): PairEntry {
   const coding = opinion.coding_id!;
-  const own = record && {
-    ...record,
-    people: record.people.map((one) => ({ ...one, name: called(who, coding, one.id, one.name) })),
-  };
-  const item =
-    kind === ItemKind.Person
-      ? { ...opinion.item, name: called(who, coding, opinion.item.id, text(opinion.item.name)) }
-      : opinion.item;
+  const { item, record: own } = renamed(kind, opinion, record, who);
   const named = (id: unknown) => own?.people.find((one) => one.id === Number(id))?.name ?? "";
   const pair = (a: unknown, b: unknown) => someone(who, coding, [a, b], [named(a), named(b)]);
   const bond = own?.pair_bonds.find((one) => one.id === Number(item.parents));
@@ -610,19 +596,25 @@ function samePlaces(entries: PairEntry[]): PairEntry[] {
   });
 }
 
-/** A row of the ballot as a pairing: its entries grouped by coder. A coder's
- * several entries are that coder's distinct things, so each keeps the names
- * that coder gave (R-0970). */
+/** The names each coder's entries in an item are shown by. A coder's several
+ * entries are that coder's distinct things, so each keeps the names that coder
+ * gave (R-0970). */
+function namesIn(item: BallotItem, who: Who): (coding: number) => Who {
+  const count = new Map<number, number>();
+  for (const { coding_id } of item.opinions) count.set(coding_id!, (count.get(coding_id!) ?? 0) + 1);
+  const own: Who = { pairing: who.pairing, name: new Map() };
+  return (coding) => (count.get(coding)! > 1 ? own : who);
+}
+
+/** A row of the ballot as a pairing: its entries grouped by coder. */
 export function toPairing(
   item: BallotItem,
   records: Map<number, CodingRecord>,
   who: Who = whoOf([item]),
 ): Pairing {
-  const count = new Map<number, number>();
-  for (const { coding_id } of item.opinions) count.set(coding_id!, (count.get(coding_id!) ?? 0) + 1);
-  const own: Who = { pairing: who.pairing, name: new Map() };
+  const namedBy = namesIn(item, who);
   const built = item.opinions.map((opinion) => {
-    const by = count.get(opinion.coding_id!)! > 1 ? own : who;
+    const by = namedBy(opinion.coding_id!);
     return isStructure(item.item_kind)
       ? structureEntry(item.item_kind, opinion, records.get(opinion.coding_id ?? -1), by)
       : eventEntry(opinion, records.get(opinion.coding_id ?? -1), by);
@@ -690,6 +682,47 @@ export function pairOpinions(pairing: Pairing): PairOpinion[] {
     });
   }
   return [...found.values()].sort((a, b) => a.box.localeCompare(b.box));
+}
+
+/** One option of an item as the meeting lists it. */
+export interface Grouped {
+  /** One line per entry that says something of its own. */
+  label: string;
+  /** The entries of the coder whose wording leads the option. */
+  opinions: Opinion[];
+  /** Every coding whose version the option stands for, the lead's first. */
+  codings: number[];
+}
+
+/** The ballot's options for an item, in the ballot's order, each worded by the
+ * coder whose wording the ballot shows and a person by the one name the ballot
+ * gives them, so the meeting never lists more versions than the ballot did
+ * (R-1020, R-0968, R-0970). */
+export function group(
+  item: BallotItem,
+  records: Map<number, CodingRecord>,
+  who: Who = whoOf([item]),
+): Grouped[] {
+  const kind = item.item_kind;
+  const namedBy = namesIn(item, who);
+  const shown = new Map(
+    item.opinions.map((opinion) => {
+      const by = namedBy(opinion.coding_id!);
+      const { item: said, record } = renamed(kind, opinion, records.get(opinion.coding_id!), by);
+      return [opinion, { record, opinion: { ...opinion, item: said, person_name: aboutName(opinion, by) } }] as const;
+    }),
+  );
+  const fields = telling([...shown.values()].map((one) => one.opinion), kind);
+  const worded = (entry: Opinion) => {
+    const { record, opinion } = shown.get(entry)!;
+    return (
+      (isStructure(kind) ? versionWords(record, opinion.item, fields) : words(opinion, fields)) || "as written"
+    );
+  };
+  return pairOpinions(toPairing(item, records, who)).map(({ codings }) => {
+    const opinions = item.opinions.filter((one) => one.coding_id === codings[0]);
+    return { label: [...new Set(opinions.map(worded))].join("\n"), opinions, codings };
+  });
 }
 
 /** The places the opinions disagree on: the accent goes on such a place in
