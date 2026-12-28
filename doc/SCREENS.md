@@ -193,8 +193,8 @@ What it is for: a play-by-play of what people did, one move at a time.
 - One row of controls sits under it, always back, explain and forward, whichever way you arrived. [built] {R-0180}
 - The button says "explain", because it makes the coach answer rather than playing an animation. [built] {R-0166}
 - Explain is dead only while the coach is still answering the last time you tapped it. [built] {R-0180}
-- Each move holds until the sentence about it has finished typing plus about two seconds. [built] {R-0171}
-- Every move's own animation runs for eight seconds and is never stretched to match the words. [built] {R-0171}
+- The play-by-play moves only when you tap Back or Next; it never plays itself. [built] {R-0562}
+- Every move's own animation loops for as long as it is on the screen. [built] {R-0763}
 - The words under the board are a person's name and what they said happened, with no count and no clinical term. [built] {R-0178, R-0162}
 - That block keeps room for two lines whether or not it needs them, so the board never changes height. [built] {R-0178}
 - The date is written once, under the mark. [built] {R-0178}
@@ -285,7 +285,7 @@ What it is for: seeing and editing everything in the record by hand.
 - The line saying you can also edit by chatting was removed from these lists. [built] {R-0219}
 - There is a button to add an event; the new event's form slides up over the lists, full screen, with its name and the app's close button at its top. [built]
 - An event or a person is changed by chatting about it, from its detail card. [built]
-- There is no button for adding a person or an event; you add one by telling the coach. The two forms remain for editing what is already there. [built] {R-0663}
+- There is no button for adding a person or an event; you add one by telling the coach. The two forms only show what is already there. [built] {R-0887}
 - Every row of the events list shows the word for its kind in the emphasis colour, whatever the kind. [built] {R-0675}
 
 ## The event detail view
@@ -520,7 +520,7 @@ What it is for: the same app, wider, for professionals.
 - That wider layout now comes up for anyone on a wide window, a phone turned on its side included, not only a professional. [built] {R-0367}
 - A professional gets the same chat screen with things added to it, never a different app. [built] {R-0243}
 - Nothing gets a new screen where an existing screen can carry it. [drawn] {R-0243}
-- Nothing is ruled about how the existing desktop app fits in, and the chat app is not allowed to corner that decision. [open] {R-0081}
+- This app has no connection to the desktop app, and nothing here is limited by what the desktop app reads or stores. [built] {R-0471}
 - Opening a record made in this app in the released desktop app has never been tried. [open]
 
 ## Cases (Pro)
@@ -631,7 +631,7 @@ What it is for: saying what each line of a conversation tells you happened, so w
 - Nobody is paid and there is no quota; the work is a rolling window and conversations keep growing. [drawn] {R-0251}
 - The old coding page becomes a link marked as legacy and is deleted once its material has been coded again. [drawn] {R-0238}
 - The coding screen's header shows the conversation's name. [built]
-- The coding screen's list has no button for adding an event or a person; a coder adds one by tapping a line of the conversation and saying what happened. [built] {R-0663}
+- The coding screen's list has no button for adding an event or a person; a coder adds one by tapping a line of the conversation and saying what happened. [built] {R-0887}
 
 ## Your one task
 
