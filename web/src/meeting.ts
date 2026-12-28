@@ -107,6 +107,7 @@ export function markOf(
   sides: Side[],
 ): string {
   if (item.status === ItemStatus.Unresolved) return "unresolved";
+  if (item.status === ItemStatus.Agreed) return "agreed";
   const kept = sides.find((one) => isKept(item, one));
   return kept?.label.replaceAll("\n", " and ") ?? "agreed";
 }
@@ -256,7 +257,7 @@ export class Meeting {
    * agreed on is read before one that only one coder read differently. */
   private open_(): BallotItem[] {
     return this.listed()
-      .filter((one) => one.status === ItemStatus.Disputed)
+      .filter((one) => this.needsChoice(one))
       .sort((a, b) => this.split(b) - this.split(a));
   }
 
@@ -302,9 +303,25 @@ export class Meeting {
     return sides.length * 100 - biggest;
   }
 
+  /** A disputed item, unless every voter picked the same option on it: that
+   * one is agreed until the room chooses otherwise (R-1021). */
+  private needsChoice(item: BallotItem): boolean {
+    return item.status === ItemStatus.Disputed && this.picked(item) === null;
+  }
+
+  private picked(item: BallotItem): number | null {
+    return this.tallies.get(item.id)?.picked_coding_id ?? null;
+  }
+
+  /** The item as its row is named: by the version kept, or the one every
+   * voter picked (R-0986, R-1021). */
+  private namedBy(item: BallotItem): BallotItem {
+    return { ...item, kept_coding_id: item.kept_coding_id ?? this.picked(item) };
+  }
+
   /** What the vote decided, which is not read aloud but can be reopened. */
   private decided(): BallotItem[] {
-    return this.listed().filter((one) => one.status !== ItemStatus.Disputed);
+    return this.listed().filter((one) => !this.needsChoice(one));
   }
 
   private render(): void {
@@ -341,10 +358,10 @@ export class Meeting {
     return this.order.map((id) => by.get(id) as BallotItem);
   }
 
-  /** One seat: a card while the item is still disputed or the room has opened
+  /** One seat: a card while the item still needs a choice or the room has opened
    * it, otherwise the one line it collapsed to (R-0341). */
   private seat(item: BallotItem): string {
-    return item.status === ItemStatus.Disputed
+    return this.needsChoice(item)
       ? this.row(item)
       : this.agreed(item);
   }
@@ -382,7 +399,9 @@ export class Meeting {
    * a kept or unresolved item keeps the number it had (R-0981). */
   private number(items: BallotItem[]): void {
     const written = walkOrder(items).filter((one) => one.opinions.length > 0);
-    const voted = (one: BallotItem) => one.status !== ItemStatus.Agreed;
+    // An item ratified as the voters all picked it was on the ballot.
+    const voted = (one: BallotItem) =>
+      one.status !== ItemStatus.Agreed || (one.kept_coding_id ?? null) !== null;
     [...written.filter(voted), ...written.filter((one) => !voted(one))].forEach((one, at) =>
       this.numbers.set(one.id, at + 1),
     );
@@ -429,9 +448,14 @@ export class Meeting {
       note: "",
       foot: "",
       rows: seats.map((item) => ({
-        ...rowOf(toPairing(item, this.records, this.who), this.numbers.get(item.id) ?? 0, item.kept_coding_id),
-        in: [item.status === ItemStatus.Disputed ? "open" : ""],
-        chip: item.status === ItemStatus.Agreed ? AGREED : "",
+        ...rowOf(
+          toPairing(item, this.records, this.who),
+          this.numbers.get(item.id) ?? 0,
+          this.namedBy(item).kept_coding_id,
+        ),
+        in: [this.needsChoice(item) ? "open" : ""],
+        chip:
+          item.status === ItemStatus.Agreed || this.picked(item) !== null ? AGREED : "",
         end: item.status === ItemStatus.Agreed || item.status === ItemStatus.Disputed ? "" : CHECK,
       })),
     }, slide);
@@ -579,7 +603,8 @@ export class Meeting {
 
   /** What a row is named by: an event by its date and who it is about, a person
    * by their name, a bond by both names (R-0318, R-0326). */
-  private rowName(item: BallotItem): string {
+  private rowName(row: BallotItem): string {
+    const item = this.namedBy(row);
     const first = item.opinions.find((one) => one.coding_id === item.kept_coding_id) ?? item.opinions[0];
     if (!isStructure(item.item_kind))
       return `${when(first?.item.dateTime)} · ${names(item)}`;

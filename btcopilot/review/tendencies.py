@@ -49,7 +49,7 @@ def _coder(coding, items: list[Item], agreed: dict[tuple[str, str], dict]) -> di
         theirs = mine[item.id]
         room = (
             agreed.get((item.item_kind.value, str(item.item_id)))
-            if item.status is ReviewStatus.Decided
+            if item.status is ReviewStatus.Decided or item.kept_coding_id is not None
             else None
         )
         if theirs is None or room is None:

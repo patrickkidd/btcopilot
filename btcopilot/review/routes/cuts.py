@@ -195,11 +195,12 @@ def cut_patch(cut_id: int):
         user = admin()
         if cut.vote_opened_at is None:
             raise ValueError("a cut is ratified after its vote, not before")
-        waiting = len(open_items(cut))
+        picks = decision.picked(cut)
+        waiting = sum(item.id not in picks for item in open_items(cut))
         if waiting:
             raise ValueError(f"{waiting} items still need a choice")
-        # What every coder already read the same way goes into the ground
-        # truth too: the room confirms those by ratifying rather than by
+        # What every coder already read or voted the same way goes into the
+        # ground truth too: the room confirms those by ratifying rather than by
         # choosing; what was left unresolved comes out of it.
         decision.ratify(cut, user)
         cut.ratified_at = adapter.utcnow()

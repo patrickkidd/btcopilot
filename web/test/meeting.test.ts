@@ -240,6 +240,62 @@ describe("the meeting's list", () => {
   });
 });
 
+describe("an item every voter picked the same option on", () => {
+  const picked = () => {
+    const { meeting, opened } = room(items());
+    meeting.tallies = new Map([
+      [1, { review_item_id: 1, picked_coding_id: 11, votes: [] }],
+      [3, { review_item_id: 3, picked_coding_id: null, votes: [] }],
+    ]);
+    meeting.order = [];
+    meeting.render();
+    return { meeting, opened };
+  };
+
+  // R-1021
+  it("needs no choice and is listed among the agreed, named by that option, under its ballot number", () => {
+    const { meeting, opened } = picked();
+    expect(meeting.key.innerHTML).toContain('data-list="open">1 need a choice</button>');
+    expect(meeting.bar.innerHTML).toContain("1 item still need");
+    const [, below] = meeting.body.innerHTML.split("Everyone agreed");
+    expect(below).toContain(
+      '<div class="collapsed" data-item="1"><span>May 1, 1990 · left</span><span class="mark">agreed</span>',
+    );
+    meeting.showList("all");
+    const listed = opened[0].rows.find((row) => row.id === 1)!;
+    expect(listed).toMatchObject({ number: 1, title: "left", in: [""], end: "" });
+    expect(listed.chip).toContain("agreed");
+  });
+
+  // R-1021
+  it("still opens with every option, change… and mark unresolved, and the room can keep another option", async () => {
+    const { meeting } = picked();
+    meeting.go(1);
+    const card = meeting.row(meeting.items[0], true);
+    expect(meeting.body.innerHTML).toContain(card);
+    expect([...card.matchAll(/data-(?:coding|choice)="(\w+)"/g)].map((one) => one[1])).toEqual([
+      "10", "11", "change", "unresolved",
+    ]);
+    vi.mocked(api.decide).mockClear();
+    vi.mocked(api.decide).mockRejectedValueOnce(new api.Failed(400, "PATCH /items/1", "no"));
+    const parts: Record<string, unknown> = {
+      "[data-item]": { dataset: { item: "1" }, classList: { contains: () => false } },
+      ".side.tap": { dataset: { coding: "10" } },
+    };
+    await meeting.onTap({ target: { closest: (asked: string) => parts[asked] ?? null } });
+    expect(api.decide).toHaveBeenCalledWith(1, Decision.Keep, { coding_id: 10 });
+  });
+
+  // R-1021, R-0981
+  it("keeps its ballot number after ratify wrote it in as agreed", () => {
+    const ratified = { ...told(1, ItemStatus.Disputed, ["moved", "left"], 1990), status: ItemStatus.Agreed, kept_coding_id: 11 };
+    const { meeting, opened } = room([ratified, ...items().slice(1)]);
+    meeting.showList("all");
+    expect(new Map(opened[0].rows.map((row) => [row.id, row.number]))).toEqual(new Map([[1, 1], [3, 2], [2, 3]]));
+    expect(meeting.body.innerHTML).toContain('left</span><span class="mark">agreed</span>');
+  });
+});
+
 describe("who stands where at the meeting", () => {
   /** Two coders wrote item 5 two ways and a third left it out. */
   const argued = (): BallotItem => {

@@ -1293,6 +1293,9 @@ export interface CastVote {
 
 export interface Tally {
   review_item_id: number;
+  /** The coding that leads the option every voter picked, on an item that
+   * needs no choice of the room (R-1021). */
+  picked_coding_id: number | null;
   counts: Record<VoteChoice, number>;
   votes: CastVote[];
 }
