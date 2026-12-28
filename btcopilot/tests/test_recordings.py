@@ -184,6 +184,12 @@ def test_the_request_names_the_model_and_its_price_is_known(web, token, service)
     assert heard(transcription.MODEL, 3600) == Decimal("0.23")
 
 
+def test_the_transcript_is_asked_for_without_filler_words(web, token, service):
+    # R-1022
+    upload(web, token)
+    assert [asked["disfluencies"] for asked in service.asked()] == [False]
+
+
 def test_the_same_upload_sent_again_starts_one_transcript(web, token, service):
     # R-1022
     first = upload(web, token, upload_id=UPLOAD)

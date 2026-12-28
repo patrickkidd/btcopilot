@@ -294,8 +294,8 @@ const chat = new Chat($("chat"), $("composer"), {
 });
 
 const naming = new Recording($("chat-screen"));
-const attachment = new Attachment($("attach"), $("composer").parentElement!, $("chat-screen"), $("chat"), (file, voices) =>
-  naming.name(file, voices),
+const attachment = new Attachment($("attach"), $("composer").parentElement!, $("chat-screen"), $("chat"), (...asked) =>
+  naming.name(...asked),
 );
 const longNotes = new LongNotes($("chat-screen"), window.BOOTSTRAP.notes);
 
@@ -814,6 +814,8 @@ const settings = new Settings($("account"), $("settings-back"), $("overlay"), {
   },
   onOpen: openDiagram,
   onSay: sayNow,
+  onSigningOut: () => attachment.signingOut(),
+  onSignedOut: () => attachment.signedOut(),
   onTask: () => void readTask().then(() => settings.push(TASK)),
   onAgenda: () => void agenda.load().then(() => settings.push(AGENDA)),
   notices: () => notices.list,

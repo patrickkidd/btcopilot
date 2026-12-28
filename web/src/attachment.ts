@@ -3,12 +3,12 @@ import { closeX, el, esc } from "./dom";
 import { dragScroll } from "./drag";
 import { type About, KeptRecording } from "./keptrecording";
 import { clock, Recorder, rebuilt } from "./recorder";
-import type { Saved } from "./recording";
+import { type Draft, type Saved, stands } from "./recording";
 import { Sheet } from "./sheet";
 import { threadSheet } from "./spoken";
 import { store } from "./store";
 import { toast } from "./toast";
-import type { Utterance } from "./types";
+import type { Person, Utterance } from "./types";
 
 /** iOS greys out every file in the Files picker for "audio/*" alone; the
  * endings let it pick them. */
@@ -121,8 +121,13 @@ export interface Clip {
   price: number | null;
   utterances: Utterance[];
   voices: api.Suggested[];
+  draft: Draft | null;
   saved: Saved | null;
 }
+
+/** Who the speakers are no longer holds once their transcript is gone, or the
+ * recording has moved to another diagram with other people in it. */
+const UNSAID = { voices: undefined, draft: undefined, saved: undefined };
 
 /** `about` is what the device kept of it, when the page has reloaded since. */
 export const clipOf = (file: File, about: About | null = null): Clip => ({
@@ -139,8 +144,9 @@ export const clipOf = (file: File, about: About | null = null): Clip => ({
   seconds: null,
   price: null,
   utterances: [],
-  voices: [],
-  saved: null,
+  voices: about?.voices ?? [],
+  draft: about?.draft ?? null,
+  saved: about?.saved ?? null,
 });
 
 /** A transcription the recording will not be sent with is deleted at the
@@ -153,10 +159,13 @@ export function forget(clip: Clip): void {
 
 /** A transcription that ended in error is already deleted by the server, so
  * its id is dead: nothing deletes it again, and Try again uploads the file
- * for a new one, under a new upload id. */
+ * for a new one, under a new upload id, its speakers to be named anew. */
 export function erred(clip: Clip): void {
   clip.id = "";
   clip.upload = api.turnId();
+  clip.voices = [];
+  clip.draft = null;
+  clip.saved = null;
 }
 
 /** The requests about one recording that failed: how long to wait before the
@@ -301,6 +310,37 @@ export async function voicesOf(clip: Clip): Promise<api.Suggested[]> {
   }
 }
 
+/** A finished transcript put on its recording. Who each speaker seems to be is
+ * asked, and paid for, only when no answer was kept (R-1022); speakers already
+ * saved need no asking again, unless one of them has left the diagram. */
+export async function heard(
+  clip: Clip,
+  answer: api.Transcription,
+  people: Person[],
+  keep: (voices: api.Suggested[]) => void,
+): Promise<void> {
+  clip.seconds = answer.audio_seconds;
+  clip.price = answer.price;
+  clip.utterances = answer.utterances ?? [];
+  // the clock runs on under Transcribing until the speakers are known
+  if (clip.utterances.length && !clip.voices.length) {
+    clip.voices = await voicesOf(clip);
+    keep(clip.voices);
+  }
+  if (clip.saved && !stands(clip.saved, people)) clip.saved = null;
+  const told = clip.saved ? Stage.Named : Stage.Naming;
+  clip.stage = clip.voices.length ? told : Stage.Silent;
+}
+
+/** Signing out lets go of what was not sent: AssemblyAI's copy of the
+ * recording in the box, and of the one kept on the device, is deleted while
+ * the session still may. One whose message is on its way is left to it. */
+export function unsent(clip: Clip | null, about: About | null): void {
+  const held = [clip && { ...clip, transcript: clip.id }, about];
+  const left = new Map(held.flatMap((one) => (one?.transcript && !one.going ? [[one.transcript, one.diagram]] : [])));
+  for (const [id, diagram] of left) void api.deleteTranscription(diagram, id);
+}
+
 const shown = () => document.visibilityState === "visible" && navigator.onLine;
 
 /** Calls `act` each time the page is shown again or the connection returns,
@@ -361,7 +401,8 @@ const act = (name: string, words: string) =>
   `<button class="att-act" type="button" data-act="${name}">${words}</button>`;
 
 /** The recording's chip in the box: a tap once transcribed says who each
- * speaker is; a failed one is tried again or removed. */
+ * speaker is; a failed one is tried again, while there is a transcript to ask
+ * for or sound to upload, or removed. */
 export function clipChip(clip: Clip, now: number): string {
   const open = clip.stage === Stage.Naming || clip.stage === Stage.Named;
   return (
@@ -369,7 +410,7 @@ export function clipChip(clip: Clip, now: number): string {
     `${esc(clip.saved?.title ?? clip.file.name)}</button>` +
     `<span class="att-v">${esc(values(clip, now).join(" · "))}</span>` +
     (clip.stage === Stage.Failed
-      ? act("again", "Try again") + act("remove", "Remove")
+      ? (clip.id || clip.whole ? act("again", "Try again") : "") + act("remove", "Remove")
       : clip.stage === Stage.Silent
         ? act("remove", "Remove")
         : closeX())
@@ -411,7 +452,12 @@ export class Attachment {
     field: HTMLElement,
     screen: HTMLElement,
     list: HTMLElement,
-    private readonly naming: (file: File, voices: api.Suggested[]) => Promise<Saved | null>,
+    private readonly naming: (
+      file: File,
+      voices: api.Suggested[],
+      draft: Draft | null,
+      changed: (draft: Draft) => void,
+    ) => Promise<Saved | null>,
   ) {
     this.input.type = "file";
     this.input.accept = KINDS;
@@ -546,8 +592,9 @@ export class Attachment {
       }
       if (!about.upload) this.keep(file);
       else {
-        this.kept.mark(this.place());
-        this.put(clipOf(file, about));
+        const moved = here ? {} : UNSAID;
+        this.kept.mark({ ...this.place(), ...moved });
+        this.put(clipOf(file, { ...about, ...moved }));
       }
       return true;
     } finally {
@@ -599,21 +646,21 @@ export class Attachment {
       ready,
     });
     if (answer) {
-      clip.seconds = answer.audio_seconds;
-      clip.price = answer.price;
-      clip.utterances = answer.utterances ?? [];
       // still at AssemblyAI, so its message was never stored
-      if (clip.going && this.kept.holds(clip.upload)) this.kept.mark({ going: false });
+      if (clip.going) this.mark(clip, { going: false });
       clip.going = false;
-      // the clock runs on under Transcribing until the speakers are known
-      if (clip.utterances.length) clip.voices = await voicesOf(clip);
-      else clip.stage = Stage.Silent;
+      await heard(clip, answer, store.current().record.people, (voices) => this.mark(clip, { voices }));
     }
     if (!live()) return;
     window.clearInterval(this.ticking);
-    if (clip.voices.length) clip.stage = Stage.Naming;
     this.draw();
-    if (clip.voices.length) await this.name(clip, run);
+    if (clip.stage === Stage.Naming) await this.name(clip, run);
+  }
+
+  /** What became of a recording, on the device's copy when it is the one kept
+   * there. */
+  private mark(clip: Clip, more: Partial<About>): void {
+    if (this.kept.holds(clip.upload)) this.kept.mark(more);
   }
 
   /** The transcript an upload started is kept on the device with the
@@ -639,16 +686,21 @@ export class Attachment {
   private dead(clip: Clip): void {
     const kept = this.kept.holds(clip.upload);
     erred(clip);
-    if (kept && clip.recorded) this.kept.mark({ upload: clip.upload, transcript: undefined, going: false });
+    if (kept && clip.recorded) this.kept.mark({ upload: clip.upload, transcript: undefined, going: false, ...UNSAID });
     else if (kept) this.kept.forget();
   }
 
   /** Who each speaker is, said in the sheet that opens by itself once the
-   * transcript is in; going down without Save leaves the chip to tap again. */
+   * transcript is in; going down without Save leaves the chip to tap again,
+   * with what was chosen so far. */
   private async name(clip: Clip, run: number): Promise<void> {
-    const saved = await this.naming(clip.file, clip.voices);
+    const saved = await this.naming(clip.file, clip.voices, clip.draft, (draft) => {
+      clip.draft = draft;
+      this.mark(clip, { draft });
+    });
     if (run !== this.run || !saved) return;
     clip.saved = saved;
+    this.mark(clip, { saved });
     clip.stage = Stage.Named;
     this.draw();
   }
@@ -664,6 +716,20 @@ export class Attachment {
       if (removed && kept) this.kept.forget();
     }
     this.empty();
+  }
+
+  /** About to sign out. The box and the device keep the recording until the
+   * session is over: with no connection there is no signing out. */
+  signingOut(): void {
+    unsent(this.clip, this.kept.now());
+  }
+
+  /** Signed out: a recording not sent goes, as words not sent do, and none
+   * stays on the device. */
+  signedOut(): void {
+    this.empty();
+    this.recorder.drop();
+    this.kept.forget();
   }
 
   private empty(): void {
@@ -711,7 +777,7 @@ export class Attachment {
     const file = this.picked.file;
     this.empty();
     if (!clip) return file;
-    if (this.kept.holds(clip.upload)) this.kept.mark({ going: true });
+    this.mark(clip, { going: true });
     this.going = clip;
     return { transcription: clip.id, ...clip.saved! };
   }

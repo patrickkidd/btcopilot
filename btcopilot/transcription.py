@@ -192,6 +192,8 @@ def start(audio) -> str:
             "audio_url": put.json()["upload_url"],
             "speech_models": [MODEL],
             "speaker_labels": True,
+            # this model writes "um" and "uh" down unless told not to
+            "disfluencies": False,
         },
     )
     asked.raise_for_status()

@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
-import { because, dayOf, guessed, namedFor, Who, type Choice } from "../src/recording";
+import type { Suggested } from "../src/api";
+import { because, dayOf, drafted, guessed, namedFor, standing, stands, suggestable, Who, type Choice } from "../src/recording";
+import type { Person } from "../src/types";
 
 // R-1010
 it("dates a recording by the person's own calendar day, not the day in UTC", () => {
@@ -49,4 +51,25 @@ it("takes a recording with no clinician in it, or any mix of speakers", () => {
 // R-1010
 it("dates a recording by the day its file was made", () => {
   expect(dayOf(new File(["a"], "x.m4a", { lastModified: Date.UTC(2026, 10, 2, 15) }))).toBe("2026-11-02");
+});
+
+// R-1022
+it("no longer names or suggests a person who has left the diagram since the recording was kept", () => {
+  const person = (id: number) => ({ id, name: "Gerald", last_name: null }) as Person;
+  const voices: Suggested[] = [
+    { label: "A", said: "Thank you both", suggestion: { person_id: null, because: "Thank you both", speaker: "A" } },
+    { label: "B", said: "Galway.", suggestion: { person_id: 5, because: "Thank you, Gerald", speaker: "A" } },
+  ];
+  const draft = drafted(new File(["a"], "Talk.m4a", { lastModified: Date.UTC(2026, 10, 2, 15) }), voices);
+  draft.chosen.set("C", { who: Who.New, name: "Rosalie", last: "" });
+  expect(standing(draft, [person(5)])).toEqual(draft);
+  const left = standing(draft, [person(6)]);
+  expect([...left.chosen.keys()]).toEqual(["A", "C"]);
+  expect([...left.suggested]).toEqual(["A"]);
+  expect([left.title, left.date]).toEqual(["Talk.m4a", "2026-11-02"]);
+  expect(suggestable(voices, [person(5)])).toEqual(voices);
+  expect(suggestable(voices, [person(6)]).map((one) => one.suggestion)).toEqual([voices[0].suggestion, null]);
+  const saved = { voices: { A: { clinician: true }, B: { person_id: 5 } }, title: "Talk", date: "2026-11-02" } as const;
+  expect(stands(saved, [person(5)])).toBe(true);
+  expect(stands(saved, [person(6)])).toBe(false);
 });

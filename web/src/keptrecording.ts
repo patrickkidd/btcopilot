@@ -3,8 +3,12 @@
  * kept at a time. Its pieces of sound are stored under their order, and what
  * rebuilds it under ABOUT; it goes once the message it is in is sent or the
  * person discards or removes it. A picked file has no pieces here: only its
- * transcript's id, title and date are kept, once the server has its upload
- * (R-1022). */
+ * transcript's id, title and date are kept, once the server has its upload.
+ * Who each speaker seems to be and what the person has said of them stay with
+ * it too (R-1022), and signing out clears it all. */
+
+import type { Suggested } from "./api";
+import type { Draft, Saved } from "./recording";
 
 /** What rebuilds a kept recording, and where it was made. */
 export interface About {
@@ -26,6 +30,12 @@ export interface About {
   transcript?: string;
   /** Its message was sent, and no answer to it has come yet. */
   going?: boolean;
+  /** Who each speaker seems to be, once answered: that call is paid for. */
+  voices?: Suggested[];
+  /** What the drawer that names the speakers was left holding. */
+  draft?: Draft;
+  /** What was saved there. */
+  saved?: Saved;
 }
 
 export interface Found {
@@ -144,13 +154,19 @@ export class KeptRecording {
     return !this.failed && this.about?.upload === upload;
   }
 
+  /** What is kept, as far as this page has asked the device. */
+  now(): About | null {
+    return this.about ?? null;
+  }
+
   /** Whether it was in the message box of another diagram than this one, where
    * it goes back when that diagram opens. */
   elsewhere(diagram: number | null): boolean {
     return !!this.about?.upload && this.about.diagram !== diagram;
   }
 
-  /** Once its message is sent, or the person discarded or removed it. */
+  /** Once its message is sent, or the person discarded or removed it, or
+   * signed out. */
   forget(): void {
     this.about = null;
     this.then((shelf) => shelf.clear());

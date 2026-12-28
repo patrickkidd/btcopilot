@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/api";
 import { said } from "../src/api";
 import {
+  Attachment,
   type Clip,
   clipChip,
   clipOf,
   erred,
   forget,
   GIVE_UP_MS,
+  heard,
   holding,
   MENU,
   fileChip,
@@ -20,10 +22,15 @@ import {
   readSheet,
   Stage,
   transcript,
+  unsent,
   values,
   voicesOf,
 } from "../src/attachment";
-import type { About } from "../src/keptrecording";
+import { type About, KeptRecording } from "../src/keptrecording";
+import { rebuilt } from "../src/recorder";
+import { drafted, Who } from "../src/recording";
+import type { Person } from "../src/types";
+import { MemoryShelf } from "./shelf";
 
 const pdf = () => new File(["%PDF"], "Mom's letter.pdf", { type: "application/pdf" });
 
@@ -380,6 +387,20 @@ describe("a recording on its way to its transcript", () => {
   });
 
   // R-1022
+  it("offers Try again only while there is a transcript to ask for or sound to upload", async () => {
+    const named = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
+    expect(await transcript(named, new Stand(named, [broke]))).toBeNull();
+    expect(clipChip(named, 0)).toContain('data-act="again"');
+    expect(await transcript(named, new Stand(named, [gone]))).toBeNull();
+    expect(clipChip(named, 0)).toContain("Could not transcribe");
+    expect(clipChip(named, 0)).not.toContain('data-act="again"');
+    expect(clipChip(named, 0)).toContain('data-act="remove"');
+    const whole = clipOf(memo());
+    expect(await transcript(whole, new Stand(whole, [refused]))).toBeNull();
+    expect(clipChip(whole, 0)).toContain('data-act="again"');
+  });
+
+  // R-1022
   it("lets go of a recording whose message was stored though the page never heard so", async () => {
     const back = clipOf(memo(), about({ transcript: "t9", going: true }));
     const means = new Stand(back, [gone]);
@@ -411,5 +432,123 @@ describe("a recording on its way to its transcript", () => {
       { label: "A", said: "Galway.", suggestion: null },
     ]);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("a transcribed recording after the page reloads", () => {
+  const gerald = { id: 5, name: "Gerald", last_name: "Whitlock" } as Person;
+  const voices: api.Suggested[] = [
+    { label: "A", said: "Where were you born?", suggestion: null },
+    { label: "B", said: "Galway.", suggestion: { person_id: 5, because: "Thank you, Gerald", speaker: "A" } },
+  ];
+  const talk = (): api.Transcription => ({
+    ...done(),
+    utterances: voices.map(({ label, said }) => ({ speaker: label, text: said })),
+  });
+  let asked: string[] = [];
+
+  beforeEach(() => {
+    asked = [];
+    vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      asked.push(`${init.method} ${url}`);
+      return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json(voices);
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** What a page opened anew finds of what this one kept. */
+  async function reloaded(more: Partial<About>): Promise<Clip> {
+    const shelf = new MemoryShelf();
+    const before = new KeptRecording(async () => shelf);
+    before.begin(about({ transcript: "t9" }));
+    before.add(new Blob(["sound"]), 150, 0, "audio/mp4");
+    before.mark(more);
+    await before.written();
+    const found = (await new KeptRecording(async () => shelf).find())!;
+    return clipOf(rebuilt(found), found.about);
+  }
+
+  // R-1022
+  it("asks who each speaker seems to be once, and never again after a reload", async () => {
+    const first = clipOf(memo());
+    const kept: Partial<About> = {};
+    await heard(first, talk(), [gerald], (voices) => (kept.voices = voices));
+    expect(asked).toHaveLength(1);
+    expect(kept.voices).toEqual(voices);
+    const back = await reloaded(kept);
+    await heard(back, talk(), [gerald], () => {});
+    expect(asked).toHaveLength(1);
+    expect(back.voices).toEqual(voices);
+    expect(back.stage).toBe(Stage.Naming);
+  });
+
+  // R-1022
+  it("comes back with the names chosen, its title and date, saved or not", async () => {
+    const draft = drafted(memo(), voices);
+    draft.chosen.set("A", { who: Who.Outside, name: "Aunt Rosalie" });
+    Object.assign(draft, { title: "Talk with Gerald", date: "2026-11-02" });
+    const unsaved = await reloaded({ voices, draft });
+    await heard(unsaved, talk(), [gerald], () => {});
+    expect(unsaved.stage).toBe(Stage.Naming);
+    expect(unsaved.draft).toEqual(draft);
+    const saved = { voices: { A: { name: "Aunt Rosalie" }, B: { person_id: 5 } }, title: "Talk with Gerald", date: "2026-11-02" };
+    const named = await reloaded({ voices, draft, saved });
+    await heard(named, talk(), [gerald], () => {});
+    expect(named.stage).toBe(Stage.Named);
+    expect(named.saved).toEqual(saved);
+    expect(clipChip(named, 0)).toContain("Talk with Gerald");
+  });
+
+  // R-1022
+  it("asks again who the speakers are when one of them has left the diagram", async () => {
+    const back = await reloaded({ voices, saved: { voices: { B: { person_id: 5 } }, title: "Talk", date: "2026-11-02" } });
+    await heard(back, talk(), [], () => {});
+    expect(back.saved).toBeNull();
+    expect(back.stage).toBe(Stage.Naming);
+  });
+
+  // R-1022
+  it("names the speakers anew once their transcript is gone, since the next one may tell them apart otherwise", async () => {
+    const back = await reloaded({ voices, draft: drafted(memo(), voices), saved: { voices: {}, title: "Talk", date: "2026-11-02" } });
+    erred(back);
+    expect([back.voices, back.draft, back.saved]).toEqual([[], null, null]);
+  });
+
+  // R-1022
+  it("deletes AssemblyAI's copy of what was not sent when signing out, and leaves one whose message is on its way", () => {
+    const clip = Object.assign(clipOf(memo()), { id: "t1", diagram: 7 });
+    unsent(clip, about({ upload: clip.upload, transcript: "t1" }));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatch(/^DELETE .*\/transcriptions\/t1\?diagram_id=7$/);
+    unsent(clip, about({ transcript: "t9", diagram: 8 }));
+    expect(asked.slice(1).map((one) => one.replace(/.*\//, ""))).toEqual(["t1?diagram_id=7", "t9?diagram_id=8"]);
+    unsent(null, about({ transcript: "t9", going: true }));
+    unsent(clipOf(memo()), null);
+    expect(asked).toHaveLength(3);
+  });
+
+  // R-1022
+  it("leaves no recording on the device or in the box once signed out", async () => {
+    vi.stubGlobal("window", { clearInterval: () => {} });
+    const shelf = new MemoryShelf();
+    const kept = new KeptRecording(async () => shelf);
+    const clip = Object.assign(clipOf(memo()), { id: "t1", diagram: 7 });
+    kept.begin(about({ upload: clip.upload, transcript: "t1", voices }));
+    kept.add(new Blob(["sound"]), 150, 0, "audio/mp4");
+    const drop = vi.fn();
+    const box: Attachment = Object.assign(Object.create(Attachment.prototype), {
+      kept, clip, recorder: { drop, busy: () => false }, picked: new Picked(), slot: {}, run: 0,
+    });
+    box.signingOut();
+    await kept.written();
+    expect(asked).toHaveLength(1);
+    expect(box.has()).toBe(true);
+    expect(await shelf.entries()).toHaveLength(2);
+    box.signedOut();
+    await kept.written();
+    expect(await shelf.entries()).toEqual([]);
+    expect(box.has()).toBe(false);
+    expect(drop).toHaveBeenCalled();
   });
 });

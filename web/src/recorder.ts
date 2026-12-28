@@ -116,6 +116,7 @@ export class Recorder {
   private media: MediaRecorder | null = null;
   private lock: WakeLockSentinel | null = null;
   private ended: Ended | null = null;
+  private dropped = false;
 
   constructor(
     host: HTMLElement,
@@ -150,6 +151,7 @@ export class Recorder {
     this.media = media;
     this.chunks = [];
     this.ended = null;
+    this.dropped = false;
     this.arrivals = [];
     const start = new Date();
     this.started = start.getTime();
@@ -169,8 +171,8 @@ export class Recorder {
       window.clearInterval(this.ticking);
       const type = media.mimeType || kind;
       this.file = new File(this.chunks, nameFor(start, type), { type });
-      if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
-      else this.done(true);
+      if (this.ended && !this.dropped) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
+      else this.done(!this.dropped);
     });
     this.arrivals.push(Date.now());
     media.start(PIECE_MS);
@@ -214,6 +216,14 @@ export class Recorder {
     if (this.media?.state !== "recording") return;
     this.ended = why;
     this.media.stop();
+  }
+
+  /** Signed out: the microphone is let go, and nothing made or offered is
+   * kept. */
+  drop(): void {
+    this.dropped = true;
+    if (this.media?.state === "recording") this.stop();
+    else if (this.sheet.up) this.done(false);
   }
 
   private done(keep: boolean): void {

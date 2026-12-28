@@ -1,27 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { type About, KeptRecording, type Shelf } from "../src/keptrecording";
+import { type About, KeptRecording } from "../src/keptrecording";
 import { rebuilt } from "../src/recorder";
-
-/** The device's storage, in memory, ordered by key as IndexedDB orders it:
- * numbers before words. */
-class Memory implements Shelf {
-  kept = new Map<IDBValidKey, unknown>();
-  refuse = false;
-
-  async put(key: IDBValidKey, value: unknown): Promise<void> {
-    if (this.refuse) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-    this.kept.set(key, value);
-  }
-
-  async entries(): Promise<[IDBValidKey, unknown][]> {
-    const rank = (key: IDBValidKey) => (typeof key === "number" ? 0 : 1);
-    return [...this.kept].sort(([a], [b]) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0));
-  }
-
-  async clear(): Promise<void> {
-    this.kept.clear();
-  }
-}
+import { MemoryShelf } from "./shelf";
 
 const about: About = {
   kind: "audio/mp4",
@@ -34,7 +14,7 @@ const about: About = {
 
 const piece = (text: string) => new Blob([text], { type: "audio/mp4" });
 
-function recorded(memory = new Memory()) {
+function recorded(memory = new MemoryShelf()) {
   const kept = new KeptRecording(async () => memory);
   kept.begin(about);
   ["one ", "two ", "three ", "four ", "five ", "six ", "seven ", "eight ", "nine ", "ten ", "eleven ", "twelve"].forEach(
@@ -92,7 +72,7 @@ it("keeps the upload and its transcript with the recording, and finds them after
 
 // R-1022
 it("keeps of a picked file only its transcript, name and date", async () => {
-  const memory = new Memory();
+  const memory = new MemoryShelf();
   const kept = new KeptRecording(async () => memory);
   kept.begin({ ...about, title: "Uncle.m4a", upload: "u1", transcript: "t1" });
   await kept.written();
@@ -125,7 +105,7 @@ it("keeps one recording at a time: a new one takes the old one's place", async (
 // R-1012
 it("goes on recording in memory when the device will not store it, and says so in the console", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-  const memory = new Memory();
+  const memory = new MemoryShelf();
   memory.refuse = true;
   const { kept } = recorded(memory);
   await kept.written();

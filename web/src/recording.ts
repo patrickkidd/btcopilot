@@ -72,6 +72,51 @@ export interface Saved {
   date: string;
 }
 
+/** What the drawer holds for one recording, saved or not. It is kept with the
+ * recording, so it is there again after a reload (R-1022). */
+export interface Draft {
+  chosen: Map<string, Choice>;
+  /** The voices still showing the app's suggestion, untouched. */
+  suggested: Set<string>;
+  title: string;
+  date: string;
+}
+
+/** The drawer the first time it opens: the app's suggestions, the file's own
+ * name and the day it was made. */
+export function drafted(file: File, voices: api.Suggested[]): Draft {
+  const guesses = voices.flatMap(({ label, suggestion }): [string, Choice][] =>
+    suggestion ? [[label, guessed(suggestion)]] : [],
+  );
+  return {
+    chosen: new Map(guesses),
+    suggested: new Set(guesses.map(([label]) => label)),
+    title: file.name,
+    date: dayOf(file),
+  };
+}
+
+const among = (people: Person[], id: number) => people.some((one) => one.id === id);
+
+/** What was kept may name a person taken out of the diagram since: that
+ * speaker is asked again, and that person is no longer suggested. */
+export const standing = (draft: Draft, people: Person[]): Draft => {
+  const chosen = new Map(
+    [...draft.chosen].filter(([, choice]) => choice.who !== Who.Person || among(people, choice.id)),
+  );
+  return { ...draft, chosen, suggested: new Set([...draft.suggested].filter((label) => chosen.has(label))) };
+};
+
+export const suggestable = (voices: api.Suggested[], people: Person[]): api.Suggested[] =>
+  voices.map((voice) => {
+    const id = voice.suggestion?.person_id ?? null;
+    return id === null || among(people, id) ? voice : { ...voice, suggestion: null };
+  });
+
+/** Whether everyone saved for a recording is still in the diagram. */
+export const stands = (saved: Saved, people: Person[]): boolean =>
+  Object.values(saved.voices).every((one) => !("person_id" in one) || among(people, one.person_id));
+
 const year = (person: Person) => person.birth?.slice(0, 4) ?? "";
 
 /** The calendar day a file was made on the person's device, as the date
@@ -113,13 +158,11 @@ export class Recording {
   /** Set while the sheet names the speakers of a recording in the chat;
    * answered with what Save keeps, or null once the sheet goes down without. */
   private saved: ((answer: Saved | null) => void) | null = null;
-  private chosen = new Map<string, Choice>();
-  /** The voices still showing the app's suggestion, untouched. */
-  private suggested = new Set<string>();
+  private draft!: Draft;
+  /** Told of each change to the draft. */
+  private changed!: (draft: Draft) => void;
   /** The voice the pick-list is choosing for. */
   private picking = "";
-  private title = "";
-  private date = "";
 
   constructor(overlay: HTMLElement) {
     this.scrim.hidden = true;
@@ -160,24 +203,20 @@ export class Recording {
     dragScroll(this.body);
   }
 
-  private suggest(): void {
-    for (const voice of this.voices) {
-      if (!voice.suggestion) continue;
-      this.chosen.set(voice.label, guessed(voice.suggestion));
-      this.suggested.add(voice.label);
-    }
-  }
-
   /** A recording put into the chat, transcribed: who each speaker is, and the
-   * date and title it is kept under (R-1008, R-1010). */
-  name(file: File, voices: api.Suggested[]): Promise<Saved | null> {
+   * date and title it is kept under (R-1008, R-1010). `draft` is what the
+   * drawer was last left holding for it. */
+  name(
+    file: File,
+    voices: api.Suggested[],
+    draft: Draft | null,
+    changed: (draft: Draft) => void,
+  ): Promise<Saved | null> {
     this.saved?.(null);
-    this.title = file.name;
-    this.date = dayOf(file);
-    this.chosen.clear();
-    this.suggested.clear();
-    this.voices = voices;
-    this.suggest();
+    const people = this.people();
+    this.voices = suggestable(voices, people);
+    this.draft = standing(draft ?? drafted(file, this.voices), people);
+    this.changed = changed;
     const answer = new Promise<Saved | null>((done) => (this.saved = done));
     this.render();
     this.raise();
@@ -185,23 +224,30 @@ export class Recording {
   }
 
   private async save(): Promise<void> {
-    if (!this.title.trim()) {
+    if (!this.draft.title.trim()) {
       toast("Give the recording a title");
       return;
     }
-    const voices = namedFor(this.chosen, await this.made());
+    // another recording may be in the drawer once the new people are added
+    const { draft, changed } = this;
+    const voices = namedFor(draft.chosen, await this.made(draft, changed));
     const answer = this.saved!;
     this.saved = null;
     this.lower();
-    answer({ voices, title: this.title.trim(), date: this.date });
+    answer({ voices, title: draft.title.trim(), date: draft.date });
   }
 
-  /** The new people the speakers named, added to the diagram, by speaker. */
-  private async made(): Promise<Map<string, number>> {
+  /** The new people the speakers named, added to the diagram, by speaker. Each
+   * is from then on a person in the diagram, never added again. */
+  private async made(draft: Draft, changed: (draft: Draft) => void): Promise<Map<string, number>> {
     const made = new Map<string, number>();
-    for (const [label, choice] of this.chosen)
-      if (choice.who === Who.New)
-        made.set(label, (await api.savePerson(null, { name: choice.name, last_name: choice.last || null }, store.id()!)).id);
+    for (const [label, choice] of [...draft.chosen])
+      if (choice.who === Who.New) {
+        const { id } = await api.savePerson(null, { name: choice.name, last_name: choice.last || null }, store.id()!);
+        made.set(label, id);
+        draft.chosen.set(label, { who: Who.Person, id });
+        changed(draft);
+      }
     if (made.size) await store.refresh(Part.Record);
     return made;
   }
@@ -213,8 +259,8 @@ export class Recording {
   /** One speaker: the label and first words outside, who they are inside,
    * and the words a suggestion rests on when they are not those first words. */
   private block(voice: api.Suggested): string {
-    const choice = this.chosen.get(voice.label);
-    const guess = this.suggested.has(voice.label) ? voice.suggestion : null;
+    const choice = this.draft.chosen.get(voice.label);
+    const guess = this.draft.suggested.has(voice.label) ? voice.suggestion : null;
     return (
       `<div class="rv-voice" data-for="${esc(voice.label)}">` +
       `<div class="rv-said"><span class="rv-lab">Speaker ${esc(voice.label)}</span> ` +
@@ -235,14 +281,15 @@ export class Recording {
       `<div class="ghead">Recording</div>` +
       `<div class="row side"><div class="rmain"><div class="r1 rtitle">Date</div></div>` +
       `<input class="rwhen said" type="date" data-name="date" aria-label="Date" ` +
-      `value="${esc(this.date)}"></div>` +
+      `value="${esc(this.draft.date)}"></div>` +
       `<div class="row side"><div class="rmain"><div class="r1 rtitle">Title</div></div>` +
       `<input class="rwhen said" type="text" data-name="title" aria-label="Title" ` +
-      `value="${esc(this.title)}"></div>`;
+      `value="${esc(this.draft.title)}"></div>`;
     for (const input of this.body.querySelectorAll<HTMLInputElement>("input"))
       input.addEventListener("input", () => {
-        if (input.dataset.name === "date") this.date = input.value;
-        else this.title = input.value;
+        if (input.dataset.name === "date") this.draft.date = input.value;
+        else this.draft.title = input.value;
+        this.changed(this.draft);
       });
     this.settle();
   }
@@ -255,7 +302,7 @@ export class Recording {
   }
 
   private settle(): void {
-    this.make.disabled = !ready(this.voices.map((voice) => voice.label), this.chosen);
+    this.make.disabled = !ready(this.voices.map((voice) => voice.label), this.draft.chosen);
   }
 
   /** The pick-list for one speaker: the suggestion first, then the diagram's
@@ -263,7 +310,7 @@ export class Recording {
   private offer(label: string): void {
     this.picking = label;
     const voice = this.voices.find((one) => one.label === label)!;
-    const choice = this.chosen.get(label);
+    const choice = this.draft.chosen.get(label);
     const guess = voice.suggestion ? guessed(voice.suggestion) : null;
     const isCur = (test: Choice) => JSON.stringify(test) === JSON.stringify(choice);
     const person = (one: Person, side = year(one)) =>
@@ -325,10 +372,8 @@ export class Recording {
       return this.form("Someone not in the diagram", field("name", "Name"), "Nobody is added to the diagram.");
     if (act === Act.Back) return this.offer(label);
     if (act === Act.Clear) {
-      this.chosen.delete(label);
-      this.suggested.delete(label);
-      this.list.lower();
-      return this.redraw(label);
+      this.draft.chosen.delete(label);
+      return this.settled(label);
     }
     const last = this.list.panel.querySelector(`[data-f="last"]`);
     this.set(
@@ -338,8 +383,14 @@ export class Recording {
   }
 
   private set(label: string, choice: Choice): void {
-    this.chosen.set(label, choice);
-    this.suggested.delete(label);
+    this.draft.chosen.set(label, choice);
+    this.settled(label);
+  }
+
+  /** The person has said who this speaker is, or taken it back. */
+  private settled(label: string): void {
+    this.draft.suggested.delete(label);
+    this.changed(this.draft);
     this.list.lower();
     this.redraw(label);
   }
