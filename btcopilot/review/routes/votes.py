@@ -4,6 +4,7 @@ people are voting (R-0272); the vote informs, the meeting decides (R-0274)."""
 from flask import jsonify, request
 
 from btcopilot.extensions import db
+from btcopilot.review import decision
 from btcopilot.review.adapter import User
 from btcopilot.review.models import Item, Vote, VoteChoice
 from btcopilot.review.routes.coders import initials
@@ -84,17 +85,20 @@ def _votes_open(cut, user) -> bool:
 def tally_index():
     """What the meeting screen reads: the counts per choice, and every vote
     with the name of the coder who cast it. The meeting is where names appear
-    for the first time (R-0252)."""
+    for the first time (R-0252). `picked_coding_id` leads the option every
+    voter picked, on an item that needs no choice of the room (R-1021)."""
     admin()
     cut = cut_or_404(request.args.get("cut_id", type=int) or 0)
     rows = Item.query.filter_by(cut_id=cut.id).all()
     # Initials for everyone, the reader too, as on the versions the coders
     # wrote: the room reads this screen together (R-0342).
     names = {user.id: initials(user) for user in User.query.all()}
+    picks = decision.picked(cut)
     return jsonify(
         [
             {
                 "review_item_id": item.id,
+                "picked_coding_id": picks.get(item.id),
                 "counts": _counts(item),
                 "votes": [
                     {

@@ -741,6 +741,7 @@ What it is for: closing what the vote could not, and ratifying the record.
 - The list travels to that card rather than jumping to it, so the room sees which way it moved. [built] {R-0341}
 - A choice made on an item never moves it: it stays where the sort put it, collapses to one line saying the words of the version the room kept or that it was left unresolved, and tapping that line opens the card again with the choice lit. Only the order chips in the list order the page again. [built] {R-0341}
 - Every open item must be given one of three choices: keep a version, change it, or mark it unresolved. [built] {R-0257}
+- An item every coder voted the same option on needs no choice: it is listed with the agreed ones, still opens and can still be decided otherwise, and ratify writes in the option they all picked. A missing vote, a different vote or a vote to drop leaves the item open. [built] {R-1021}
 - The ratify button stays dead until every open item has a choice, and says how many still need one. [built] {R-0257}
 - Each choice made in the meeting is a decision, and only decided events feed the coding guidelines; plenty stay unresolved for a while, and that is expected. [built] {R-0309}
 - An item marked unresolved is kept as data and left out of the agreed record. [built] {R-0250}

@@ -170,6 +170,11 @@ with app.app_context():
         [(keys, "Same number", PairingConfidence.Sure) for keys in by_id.values()],
         versions,
     )
+    cut.pairing_agent = {
+        "model": "seeded",
+        "prompt": pairing.version(),
+        "state": pairing.State.Built,
+    }
     cut.vote_opened_at = adapter.utcnow()
     snapshot.recompute(cut)
     db.session.commit()

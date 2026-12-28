@@ -86,17 +86,16 @@ test.describe(() => {
 
 
     // ── 1. the table, with the vote open ──────────────────────────────────
-    // A new admin is a coder too and signs in onto the task card, which hides
-    // the account button, so the table is reached by its own address. The app
-    // keeps a stream open, so the network never goes idle.
+    // The admin has no coding of the cut, so no task card is due and they sign
+    // in onto the chat; the table is reached by its own address. The app keeps
+    // a stream open, so the network never goes idle.
     await page.goto(path, { waitUntil: "load" });
-    await page.locator("#task-screen").waitFor();
+    await page.locator("#splash").waitFor({ state: "detached" });
 
-    // ── the vote: a concept link opens inside the app ─────────────────────
+    // ── the vote opens ────────────────────────────────────────────────────
     await go(`/app/vote/${cut}`);
     await page.locator("#ballot-screen").waitFor();
     await page.waitForTimeout(1200);
-    await concept("#ballot-screen");
 
     await go("/app/account/meeting");
     await page.locator("#agenda-screen").waitFor();
@@ -115,15 +114,16 @@ test.describe(() => {
     await page.locator(run).click();
     await page.waitForTimeout(1800);
     check(await visible("#meeting-screen"), "the meeting opens as its own screen");
-    check(/ratify$/.test(await text("#title")), "the title says ratify");
+    check((await text("#title")).trim() === "Meeting", "the title says Meeting");
     await concept("#meeting-screen");
     const rows = await page.locator(".drow").count();
     const collapsed = await page.locator(".collapsed").count();
-    const dots = await page.locator("#meeting-view circle").count();
-    say(`open=${rows} settled=${collapsed} dots=${dots}`);
+    const key = await text("#meeting-key");
+    say(`open=${rows} settled=${collapsed} figures="${key}"`);
     check(rows >= 2, `every disputed item is a row (${rows})`);
     check(collapsed >= 1, `the agreed ones are collapsed below (${collapsed})`);
-    check(dots >= 2, `the agreement timeline is above the list (${dots})`);
+    // R-0981: figures that open the numbered list, and no strip of dots.
+    check(key.includes(`${rows} need a choice`), `the count of open items is above the list ("${key}")`);
     const names = await page.locator(".tline").first().innerText();
     say(`the first tally line: "${names.replace(/\s+/g, " ")}"`);
     check(/ballot\d|[A-Z]\./.test(names), "names are on the tally line");

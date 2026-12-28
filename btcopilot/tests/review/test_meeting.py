@@ -9,7 +9,15 @@ from mock import patch
 from btcopilot.extensions import db
 from btcopilot.models import Diagram, User
 from btcopilot.review import divergence, export, pairing, ruledraft, snapshot
-from btcopilot.review.models import Cut, Item, ReviewStatus, Rule, RuleSource
+from btcopilot.review.models import (
+    Cut,
+    Item,
+    ReviewStatus,
+    Rule,
+    RuleSource,
+    Vote,
+    VoteChoice,
+)
 from btcopilot.review.models.item import PairingConfidence
 from btcopilot.review.pairing import Answer, Entry, Pairing
 from btcopilot.schema import ItemKind
@@ -809,3 +817,151 @@ def test_a_ratified_cut_never_closes_its_vote_again(
     assert refused.get_data(as_text=True) == (
         "This cut is ratified, so its vote cannot be closed again."
     )
+
+
+def two_apart(test_user, test_user_2, cut):
+    """Ann, whom both coders wrote; her worry, which they read differently;
+    her move, which only the second wrote. Both coders' codings are done."""
+    first = coded(
+        test_user,
+        cut,
+        {"people": [person(1, "Ann")], "events": [shift(10, 1, "worried")]},
+    )
+    second = coded(
+        test_user_2,
+        cut,
+        {
+            "people": [person(1, "Ann")],
+            "events": [
+                dict(shift(20, 1, "worried"), symptom="down"),
+                shift(21, 1, "moved", "2021-06-01"),
+            ],
+        },
+    )
+    return first, second
+
+
+def described(cut, words: str) -> Item:
+    return next(
+        item
+        for item in db.session.get(Cut, cut.id).items
+        if item.item_kind is ItemKind.Event
+        and item.opinions[0]["item"]["description"] == words
+    )
+
+
+def vote(client, item: Item, coding=None):
+    """A vote for that coding's version, or with none to drop the item."""
+    said = (
+        {"choice": "opinion", "value": {"coding_id": coding.id}}
+        if coding
+        else {"choice": "drop"}
+    )
+    assert client.put(f"/review/items/{item.id}/vote", json=said).status_code == 200
+
+
+def picks(patrick, cut) -> dict[int, int | None]:
+    tally = patrick.get(f"/review/tallies?cut_id={cut.id}").get_json()
+    return {row["review_item_id"]: row["picked_coding_id"] for row in tally}
+
+
+def test_an_item_every_voter_picked_the_same_option_on_is_ratified_with_no_choice(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-1021
+    _, second = two_apart(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    worried, moved = described(cut, "worried"), described(cut, "moved")
+    for client in (patrick, coder):
+        vote(client, worried, second)
+        vote(client, moved)
+    assert picks(patrick, cut)[worried.id] == second.id
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert "1 items still need a choice" in refused.get_data(as_text=True)
+    ballot = coder.get(f"/review/items?cut_id={cut.id}").get_json()
+    assert next(i for i in ballot if i["id"] == worried.id)["status"] == "disputed"
+
+    patrick.patch(f"/review/items/{moved.id}", json={"choice": "unresolved"})
+    done = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert done.status_code == 200
+    item = db.session.get(Item, worried.id)
+    assert (item.status, item.kept_coding_id) == (ReviewStatus.Agreed, second.id)
+    events = export.ratified_record(db.session.get(Cut, cut.id))["events"]
+    assert [(one["description"], one["symptom"]) for one in events] == [("worried", "down")]
+
+
+def test_an_item_needs_a_choice_when_a_vote_is_missing_different_or_a_drop(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-1021
+    first, second = two_apart(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    worried, moved = described(cut, "worried"), described(cut, "moved")
+    vote(patrick, worried, first)
+    assert picks(patrick, cut)[worried.id] is None
+
+    vote(coder, worried, second)
+    assert picks(patrick, cut)[worried.id] is None
+
+    mine = Vote.query.filter_by(review_item_id=worried.id, user_id=test_user_2.id).one()
+    mine.choice, mine.value = VoteChoice.Change, {"title": "worried"}
+    db.session.commit()
+    assert picks(patrick, cut)[worried.id] is None
+
+    vote(patrick, moved)
+    vote(coder, moved)
+    assert picks(patrick, cut)[moved.id] is None
+
+
+def test_the_room_can_still_settle_an_item_every_voter_picked_the_same_option_on(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-1021
+    first, second = two_apart(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    worried, moved = described(cut, "worried"), described(cut, "moved")
+    for client in (patrick, coder):
+        vote(client, worried, second)
+        vote(client, moved, second)
+    patrick.patch(
+        f"/review/items/{worried.id}",
+        json={"choice": "keep", "value": {"coding_id": first.id}},
+    )
+    patrick.patch(f"/review/items/{moved.id}", json={"choice": "unresolved"})
+    done = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert done.status_code == 200
+    assert db.session.get(Item, worried.id).status is ReviewStatus.Decided
+    assert db.session.get(Item, moved.id).status is ReviewStatus.Unresolved
+    events = export.ratified_record(db.session.get(Cut, cut.id))["events"]
+    assert [one["symptom"] for one in events] == ["up"]
+
+
+def test_a_refused_ratify_leaves_the_vote_as_it_was(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-1021, R-0986
+    _, second = two_apart(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    worried, moved = described(cut, "worried"), described(cut, "moved")
+    for client in (patrick, coder):
+        vote(client, worried, second)
+        vote(client, moved, second)
+    ann = next(
+        i for i in db.session.get(Cut, cut.id).items if i.item_kind is ItemKind.Person
+    )
+    patrick.patch(f"/review/items/{ann.id}", json={"choice": "unresolved"})
+    refused = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert refused.status_code == 400
+    assert db.session.get(Item, worried.id).status is ReviewStatus.Disputed
+    vote(coder, worried)
+    assert picks(patrick, cut)[worried.id] is None
+
+    patrick.patch(
+        f"/review/items/{ann.id}",
+        json={"choice": "keep", "value": {"coding_id": second.id}},
+    )
+    patrick.patch(f"/review/items/{worried.id}", json={"choice": "unresolved"})
+    done = patrick.patch(f"/review/cuts/{cut.id}", json={"ratified_at": True})
+    assert done.status_code == 200
+    events = export.ratified_record(db.session.get(Cut, cut.id))["events"]
+    assert [one["description"] for one in events] == ["moved"]

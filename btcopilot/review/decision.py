@@ -11,10 +11,10 @@ goes and the links to it are emptied.
 """
 
 from btcopilot.extensions import db
-from btcopilot.review import adapter, snapshot
+from btcopilot.review import adapter, pairing, snapshot
 from btcopilot.review.export import RATIFIED
 from btcopilot.review.groundtruth import COUPLES, LINKS, LISTS, GroundTruth, extras
-from btcopilot.review.models import Item, ReviewStatus
+from btcopilot.review.models import Item, ReviewStatus, VoteChoice
 from btcopilot.schema import ItemKind
 
 #: The links an entry cannot stand without, so a ratify that would empty one
@@ -102,12 +102,56 @@ def confirm_agreed(cut, user) -> list[Item]:
     return found
 
 
+def picked(cut) -> dict[int, int]:
+    """The disputed items every coder voted the same option on, each with the
+    coding whose wording leads that option on the ballot. They need no choice
+    of the room [Oracle: R-1021]."""
+    users = {c.user_id for c in snapshot.voters(cut)}
+    found = pairing.seen(cut, cut.items)
+    picks = {}
+    for item in cut.items:
+        if item.status is not ReviewStatus.Disputed:
+            continue
+        votes = [v for v in item.votes if v.choice is not VoteChoice.Change]
+        if (
+            not votes
+            or not users <= {v.user_id for v in votes}
+            or any(v.choice is not VoteChoice.Opinion for v in votes)
+        ):
+            continue
+        letters = {key[0]: box for key, box in pairing.boxes(item, found).of.items()}
+        chosen = {letters[v.value["coding_id"]] for v in votes}
+        if len(chosen) == 1:
+            picks[item.id] = next(
+                o["coding_id"]
+                for o in item.opinions
+                if letters.get(o["coding_id"]) in chosen
+            )
+    return picks
+
+
+def confirm_picked(cut, user) -> None:
+    """The option every voter picked, written as an agreed item is. Every write
+    commits, so no item is called agreed until all are in, and a ratify refused
+    after that leaves them to the vote."""
+    picks = picked(cut)
+    items = [item for item in sorted(cut.items, key=lambda i: i.id) if item.id in picks]
+    for item in items:
+        _write(item, values_of(item, {"coding_id": picks[item.id]}), user)
+    for item in items:
+        item.status = ReviewStatus.Agreed
+        item.kept_coding_id = picks[item.id]
+    db.session.flush()
+
+
 def ratify(cut, user):
-    """The ground truth of a cut made whole: the agreed items in, and every
+    """The ground truth of a cut made whole: the agreed items and
+    those every voter picked the same option on in, and every
     stand-in or entry of a pairing left unresolved taken out, with the links to
     it emptied. Refused, with nothing written, when a kept entry cannot stand
     without one of them."""
     confirm_agreed(cut, user)
+    confirm_picked(cut, user)
     gone = [i for i in cut.items if i.item_id is not None and i.status not in RATIFIED]
     if not gone:
         return
