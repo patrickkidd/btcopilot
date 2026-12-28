@@ -71,10 +71,38 @@ it("rebuilds on Keep the same bytes, kind and name Stop would have given", async
   expect(await file.text()).toBe("one two three four five six seven eight nine ten eleven twelve");
   expect(file.type).toBe("audio/mp4");
   expect(file.name).toBe("Recording 2026-11-21 14.05.m4a");
+  expect(file.lastModified).toBe(about.started);
+});
+
+// R-1022
+it("keeps the upload and its transcript with the recording, and finds them after a reload", async () => {
+  const { kept, memory } = recorded();
+  kept.mark({ upload: "u1" });
+  expect([kept.holds("u1"), kept.holds("u2")]).toEqual([true, false]);
+  kept.mark({ transcript: "t1" });
+  await kept.written();
+  const page = new KeptRecording(async () => memory);
+  const found = (await page.find())!;
+  expect(found.about).toEqual({ ...about, seconds: 12, upload: "u1", transcript: "t1" });
+  expect(found.pieces).toHaveLength(12);
+  expect([page.holds("u1"), page.elsewhere(7), page.elsewhere(8)]).toEqual([true, false, true]);
+  page.forget();
+  expect([await page.find(), page.holds("u1")]).toEqual([null, false]);
+});
+
+// R-1022
+it("keeps of a picked file only its transcript, name and date", async () => {
+  const memory = new Memory();
+  const kept = new KeptRecording(async () => memory);
+  kept.begin({ ...about, title: "Uncle.m4a", upload: "u1", transcript: "t1" });
+  await kept.written();
+  const file = rebuilt((await new KeptRecording(async () => memory).find())!);
+  expect([file.name, file.size, file.lastModified]).toEqual(["Uncle.m4a", 0, about.started]);
+  expect(memory.kept.size).toBe(1);
 });
 
 // R-1012
-it("is removed once the server has taken the upload, or the person discards it, and not before", async () => {
+it("is removed once its message is sent, or the person discards it, and not before", async () => {
   const { kept, memory } = recorded();
   await kept.written();
   expect(memory.kept.size).toBe(13);

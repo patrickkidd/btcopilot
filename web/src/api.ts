@@ -59,7 +59,7 @@ const REVIEW = "/review";
 
 /** How long the page waits for an answer before it tells the reader nothing
  * came back. A server that never answers must not leave a caret blinking. */
-const PATIENCE_MS = 60_000;
+export const PATIENCE_MS = 60_000;
 /** How long the page waits for a play-by-play: the server's own longest answer
  * (btcopilot/playturn.py WAIT), so a slow model fails with the server's error. */
 export const PLAY_WAIT_S = 390;
@@ -489,20 +489,37 @@ export const setPerson = (diagramId: number, personId: number | null) =>
 /** A diagram gone for good; the free one is never deleted. */
 export const deleteDiagram = (id: number) => call<void>("DELETE", `/diagrams/${id}`);
 
+/** How long the server may take to send a recording on once it has it all. */
+const SENDING_ON_MS = 300_000;
+
 /** The audio goes to this server, which sends it on to be transcribed and
- * answers with the id to ask after (R-0348). Only XHR says how far the
- * upload of a body as large as a recording has got. */
+ * answers with the id to ask after (R-0348), the same id when the same
+ * `upload` comes again (R-1022). Only XHR says how far the upload of a body
+ * as large as a recording has got; one that stops getting anywhere is given
+ * up as unanswered, since a phone may drop it without saying so. */
 export function startTranscription(
   diagramId: number | null,
   file: File,
+  upload: string,
   sent: (fraction: number) => void = () => {},
 ): Promise<string> {
   const form = new FormData();
+  form.append("upload_id", upload);
   form.append("audio", file, file.name);
   const request = new XMLHttpRequest();
   request.open("POST", `${ROOT}${onDiagram("/transcriptions", diagramId)}`);
   request.setRequestHeader("X-CSRFToken", csrf());
-  request.upload.addEventListener("progress", (e) => e.lengthComputable && sent(e.loaded / e.total));
+  let patience = 0;
+  const within = (ms: number) => {
+    clearTimeout(patience);
+    patience = window.setTimeout(() => request.abort(), ms);
+  };
+  request.upload.addEventListener("progress", (e) => {
+    within(PATIENCE_MS);
+    if (e.lengthComputable) sent(e.loaded / e.total);
+  });
+  request.upload.addEventListener("load", () => within(SENDING_ON_MS));
+  request.addEventListener("loadend", () => clearTimeout(patience));
   return new Promise((done, failed) => {
     request.addEventListener("load", () => {
       const fresh = request.getResponseHeader("X-CSRFToken");
@@ -510,21 +527,25 @@ export function startTranscription(
       if (request.status >= 400) failed(new Failed(request.status, "POST /transcriptions", request.responseText));
       else done((JSON.parse(request.responseText) as { id: string }).id);
     });
-    request.addEventListener("error", () => failed(new Failed(0, "POST /transcriptions", "no answer")));
+    for (const cut of ["error", "abort"])
+      request.addEventListener(cut, () => failed(new Failed(0, "POST /transcriptions", "no answer")));
+    within(PATIENCE_MS);
     request.send(form);
   });
 }
 
 /** How far a transcript has got; once completed, its turns of talk, how long
  * the recording runs and the dollars transcribing that length cost. */
-export const transcription = (diagramId: number | null, id: string) =>
-  call<{
-    status: string;
-    utterances: Utterance[] | null;
-    audio_seconds: number | null;
-    price: number | null;
-    error: string | null;
-  }>("GET", onDiagram(`/transcriptions/${id}`, diagramId));
+export interface Transcription {
+  status: string;
+  utterances: Utterance[] | null;
+  audio_seconds: number | null;
+  price: number | null;
+  error: string | null;
+}
+
+export const transcription = (diagramId: number | null, id: string, signal?: AbortSignal) =>
+  call<Transcription>("GET", onDiagram(`/transcriptions/${id}`, diagramId), undefined, undefined, signal);
 
 /** The transcription service's copy of a recording that was never sent. */
 export const deleteTranscription = (diagramId: number | null, id: string) =>

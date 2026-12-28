@@ -74,10 +74,11 @@ PRICES = {
 }
 
 
-# AssemblyAI's pre-recorded rates, assemblyai.com/pricing, read 2026-09-30:
-# universal-3-5-pro $0.21 and universal-2 $0.15 an hour, each with the standard
-# speaker labels every request asks for (+$0.02 an hour).
+# AssemblyAI's pre-recorded rates, assemblyai.com/pricing, read 2026-12-28:
+# assemblyai-stt-3-7 and universal-3-5-pro $0.21 and universal-2 $0.15 an hour,
+# each with the standard speaker labels every request asks for (+$0.02 an hour).
 HOURLY = {
+    "assemblyai-stt-3-7": Decimal("0.23"),
     "universal-3-5-pro": Decimal("0.23"),
     "universal-2": Decimal("0.17"),
 }

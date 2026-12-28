@@ -150,9 +150,11 @@ class Metered:
             self._write(paid.served, paid.spent, started, 0)
             raise
 
-    def transcribed(self, model: str, seconds: float):
-        """A transcription, billed by the length of the audio, not by tokens."""
-        self._row(Served(model), Spent(), heard(model, seconds), 0, 0)
+    def transcribed(self, model: str, seconds: float, asked: str):
+        """A transcription by `model`, billed by the length of the audio, not
+        by tokens, at the price of the model `asked` for: a model AssemblyAI
+        answers with that has no price here never fails the call (R-1022)."""
+        self._row(Served(model), Spent(), heard(asked, seconds), 0, 0)
 
     def _write(self, served: Served, spent: Spent, started: float, tool_calls: int):
         self.spent.add(spent)

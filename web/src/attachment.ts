@@ -1,8 +1,8 @@
 import * as api from "./api";
 import { closeX, el, esc } from "./dom";
 import { dragScroll } from "./drag";
-import { KeptRecording } from "./keptrecording";
-import { clock, Recorder } from "./recorder";
+import { type About, KeptRecording } from "./keptrecording";
+import { clock, Recorder, rebuilt } from "./recorder";
 import type { Saved } from "./recording";
 import { Sheet } from "./sheet";
 import { threadSheet } from "./spoken";
@@ -30,7 +30,23 @@ export const isAudio = (file: File) =>
 const counted = (file: File) => /\.(txt|md)$/i.test(file.name) || /^text\//.test(file.type);
 
 /** How long between asking whether the transcript is ready. */
-const POLL_MS = 3000;
+export const POLL_MS = 3000;
+
+/** The longest wait before asking again after a request that failed. */
+const LONGEST_MS = 30_000;
+
+/** How long the server answers nothing but errors before the box says the
+ * recording could not be transcribed (R-1022). */
+export const GIVE_UP_MS = 15 * 60_000;
+
+/** How long an upload waits for the page to be shown and the connection to be
+ * back before it is sent again anyway. */
+const UNREADY_MS = 60_000;
+
+/** The server's answers that asking again cannot change: AssemblyAI no longer
+ * has the transcript, and the file is over the size taken. */
+const GONE = 410;
+const TOO_BIG = 413;
 
 /** The file a message carries: its name as a chip, dimmed while the server
  * reads it, and once read a tap shows what the coach was given. One its turn
@@ -83,6 +99,15 @@ export enum Stage {
 /** A recording in the box, from the upload to its speakers named. */
 export interface Clip {
   file: File;
+  /** Whether `file` holds the sound: a picked file's is gone once the page
+   * reloads, and only its name and date come back. */
+  whole: boolean;
+  /** Recorded in the app, so the device's copy is the only other one. */
+  recorded: boolean;
+  /** The id its upload goes under, the same one each time it is sent again. */
+  upload: string;
+  /** Its message was sent before the page reloaded, and no answer had come. */
+  going: boolean;
   stage: Stage;
   /** How much of the upload has gone, from 0 to 1. */
   sent: number;
@@ -99,12 +124,17 @@ export interface Clip {
   saved: Saved | null;
 }
 
-export const clipOf = (file: File): Clip => ({
+/** `about` is what the device kept of it, when the page has reloaded since. */
+export const clipOf = (file: File, about: About | null = null): Clip => ({
   file,
+  whole: about?.title === undefined,
+  recorded: !!about && about.title === undefined,
+  upload: about?.upload ?? api.turnId(),
+  going: !!about?.going,
   stage: Stage.Uploading,
   sent: 0,
   since: 0,
-  id: "",
+  id: about?.transcript ?? "",
   diagram: null,
   seconds: null,
   price: null,
@@ -123,9 +153,191 @@ export function forget(clip: Clip): void {
 
 /** A transcription that ended in error is already deleted by the server, so
  * its id is dead: nothing deletes it again, and Try again uploads the file
- * for a new one. */
+ * for a new one, under a new upload id. */
 export function erred(clip: Clip): void {
   clip.id = "";
+  clip.upload = api.turnId();
+}
+
+/** The requests about one recording that failed: how long to wait before the
+ * next one, and when to stop (R-1022). Only the server's own errors count
+ * towards stopping, and only for as long as nothing else came between them:
+ * the time a phone was locked or away was not spent asking. */
+export class Patience {
+  private tries = 0;
+  /** How long the server has answered nothing but errors. */
+  private erring = 0;
+  /** When its last error came, unless a request has been lost since. */
+  private last: number | null = null;
+  private wait = 0;
+
+  answered(): void {
+    this.tries = 0;
+    this.erring = 0;
+    this.last = null;
+  }
+
+  /** The wait before asking again, or null once the server has answered
+   * nothing but errors for GIVE_UP_MS. */
+  failed(error: api.Failed, now: number, longest = LONGEST_MS): number | null {
+    if (error.silent) this.last = null;
+    else {
+      if (this.last !== null) this.erring += Math.min(now - this.last, this.wait + api.PATIENCE_MS);
+      this.last = now;
+      if (this.erring >= GIVE_UP_MS) return null;
+    }
+    this.wait = Math.min(POLL_MS * 2 ** this.tries, longest);
+    this.tries += 1;
+    return this.wait;
+  }
+}
+
+/** What taking a recording to its transcript asks of the page. */
+export interface Means {
+  /** False once the clip is out of the box, or is being tried again. */
+  live(): boolean;
+  draw(): void;
+  upload(clip: Clip): Promise<string>;
+  /** The server took the upload, and `clip.id` is the transcript it started. */
+  accepted(clip: Clip): Promise<void>;
+  ask(clip: Clip): Promise<api.Transcription>;
+  /** AssemblyAI refused the file or no longer has its transcript. */
+  dead(clip: Clip): void;
+  /** Its message turned out to be stored, so it leaves the box. */
+  sent(clip: Clip): void;
+  /** Waits, less when the page is shown again or the connection returns. */
+  pause(ms: number): Promise<void>;
+  /** Waits for the page to be shown and the connection to be back. */
+  ready(): Promise<void>;
+}
+
+/** A recording in the box taken to its finished transcript, or to null when
+ * the box says it could not be transcribed or no longer holds it. It asks for
+ * the transcript it has, and uploads only when it has none. A failed request
+ * is made again, the upload under the same id; the box says Could not
+ * transcribe only when AssemblyAI refused the file, when the server refused
+ * its size or answered nothing but errors for GIVE_UP_MS, or when there is no
+ * transcript and no sound to upload (R-1022). */
+export async function transcript(clip: Clip, means: Means): Promise<api.Transcription | null> {
+  const patience = new Patience();
+  const show = (stage: Stage) => {
+    clip.stage = stage;
+    means.draw();
+  };
+  const failed = () => {
+    show(Stage.Failed);
+    return null;
+  };
+  let lost = false;
+  while (means.live()) {
+    try {
+      if (!clip.id) {
+        if (!clip.whole) return failed();
+        clip.sent = 0;
+        show(Stage.Uploading);
+        clip.id = await means.upload(clip);
+        await means.accepted(clip);
+        patience.answered();
+        continue;
+      }
+      if (clip.stage !== Stage.Transcribing) {
+        clip.since = Date.now();
+        show(Stage.Transcribing);
+      }
+      const answer = await means.ask(clip);
+      if (!means.live()) return null;
+      patience.answered();
+      if (answer.status === "completed") return answer;
+      if (answer.status === "error") {
+        console.warn(`AssemblyAI could not transcribe the recording: ${answer.error}`);
+        means.dead(clip);
+        return failed();
+      }
+      await means.pause(POLL_MS);
+    } catch (error) {
+      // asked again because the page was shown again or the connection returned
+      if (error instanceof api.Dropped) continue;
+      if (!(error instanceof api.Failed)) throw error;
+      if (!means.live()) return null;
+      console.warn(error.message);
+      if (error.status === GONE) {
+        // the server deletes a transcript only once its message is stored
+        if (clip.going) {
+          means.sent(clip);
+          return null;
+        }
+        means.dead(clip);
+        // uploaded anew by itself once, never over and over: each one is paid for
+        if (lost) return failed();
+        lost = true;
+        continue;
+      }
+      if (error.status === TOO_BIG) return failed();
+      // a whole upload is not repeated every half minute at a server that refuses it
+      const wait = patience.failed(error, Date.now(), clip.id || error.silent ? LONGEST_MS : Infinity);
+      if (wait === null) return failed();
+      await means.pause(wait);
+      if (!clip.id) await means.ready();
+    }
+  }
+  return null;
+}
+
+/** Each speaker with the first thing they said and no one suggested. */
+export const unsuggested = (utterances: Utterance[]): api.Suggested[] =>
+  utterances
+    .filter((one, i) => utterances.findIndex((other) => other.speaker === one.speaker) === i)
+    .map((one) => ({ label: one.speaker, said: one.text, suggestion: null }));
+
+/** Who each speaker seems to be; when that fails, no one is suggested, and
+ * the person still says who is who (R-1022). */
+export async function voicesOf(clip: Clip): Promise<api.Suggested[]> {
+  try {
+    return await api.recordingVoices(clip.diagram, clip.utterances);
+  } catch (error) {
+    if (!(error instanceof api.Failed)) throw error;
+    console.warn(error.message);
+    return unsuggested(clip.utterances);
+  }
+}
+
+const shown = () => document.visibilityState === "visible" && navigator.onLine;
+
+/** Calls `act` each time the page is shown again or the connection returns,
+ * until `over`. */
+function onReturn(act: () => void, over: AbortSignal): void {
+  const back = () => shown() && act();
+  document.addEventListener("visibilitychange", back, { signal: over });
+  window.addEventListener("online", back, { signal: over });
+}
+
+export async function pause(ms: number): Promise<void> {
+  const over = new AbortController();
+  let timer = 0;
+  await new Promise<void>((done) => {
+    timer = window.setTimeout(done, ms);
+    onReturn(done, over.signal);
+  });
+  window.clearTimeout(timer);
+  over.abort();
+}
+
+export async function ready(): Promise<void> {
+  while (document.visibilityState !== "visible") await pause(UNREADY_MS);
+  // a browser can say it is offline when it is not
+  if (!navigator.onLine) await pause(UNREADY_MS);
+}
+
+/** Asks how far the transcript has got; a phone back from being locked may
+ * hold a request that will never be answered, so coming back drops it. */
+export async function ask(clip: Clip): Promise<api.Transcription> {
+  const over = new AbortController();
+  onReturn(() => over.abort(), over.signal);
+  try {
+    return await api.transcription(clip.diagram, clip.id, over.signal);
+  } finally {
+    over.abort();
+  }
 }
 
 /** A recording being made, or one in the box not yet sent, in any state,
@@ -187,10 +399,10 @@ export class Attachment {
   private sheet: Sheet;
   private menu: Sheet;
   private recorder: Recorder;
-  /** The recording kept on the device, and its clip while it is in the box
-   * and not yet taken by the server (R-1012). */
+  /** The recording kept on the device (R-1012). */
   private kept = new KeptRecording();
-  private keptClip: Clip | null = null;
+  /** The recording in the message on its way to the server. */
+  private going: Clip | null = null;
   private offering = false;
   private opens = new WeakMap<HTMLElement, Opens>();
 
@@ -266,33 +478,78 @@ export class Attachment {
     });
   }
 
-  pick(file: File, kept = false): void {
-    this.clear();
-    if (isAudio(file)) {
-      this.clip = clipOf(file);
-      if (kept) this.keptClip = this.clip;
-      this.slot.hidden = false;
-      void this.transcribe(this.clip);
-      return;
-    }
+  pick(file: File): void {
+    if (isAudio(file)) return this.put(clipOf(file));
+    this.displace();
     this.picked.pick(file);
     this.slot.innerHTML = `<span class="chip file">${esc(file.name)}</span>${closeX()}`;
     this.slot.hidden = false;
   }
 
-  /** A recording kept from before the page reloaded, not in the box, is
-   * offered with Keep and Discard; Keep puts it in the box as Stop does.
-   * True when one was kept. */
+  /** A recording into the box, on its way to its transcript. */
+  private put(clip: Clip): void {
+    this.displace();
+    clip.diagram = store.id();
+    this.clip = clip;
+    this.slot.hidden = false;
+    void this.transcribe(clip);
+  }
+
+  /** What the box held makes way for another: a picked file is gone, and one
+   * recorded in the app stays on the device, which has the only copy. */
+  private displace(): void {
+    this.clear(!this.clip?.recorded);
+  }
+
+  /** A recording just made, or kept from its offer: the device's copy is
+   * from now on the one in this diagram's box. */
+  private keep(file: File): void {
+    const clip = clipOf(file);
+    clip.recorded = true;
+    this.kept.mark({ upload: clip.upload, ...this.place() });
+    this.put(clip);
+  }
+
+  private place() {
+    return { diagram: store.id(), name: store.current().diagram?.name ?? "" };
+  }
+
+  /** What is kept from before the page reloaded or another diagram opened: a
+   * recording that was in this diagram's box goes back into it and carries on
+   * with the same transcript (R-1022); one still being made is offered with
+   * Keep and Discard (R-1012). True when one is in the box. */
   async offer(): Promise<boolean> {
-    if (this.offering || this.keptClip || this.recorder.busy()) return false;
+    return !this.has() && !this.kept.elsewhere(store.id()) && this.restore(false);
+  }
+
+  /** `anew` when a new recording would take the kept one's place: whatever
+   * holds sound is offered first. */
+  private async restore(anew: boolean): Promise<boolean> {
+    const busy = () =>
+      this.recorder.busy() || [this.clip, this.going].some((clip) => clip && this.kept.holds(clip.upload));
+    if (this.offering || busy()) return false;
     this.offering = true;
     try {
       const found = await this.kept.find();
-      if (!found || this.keptClip || this.recorder.busy()) return false;
-      const elsewhere = found.about.diagram === store.id() ? null : found.about.name;
-      const file = await this.recorder.offer(found, elsewhere);
-      if (file) this.pick(file, true);
-      return !!file;
+      if (!found || busy()) return false;
+      const { about, pieces } = found;
+      const here = about.diagram === store.id();
+      if (about.upload && !anew) {
+        if (!here || this.has()) return false;
+        this.put(clipOf(rebuilt(found), about));
+        return true;
+      }
+      const file = pieces.length ? await this.recorder.offer(found, here ? null : about.name) : null;
+      if (!file) {
+        if (about.transcript) void api.deleteTranscription(about.diagram, about.transcript);
+        return false;
+      }
+      if (!about.upload) this.keep(file);
+      else {
+        this.kept.mark(this.place());
+        this.put(clipOf(file, about));
+      }
+      return true;
     } finally {
       this.offering = false;
     }
@@ -300,19 +557,18 @@ export class Attachment {
 
   private async record(): Promise<void> {
     // only one recording is kept: an older one is offered before a new one starts
-    if (await this.offer()) return;
+    if (await this.restore(true)) return;
     if (this.offering) return;
-    this.keptClip = null;
     let file;
     try {
-      file = await this.recorder.record({ diagram: store.id(), name: store.current().diagram?.name ?? "" });
+      file = await this.recorder.record(this.place());
     } catch (refused) {
       if (!(refused instanceof DOMException)) throw refused;
       console.warn(refused.message);
       toast("Recording needs the microphone");
       return;
     }
-    if (file) this.pick(file, true);
+    if (file) this.keep(file);
   }
 
   private draw(): void {
@@ -322,60 +578,69 @@ export class Attachment {
   private async transcribe(clip: Clip): Promise<void> {
     const run = ++this.run;
     const live = () => run === this.run;
-    forget(clip);
-    const diagram = (clip.diagram = store.id());
-    Object.assign(clip, { stage: Stage.Uploading, sent: 0 });
-    this.draw();
-    try {
-      clip.id = await api.startTranscription(diagram, clip.file, (sent) => {
-        clip.sent = sent;
-        if (live()) this.draw();
-      });
-      // taken out of the box while it was still uploading
-      if (!live()) return forget(clip);
-      if (clip === this.keptClip) {
-        this.kept.forget();
-        this.keptClip = null;
-      }
-      Object.assign(clip, { stage: Stage.Transcribing, since: Date.now() });
-      this.draw();
-      this.ticking = window.setInterval(() => this.draw(), 1000);
-      let answer;
-      for (;;) {
-        answer = await api.transcription(diagram, clip.id);
-        if (!live()) return;
-        if (answer.status === "completed") break;
-        if (answer.status === "error") {
-          const id = clip.id;
-          erred(clip);
-          throw new api.Failed(200, `GET /transcriptions/${id}`, answer.error ?? "");
-        }
-        await new Promise((wait) => window.setTimeout(wait, POLL_MS));
-        if (!live()) return;
-      }
+    window.clearInterval(this.ticking);
+    this.ticking = window.setInterval(() => this.draw(), 1000);
+    const answer = await transcript(clip, {
+      live,
+      draw: () => this.draw(),
+      upload: ({ diagram, file, upload }) =>
+        api.startTranscription(diagram, file, upload, (sent) => {
+          clip.sent = sent;
+          if (live()) this.draw();
+        }),
+      accepted: () => this.accepted(clip, live),
+      ask,
+      dead: () => this.dead(clip),
+      sent: () => {
+        if (this.kept.holds(clip.upload)) this.kept.forget();
+        this.empty();
+      },
+      pause,
+      ready,
+    });
+    if (answer) {
       clip.seconds = answer.audio_seconds;
       clip.price = answer.price;
       clip.utterances = answer.utterances ?? [];
-      if (!clip.utterances.length) {
-        window.clearInterval(this.ticking);
-        clip.stage = Stage.Silent;
-        return this.draw();
-      }
+      // still at AssemblyAI, so its message was never stored
+      if (clip.going && this.kept.holds(clip.upload)) this.kept.mark({ going: false });
+      clip.going = false;
       // the clock runs on under Transcribing until the speakers are known
-      clip.voices = await api.recordingVoices(diagram, clip.utterances);
-      if (!live()) return;
-      window.clearInterval(this.ticking);
-      clip.stage = Stage.Naming;
-      this.draw();
-      await this.name(clip, run);
-    } catch (error) {
-      if (!(error instanceof api.Failed)) throw error;
-      window.clearInterval(this.ticking);
-      if (!live()) return;
-      console.warn(error.message);
-      clip.stage = Stage.Failed;
-      this.draw();
+      if (clip.utterances.length) clip.voices = await voicesOf(clip);
+      else clip.stage = Stage.Silent;
     }
+    if (!live()) return;
+    window.clearInterval(this.ticking);
+    if (clip.voices.length) clip.stage = Stage.Naming;
+    this.draw();
+    if (clip.voices.length) await this.name(clip, run);
+  }
+
+  /** The transcript an upload started is kept on the device with the
+   * recording at once, so a reload carries on with it; of a picked file, only
+   * its name and date go with it, and never over a recording kept there. One
+   * taken out of the box meanwhile, and not kept, is deleted. */
+  private async accepted(clip: Clip, live: () => boolean): Promise<void> {
+    if (this.kept.holds(clip.upload)) return this.kept.mark({ transcript: clip.id });
+    if (!live()) return forget(clip);
+    if (clip.recorded || (await this.kept.find()) || !live()) return;
+    this.kept.begin({
+      kind: clip.file.type,
+      started: clip.file.lastModified,
+      seconds: 0,
+      missed: 0,
+      ...this.place(),
+      title: clip.file.name,
+      upload: clip.upload,
+      transcript: clip.id,
+    });
+  }
+
+  private dead(clip: Clip): void {
+    const kept = this.kept.holds(clip.upload);
+    erred(clip);
+    if (kept && clip.recorded) this.kept.mark({ upload: clip.upload, transcript: undefined, going: false });
+    else if (kept) this.kept.forget();
   }
 
   /** Who each speaker is, said in the sheet that opens by itself once the
@@ -388,13 +653,16 @@ export class Attachment {
     this.draw();
   }
 
-  /** The box emptied without sending: a recording's copy at the transcription
-   * service is deleted, without waiting for it. Removed by the person, the
-   * copy kept on the device goes too; emptied for another diagram, it stays
-   * and is offered again. */
+  /** The box emptied without sending. Removed by the person, a recording is
+   * deleted at the transcription service, without waiting for it, and from the
+   * device. Emptied for another diagram, one kept on the device stays there
+   * with its transcript, and is back in the box when this diagram opens. */
   clear(removed = false): void {
-    if (this.clip) forget(this.clip);
-    if (removed && this.keptClip) this.kept.forget();
+    if (this.clip) {
+      const kept = this.kept.holds(this.clip.upload);
+      if (removed || !kept) forget(this.clip);
+      if (removed && kept) this.kept.forget();
+    }
     this.empty();
   }
 
@@ -402,7 +670,6 @@ export class Attachment {
     this.run += 1;
     window.clearInterval(this.ticking);
     this.clip = null;
-    this.keptClip = null;
     this.picked.take();
     this.slot.hidden = true;
     this.slot.innerHTML = "";
@@ -437,13 +704,38 @@ export class Attachment {
     return file && counted(file) ? file.text() : "";
   }
 
-  /** What the message goes with; the box is left without it. */
+  /** What the message goes with; the box is left without it. A recording's
+   * copy on the device stays until the message is stored. */
   take(): File | api.Heard | null {
     const clip = this.clip;
     const file = this.picked.file;
     this.empty();
     if (!clip) return file;
+    if (this.kept.holds(clip.upload)) this.kept.mark({ going: true });
+    this.going = clip;
     return { transcription: clip.id, ...clip.saved! };
+  }
+
+  /** The message `attached` went with is stored: the device's copy goes. */
+  sent(attached: File | api.Heard | null): void {
+    const clip = this.landed(attached);
+    if (clip && this.kept.holds(clip.upload)) this.kept.forget();
+  }
+
+  /** The server would not take the message: a recording kept on the device
+   * goes back into the box. */
+  refused(attached: File | api.Heard | null): void {
+    const clip = this.landed(attached);
+    if (!clip || !this.kept.holds(clip.upload)) return;
+    this.kept.mark({ going: false });
+    void this.offer();
+  }
+
+  private landed(attached: File | api.Heard | null): Clip | null {
+    const clip = this.going;
+    if (!clip || !attached || attached instanceof File || attached.transcription !== clip.id) return null;
+    this.going = null;
+    return clip;
   }
 
   /** A message's file chip, put on its bubble or filled in once read; a

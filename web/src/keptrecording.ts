@@ -1,8 +1,10 @@
 /** A recording kept in the device's own storage as it is made, so a reload,
  * a crash or the phone discarding the page never loses it (R-1012). One is
  * kept at a time. Its pieces of sound are stored under their order, and what
- * rebuilds it under ABOUT; it goes once the server has taken its upload or the
- * person discards or removes it. */
+ * rebuilds it under ABOUT; it goes once the message it is in is sent or the
+ * person discards or removes it. A picked file has no pieces here: only its
+ * transcript's id, title and date are kept, once the server has its upload
+ * (R-1022). */
 
 /** What rebuilds a kept recording, and where it was made. */
 export interface About {
@@ -15,6 +17,15 @@ export interface About {
   diagram: number | null;
   /** The diagram's name, said when the recording is offered in another. */
   name: string;
+  /** A picked file's own name. */
+  title?: string;
+  /** The id its upload goes under, from the moment it is in the message box;
+   * none while it is still being made. */
+  upload?: string;
+  /** The transcript the server started from the upload. */
+  transcript?: string;
+  /** Its message was sent, and no answer to it has come yet. */
+  going?: boolean;
 }
 
 export interface Found {
@@ -75,7 +86,8 @@ export class KeptRecording {
   /** Every write in the order asked, so the pieces and the time stay in step. */
   private queue: Promise<void> = Promise.resolve();
   private shelf: Promise<Shelf> | null = null;
-  private about: About | null = null;
+  /** What is kept; undefined until the device has been asked. */
+  private about: About | null | undefined;
   private count = 0;
   /** The device would not store it; the recording goes on in memory only. */
   private failed = false;
@@ -120,7 +132,25 @@ export class KeptRecording {
     });
   }
 
-  /** Once the server has the upload, or the person discarded or removed it. */
+  /** What became of the recording kept: its upload, its transcript, its
+   * message going. */
+  mark(more: Partial<About>): void {
+    const about = (this.about = { ...this.about!, ...more });
+    this.then((shelf) => shelf.put(ABOUT, about));
+  }
+
+  /** Whether the recording kept is the one that goes under this upload. */
+  holds(upload: string): boolean {
+    return !this.failed && this.about?.upload === upload;
+  }
+
+  /** Whether it was in the message box of another diagram than this one, where
+   * it goes back when that diagram opens. */
+  elsewhere(diagram: number | null): boolean {
+    return !!this.about?.upload && this.about.diagram !== diagram;
+  }
+
+  /** Once its message is sent, or the person discarded or removed it. */
   forget(): void {
     this.about = null;
     this.then((shelf) => shelf.clear());
@@ -131,9 +161,9 @@ export class KeptRecording {
     return this.queue;
   }
 
-  /** The recording kept, if it holds any sound. */
+  /** The recording kept, if it holds any sound or has its transcript. */
   async find(): Promise<Found | null> {
-    let about: About | null = null;
+    let about = null as About | null;
     const pieces: ArrayBuffer[] = [];
     this.then(async (shelf) => {
       for (const [key, value] of await shelf.entries())
@@ -141,6 +171,8 @@ export class KeptRecording {
         else pieces.push(value as ArrayBuffer);
     });
     await this.queue;
-    return about && pieces.length ? { about, pieces } : null;
+    if (!about || !(pieces.length || about.transcript)) return null;
+    if (this.about === undefined) this.about = about;
+    return { about, pieces };
   }
 }

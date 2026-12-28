@@ -11,13 +11,16 @@ import datetime
 import io
 from decimal import Decimal
 
+import anthropic
+import httpx
 import pytest
 import requests
+from werkzeug.exceptions import Conflict
 
 import btcopilot
 from btcopilot import diagramjson, transcription
 from btcopilot.extensions import db
-from btcopilot.llmutil import Parsed, Served, Spent
+from btcopilot.llmutil import Parsed, Served, Spent, Unreadable
 from btcopilot.models import (
     Diagram,
     ModelCall,
@@ -27,6 +30,7 @@ from btcopilot.models import (
     TokenMeter,
 )
 from btcopilot.models.modelcall import Purpose
+from btcopilot.pricing import heard
 from btcopilot.schema import Person, PersonKind, asdict
 from btcopilot.speakers import Guess, Guesses, Who
 from btcopilot.tests.conftest import Model, csrf_token, said
@@ -42,18 +46,22 @@ UTTERANCES = [
 ]
 DONE = {
     "status": "completed",
+    "text": " ".join(u["text"] for u in UTTERANCES),
     "utterances": UTTERANCES,
-    "speech_model_used": "universal-3-5-pro",
+    "speech_model_used": transcription.MODEL,
     "audio_duration": 1800,
 }
+UPLOAD = "5b1d9a7c3e2f40618d7a6b5c4e3f2a1b"
 
 
 class Answer:
-    def __init__(self, body):
+    def __init__(self, body, status_code=200):
         self.body = body
+        self.status_code = status_code
 
     def raise_for_status(self):
-        pass
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code}")
 
     def json(self):
         return self.body
@@ -64,16 +72,23 @@ class Service:
 
     def __init__(self, body=DONE, deletes=True):
         self.body = body
+        self.status_code = 200
         self.deletes = deletes
         self.calls = []
 
     def post(self, url, headers, data=None, json=None):
         self.calls.append(("post", url, headers["authorization"], data.read() if data else json))
-        return Answer({"upload_url": "u://1"} if url.endswith("/upload") else {"id": "t1"})
+        if url.endswith("/upload"):
+            return Answer({"upload_url": "u://1"})
+        return Answer({"id": f"t{len(self.asked())}"})
 
-    def get(self, url, headers):
+    def asked(self) -> list[dict]:
+        """What each transcript was asked for with."""
+        return [body for _, url, _, body in self.calls if url.endswith("/transcript")]
+
+    def get(self, url, headers, timeout):
         self.calls.append(("get", url, headers["authorization"], None))
-        return Answer(self.body)
+        return Answer(self.body, self.status_code)
 
     def delete(self, url, headers):
         self.calls.append(("delete", url, headers["authorization"], None))
@@ -85,6 +100,7 @@ class Service:
 @pytest.fixture
 def service(monkeypatch):
     monkeypatch.setenv("ASSEMBLYAI_API_KEY", KEY)
+    monkeypatch.setattr(transcription, "_uploads", None)
     found = Service()
     for verb in ("post", "get", "delete"):
         monkeypatch.setattr(transcription.requests, verb, getattr(found, verb))
@@ -153,6 +169,96 @@ def test_a_user_without_a_professional_licence_transcribes(web, token, service):
     assert asked[3]["speaker_labels"] is True
 
 
+def upload(web, token, **more):
+    return web.post(
+        "/app/transcriptions",
+        data={"audio": (io.BytesIO(b"RIFF"), "uncle.m4a"), **more},
+        headers={"X-CSRFToken": token},
+    )
+
+
+def test_the_request_names_the_model_and_its_price_is_known(web, token, service):
+    # R-1022
+    upload(web, token)
+    assert [asked["speech_models"] for asked in service.asked()] == [["assemblyai-stt-3-7"]]
+    assert heard(transcription.MODEL, 3600) == Decimal("0.23")
+
+
+def test_the_same_upload_sent_again_starts_one_transcript(web, token, service):
+    # R-1022
+    first = upload(web, token, upload_id=UPLOAD)
+    again = upload(web, token, upload_id=UPLOAD)
+    assert (first.get_json(), again.get_json()) == ({"id": "t1"}, {"id": "t1"})
+    assert len(service.asked()) == 1
+    other = upload(web, token, upload_id=UPLOAD[::-1])
+    assert other.get_json() == {"id": "t2"}
+
+
+def test_an_upload_still_being_started_is_not_started_twice(
+    web, token, service, monkeypatch, test_user
+):
+    # R-1022
+    start = transcription.start
+
+    def slow(audio):
+        with pytest.raises(Conflict):
+            transcription.started(audio, test_user.id, UPLOAD)
+        return start(audio)
+
+    monkeypatch.setattr(transcription, "start", slow)
+    assert upload(web, token, upload_id=UPLOAD).get_json() == {"id": "t1"}
+    assert len(service.asked()) == 1
+
+
+def test_an_upload_assemblyai_did_not_take_is_started_when_sent_again(
+    web, token, service, monkeypatch
+):
+    # R-1022
+    start = transcription.start
+
+    def cut(audio):
+        raise requests.ConnectionError("no answer")
+
+    monkeypatch.setattr(transcription, "start", cut)
+    assert upload(web, token, upload_id=UPLOAD).status_code == 500
+    monkeypatch.setattr(transcription, "start", start)
+    assert upload(web, token, upload_id=UPLOAD).get_json() == {"id": "t1"}
+
+
+class FakeRedis:
+    """Only what the uploads ask of Redis, each write written down."""
+
+    def __init__(self):
+        self.held = {}
+        self.calls = []
+
+    def set(self, key, value, ex, nx=False):
+        self.calls.append((key, value, ex))
+        if nx and key in self.held:
+            return None
+        self.held[key] = value.encode()
+        return True
+
+    def get(self, key):
+        return self.held.get(key)
+
+    def delete(self, key):
+        self.held.pop(key, None)
+
+
+def test_what_an_upload_started_is_kept_in_redis_for_a_day(
+    web, token, service, monkeypatch, test_user
+):
+    # R-1022
+    fake = FakeRedis()
+    monkeypatch.setattr(transcription, "_uploads", transcription.RedisUploads(fake))
+    upload(web, token, upload_id=UPLOAD)
+    assert upload(web, token, upload_id=UPLOAD).get_json() == {"id": "t1"}
+    key = f"upload:{test_user.id}:{UPLOAD}"
+    assert fake.calls == [(key, "", 300), (key, "t1", 86400), (key, "", 300)]
+    assert len(service.asked()) == 1
+
+
 def test_a_user_who_may_only_read_the_diagram_does_not_transcribe(
     web, token, service, test_user, test_user_2
 ):
@@ -195,18 +301,66 @@ def test_a_finished_transcript_carries_its_length_and_price_and_is_charged_once(
     assert [u["speaker"] for u in read["utterances"]] == ["A", "B", "B", "C", "A"]
     rows = ModelCall.query.filter_by(purpose=Purpose.Transcribe).all()
     assert [(r.user_id, r.turn_id, r.model, r.cost_usd) for r in rows] == [
-        (test_user.id, "t1", "universal-3-5-pro", Decimal("0.115"))
+        (test_user.id, "t1", "assemblyai-stt-3-7", Decimal("0.115"))
     ]
+    assert Observation.query.count() == 0
+
+
+@pytest.mark.parametrize("model", ["assemblyai-stt-4", None])
+def test_a_transcript_from_a_model_not_asked_for_is_handed_over_and_written_down(
+    web, test_user, service, model
+):
+    # R-1022
+    service.body = dict(DONE, speech_model_used=model)
+    read = web.get("/app/transcriptions/t1").get_json()
+    web.get("/app/transcriptions/t1")
+    assert (read["status"], read["price"], len(read["utterances"])) == ("completed", 0.115, 5)
+    row = Observation.query.one()
+    assert (row.kind, row.turn_id, row.diagram_id) == (
+        ObservationKind.Import,
+        "t1",
+        test_user.free_diagram_id,
+    )
+    assert row.detail == {
+        "transcript": "t1",
+        "reason": f"transcribed by {model}, asked for assemblyai-stt-3-7",
+    }
+    assert ModelCall.query.one().cost_usd == Decimal("0.115")
 
 
 @pytest.mark.parametrize(
-    "model, seconds", [("universal-3-5-pro", 0.5), ("universal-2", 7200), ("universal-3-5-pro", 61.25)]
+    "status_code, body",
+    [
+        (400, {"error": "Transcript lookup error, transcript id not found"}),
+        (
+            200,
+            {
+                "status": "completed",
+                "text": "Deleted by user.",
+                "utterances": None,
+                "speech_model_used": None,
+                "audio_duration": 150,
+            },
+        ),
+    ],
 )
+def test_a_transcript_assemblyai_no_longer_has_is_gone_and_charges_nothing(
+    web, token, service, family, status_code, body
+):
+    # R-1022
+    service.status_code, service.body = status_code, body
+    read = web.get("/app/transcriptions/t1")
+    assert (read.status_code, read.get_data(as_text=True)) == (410, transcription.GONE)
+    assert send(web, token, form(VOICES)).status_code == 410
+    assert (ModelCall.query.count(), Statement.query.count()) == (0, 0)
+
+
+@pytest.mark.parametrize("seconds", [0.5, 61.25, 7200])
 def test_a_completed_transcript_always_carries_its_length_and_price(
-    web, service, model, seconds
+    web, service, seconds
 ):
     # R-0348
-    service.body = dict(DONE, speech_model_used=model, audio_duration=seconds)
+    service.body = dict(DONE, audio_duration=seconds)
     read = web.get("/app/transcriptions/t1").get_json()
     assert read["status"] == "completed"
     assert isinstance(read["audio_seconds"], (int, float)) and read["audio_seconds"] == seconds
@@ -238,6 +392,12 @@ def test_a_transcript_still_running_has_no_length_or_price(web, service):
     service.body = {"status": "processing", "audio_duration": None}
     read = web.get("/app/transcriptions/t1").get_json()
     assert (read["utterances"], read["audio_seconds"], read["price"]) == (None, None, None)
+
+
+def test_assemblyai_refusing_a_read_does_not_say_the_transcript_is_gone(web, service):
+    # R-1022
+    service.status_code, service.body = 400, {"error": "Your account is on hold"}
+    assert web.get("/app/transcriptions/t1").status_code == 500
 
 
 def test_a_transcription_that_fails_at_assemblyai_is_observed_once(web, service):
@@ -554,6 +714,38 @@ def test_a_suggestion_of_someone_not_in_the_diagram_or_of_nobody_is_dropped(
         headers={"X-CSRFToken": token},
     ).get_json()
     assert [v["suggestion"] for v in voices] == [None, None, None]
+
+
+@pytest.mark.parametrize(
+    "failure, paid",
+    [
+        (Unreadable("not JSON", Served("claude-opus-5-5"), Spent(input=900)), 1),
+        (anthropic.APIConnectionError(request=httpx.Request("POST", "https://model")), 0),
+    ],
+)
+def test_the_speakers_come_without_a_suggestion_when_the_model_fails(
+    web, token, family, monkeypatch, guessed, failure, paid
+):
+    # R-1022
+    def fails(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr("btcopilot.metered.gemini_structured_sync", fails)
+    voices = web.post(
+        "/app/recordings/voices",
+        json={"utterances": UTTERANCES},
+        headers={"X-CSRFToken": token},
+    )
+    assert voices.status_code == 200
+    assert voices.get_json() == [
+        {"label": "A", "said": "What brings you both in today?", "suggestion": None},
+        {"label": "B", "said": "Hugh and I keep fighting about his mother.", "suggestion": None},
+        {"label": "C", "said": "That's not how I remember it, Ada.", "suggestion": None},
+    ]
+    row = Observation.query.one()
+    assert (row.kind, row.diagram_id) == (ObservationKind.TurnFailed, family.id)
+    assert row.detail["reason"] == f"speaker suggestion: {type(failure).__name__}"
+    assert ModelCall.query.filter_by(purpose=Purpose.Transcribe).count() == paid
 
 
 def test_the_key_is_in_no_answer(web, token, service, family, guessed, monkeypatch):

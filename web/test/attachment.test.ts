@@ -1,6 +1,29 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as api from "../src/api";
 import { said } from "../src/api";
-import { clipChip, clipOf, erred, forget, holding, MENU, fileChip, isAudio, KINDS, nameOf, Picked, readSheet, Stage, values } from "../src/attachment";
+import {
+  type Clip,
+  clipChip,
+  clipOf,
+  erred,
+  forget,
+  GIVE_UP_MS,
+  holding,
+  MENU,
+  fileChip,
+  isAudio,
+  KINDS,
+  type Means,
+  nameOf,
+  Patience,
+  Picked,
+  readSheet,
+  Stage,
+  transcript,
+  values,
+  voicesOf,
+} from "../src/attachment";
+import type { About } from "../src/keptrecording";
 
 const pdf = () => new File(["%PDF"], "Mom's letter.pdf", { type: "application/pdf" });
 
@@ -131,4 +154,262 @@ it("holds a new release back while a recording is made or sits unsent in the box
   expect(holding(true, null)).toBe(true);
   expect(holding(false, null)).toBe(false);
   for (const stage of Object.values(Stage)) expect(holding(false, { ...clip, stage })).toBe(true);
+});
+
+const lost = () => new api.Failed(0, "GET /transcriptions/t1", "Load failed");
+const broke = () => new api.Failed(500, "GET /transcriptions/t1", "KeyError");
+const gone = () => new api.Failed(410, "GET /transcriptions/t1", "no longer has it");
+const running = (): api.Transcription => ({ status: "processing", utterances: null, audio_seconds: null, price: null, error: null });
+const done = (): api.Transcription => ({
+  status: "completed",
+  utterances: [{ speaker: "A", text: "Where were you born?" }],
+  audio_seconds: 150,
+  price: 0.01,
+  error: null,
+});
+const refused = (): api.Transcription => ({ ...running(), status: "error", error: "File does not appear to contain audio" });
+
+/** The server and the page stood in for: each upload and each ask answered in
+ * turn, the last answer over and over, and every wait taken at once on a
+ * clock of its own. */
+class Stand implements Means {
+  uploads: string[] = [];
+  asks: string[] = [];
+  waits: number[] = [];
+  stages: Stage[] = [];
+  unready = 0;
+  arrived = false;
+  open = true;
+
+  constructor(
+    private readonly clip: Clip,
+    private readonly answers: (() => api.Transcription | api.Failed | api.Dropped)[],
+    private readonly takes: (() => string | api.Failed)[] = [() => `t${this.uploads.length}`],
+    private readonly away: (wait: number) => void = () => {},
+  ) {}
+
+  private static next<T>(from: (() => T | Error)[]): T {
+    const answer = (from.length > 1 ? from.shift()! : from[0])();
+    if (answer instanceof Error) throw answer;
+    return answer;
+  }
+
+  live = () => this.open;
+  draw = () => void this.stages.push(this.clip.stage);
+  upload = async (clip: Clip) => {
+    this.uploads.push(clip.upload);
+    return Stand.next<string>(this.takes);
+  };
+  accepted = async () => {};
+  ask = async (clip: Clip) => {
+    this.asks.push(clip.id);
+    return Stand.next<api.Transcription>(this.answers);
+  };
+  dead = erred;
+  sent = () => {
+    this.arrived = true;
+    this.open = false;
+  };
+  pause = async (ms: number) => {
+    this.waits.push(ms);
+    vi.setSystemTime(Date.now() + ms);
+    this.away(this.waits.length);
+  };
+  ready = async () => void this.unready++;
+}
+
+const times = <T>(n: number, one: T): T[] => Array.from({ length: n }, () => one);
+const about = (more: Partial<About> = {}): About => ({
+  kind: "audio/mp4",
+  started: 0,
+  seconds: 150,
+  missed: 0,
+  diagram: 7,
+  name: "Hartley family",
+  upload: "u1",
+  ...more,
+});
+
+describe("a recording on its way to its transcript", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  // R-1022
+  it("asks on through failed requests, waiting longer each time up to thirty seconds, and never shows a failure", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [running, broke, ...times(5, lost), broke, done]);
+    expect((await transcript(clip, means))!.status).toBe("completed");
+    expect(means.waits).toEqual([3000, 3000, 6000, 12_000, 24_000, 30_000, 30_000, 30_000]);
+    expect(means.stages).toEqual([Stage.Uploading, Stage.Transcribing]);
+    expect(means.uploads).toHaveLength(1);
+    expect(new Set(means.asks)).toEqual(new Set(["t1"]));
+  });
+
+  // R-1022
+  it("shows no failure for a connection lost for hours", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [...times(1000, lost), done]);
+    expect(await transcript(clip, means)).not.toBeNull();
+    expect(means.stages).not.toContain(Stage.Failed);
+  });
+
+  // R-1022
+  it("shows no failure for a phone locked or away between two of the server's errors", async () => {
+    const clip = clipOf(memo());
+    const hour = () => vi.setSystemTime(Date.now() + 3_600_000);
+    const means = new Stand(clip, [broke, broke, broke, done], undefined, hour);
+    expect(await transcript(clip, means)).not.toBeNull();
+    expect(means.stages).not.toContain(Stage.Failed);
+  });
+
+  // R-1022
+  it("asks again at once when the page is shown again in the middle of a request", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [() => new api.Dropped("GET /transcriptions/t1"), done]);
+    expect(await transcript(clip, means)).not.toBeNull();
+    expect(means.waits).toEqual([]);
+  });
+
+  // R-1022
+  it("says so once the server has answered nothing but errors for fifteen minutes, and Try again asks for the same transcript", async () => {
+    const clip = clipOf(memo());
+    const began = Date.now();
+    const means = new Stand(clip, [broke]);
+    expect(await transcript(clip, means)).toBeNull();
+    expect(clip.stage).toBe(Stage.Failed);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(GIVE_UP_MS);
+    expect(Date.now() - began).toBeLessThan(GIVE_UP_MS + 60_000);
+    const again = new Stand(clip, [done]);
+    expect(await transcript(clip, again)).not.toBeNull();
+    expect(again.asks).toEqual(["t1"]);
+    expect(again.uploads).toEqual([]);
+  });
+
+  // R-1022
+  it("counts the server's errors from its last good answer", () => {
+    const patience = new Patience();
+    let now = 0;
+    const err = () => patience.failed(broke(), (now += 60_000));
+    for (let i = 0; i < 14; i++) expect(err()).not.toBeNull();
+    patience.answered();
+    for (let i = 0; i < 14; i++) expect(err()).not.toBeNull();
+    expect(err()).not.toBeNull();
+    expect(err()).toBeNull();
+  });
+
+  // R-1022
+  it("says so at once when AssemblyAI refused the file, and Try again uploads it under a new id", async () => {
+    const clip = clipOf(memo());
+    const first = clip.upload;
+    const means = new Stand(clip, [running, refused]);
+    expect(await transcript(clip, means)).toBeNull();
+    expect(clip.stage).toBe(Stage.Failed);
+    expect(means.uploads).toEqual([first]);
+    const again = new Stand(clip, [done], [() => "t2"]);
+    expect(await transcript(clip, again)).not.toBeNull();
+    expect(again.uploads).toHaveLength(1);
+    expect(again.uploads[0]).not.toBe(first);
+    expect(again.asks).toEqual(["t2"]);
+  });
+
+  // R-1022
+  it("sends an upload cut off again under the same id, once the page is shown and the connection is back", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [done], [lost, lost, () => "t1"]);
+    expect(await transcript(clip, means)).not.toBeNull();
+    expect(means.uploads).toEqual(times(3, clip.upload));
+    expect(means.unready).toBe(2);
+    expect(means.stages).not.toContain(Stage.Failed);
+  });
+
+  // R-1022
+  it("uploads a whole recording ever less often to a server that answers errors", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [done], [broke]);
+    expect(await transcript(clip, means)).toBeNull();
+    expect(clip.stage).toBe(Stage.Failed);
+    expect(means.uploads.length).toBeLessThan(15);
+  });
+
+  // R-1022
+  it("says so at once when the file is over the size the server takes", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [done], [() => new api.Failed(413, "POST /transcriptions", "over 500 MB")]);
+    expect(await transcript(clip, means)).toBeNull();
+    expect(means.uploads).toHaveLength(1);
+    expect(clip.stage).toBe(Stage.Failed);
+  });
+
+  // R-1022
+  it("carries on after a reload with the same transcript, or with the same upload when it had none yet", async () => {
+    const back = clipOf(memo(), about({ transcript: "t9" }));
+    const means = new Stand(back, [done]);
+    expect(await transcript(back, means)).not.toBeNull();
+    expect([means.uploads, means.asks]).toEqual([[], ["t9"]]);
+    const cut = clipOf(memo(), about());
+    const resent = new Stand(cut, [done], [() => "t9"]);
+    expect(await transcript(cut, resent)).not.toBeNull();
+    expect([resent.uploads, resent.asks]).toEqual([["u1"], ["t9"]]);
+  });
+
+  // R-1022
+  it("uploads anew once by itself when AssemblyAI no longer has the transcript, never over and over", async () => {
+    const back = clipOf(memo(), about({ transcript: "t9" }));
+    const means = new Stand(back, [gone, done], [() => "t10"]);
+    expect(await transcript(back, means)).not.toBeNull();
+    expect(means.asks).toEqual(["t9", "t10"]);
+    const never = clipOf(memo(), about({ transcript: "t9" }));
+    const twice = new Stand(never, [gone]);
+    expect(await transcript(never, twice)).toBeNull();
+    expect(twice.uploads).toHaveLength(1);
+  });
+
+  // R-1022
+  it("never uploads a picked file of which only the name and date came back", async () => {
+    const named = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
+    const means = new Stand(named, [gone]);
+    expect(await transcript(named, means)).toBeNull();
+    expect(means.uploads).toEqual([]);
+    expect(named.stage).toBe(Stage.Failed);
+  });
+
+  // R-1022
+  it("lets go of a recording whose message was stored though the page never heard so", async () => {
+    const back = clipOf(memo(), about({ transcript: "t9", going: true }));
+    const means = new Stand(back, [gone]);
+    expect(await transcript(back, means)).toBeNull();
+    expect([means.arrived, means.uploads, means.stages]).toEqual([true, [], [Stage.Transcribing]]);
+  });
+
+  // R-1022
+  it("stops once the recording is out of the box", async () => {
+    const clip = clipOf(memo());
+    const means = new Stand(clip, [lost], undefined, () => (means.open = false));
+    expect(await transcript(clip, means)).toBeNull();
+    expect(means.asks).toHaveLength(1);
+    expect(means.stages).not.toContain(Stage.Failed);
+  });
+
+  // R-1022
+  it("still asks who each speaker is when the suggestions fail, with none made", async () => {
+    vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+    vi.stubGlobal("fetch", async () => new Response("broke", { status: 500 }));
+    const clip = clipOf(memo());
+    clip.utterances = [
+      { speaker: "B", text: "Where were you born?" },
+      { speaker: "A", text: "Galway." },
+      { speaker: "B", text: "When?" },
+    ];
+    expect(await voicesOf(clip)).toEqual([
+      { label: "B", said: "Where were you born?", suggestion: null },
+      { label: "A", said: "Galway.", suggestion: null },
+    ]);
+    vi.unstubAllGlobals();
+  });
 });

@@ -8,6 +8,14 @@ Running record of major decisions. See root CLAUDE.md for logging criteria.
 
 ## 2026-12
 
+### 2026-12-28: FD-395: a recording's transcription survives a failed request, a locked phone and a changed default at AssemblyAI
+
+**Decisions and reasons:**
+- The request to AssemblyAI names its model, assemblyai-stt-3-7. The request had named none, AssemblyAI changed its default, the price table did not hold the new one, and every finished transcript was answered with an error. The price now comes from the model asked for, so a finished transcript is never held back by a price; another model in the answer is one import row in the observations table. [Oracle: R-1022]
+- An upload carries an id the page makes, and the server keeps in Redis for a day which transcript it started, so an upload whose answer was lost is sent again without starting or paying for a second one. Rejected: a table for it, since nothing needs it after a day. [Oracle: R-1022]
+- The page asks again through any failed request and says a recording could not be transcribed only when AssemblyAI refused the file, the file is too big, the server has answered nothing but errors for fifteen minutes, or neither the transcript nor the sound is left. The device keeps the recording and its transcript's id until the message is stored. [Oracle: R-1022]
+- A transcript found gone at AssemblyAI after its message was sent means the message was stored, since the server deletes a transcript only then; the page lets the recording go instead of uploading it again. [Oracle: R-1022]
+
 ### 2026-12-22: FD-395: a recording's turns of talk are kept as a session of their own (option 1e)
 
 **Decisions and reasons:**

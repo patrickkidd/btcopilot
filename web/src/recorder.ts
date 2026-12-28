@@ -97,9 +97,12 @@ export const endedFor = (seconds: number, missed: number, why: Ended, elsewhere:
   `<button class="cf-no" type="button" data-act="discard">Discard</button></div>`;
 
 /** A kept recording made whole again from its pieces, as Stop would have
- * made it. */
+ * made it, on the day it was made; a picked file's has its name and date only. */
 export const rebuilt = ({ about, pieces }: Found) =>
-  new File(pieces, nameFor(new Date(about.started), about.kind), { type: about.kind });
+  new File(pieces, about.title ?? nameFor(new Date(about.started), about.kind), {
+    type: about.kind,
+    lastModified: about.started,
+  });
 
 export class Recorder {
   private sheet: Sheet;

@@ -3,23 +3,36 @@ sends it on to be transcribed and hands the transcript back (R-0348), with a
 suggestion of who each speaker is (R-1008); the message that carries it is
 sent to /chat like a file's (R-1011, R-1016)."""
 
+import logging
+import uuid
+
+import anthropic
 from flask import abort, jsonify, request
 
 from btcopilot import auth, speakers, transcription
+from btcopilot.llmutil import UNANSWERED, Billed
+from btcopilot.models import ObservationKind
 from btcopilot.routes import bp, writable_diagram
+
+_log = logging.getLogger(__name__)
 
 
 @bp.route("/transcriptions", methods=["POST"])
 def transcription_start():
-    """The audio, as the one file of a multipart form. Answers with the id to
-    poll; without a key configured it fails where the reader can see it."""
+    """The audio, as the one file of a multipart form, with the id the page
+    made for the upload. Answers with the id to poll, the same one for the same
+    upload sent again (R-1022); without a key configured it fails where the
+    reader can see it."""
     writable_diagram()
     if request.content_length and request.content_length > transcription.MAX_BYTES:
         abort(413, description=transcription.TOO_BIG)
     audio = request.files.get("audio")
     if audio is None:
         raise ValueError("No audio in the upload")
-    return jsonify({"id": transcription.start(audio.stream)}), 202
+    transcript_id = transcription.started(
+        audio.stream, auth.current_user().id, request.form.get("upload_id")
+    )
+    return jsonify({"id": transcript_id}), 202
 
 
 @bp.route("/transcriptions/<transcript_id>")
@@ -42,9 +55,24 @@ def transcription_delete(transcript_id: str):
 @bp.route("/recordings/voices", methods=["POST"])
 def recording_voices():
     """What the person is shown when saying who is who: each voice in the
-    transcript with the first thing it said, and who it seems to be."""
-    return jsonify(
-        speakers.suggested(
-            request.get_json()["utterances"], writable_diagram(), auth.current_user()
+    transcript with the first thing it said, and who it seems to be. A model
+    call that fails is written down, and the voices go without a suggestion
+    (R-1022)."""
+    diagram = writable_diagram()
+    utterances = request.get_json()["utterances"]
+    try:
+        return jsonify(speakers.suggested(utterances, diagram, auth.current_user()))
+    except (Billed, anthropic.AnthropicError, *UNANSWERED) as failed:
+        _log.exception("The speakers of a recording go without a suggestion")
+        transcription.recorded(
+            diagram.id,
+            uuid.uuid4().hex,
+            {
+                "error": f"{type(failed).__name__}: {failed}",
+                "reason": f"speaker suggestion: {type(failed).__name__}",
+            },
+            ObservationKind.TurnFailed,
         )
-    )
+        return jsonify(
+            [dict(voice, suggestion=None) for voice in speakers.first(utterances)]
+        )

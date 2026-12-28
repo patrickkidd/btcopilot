@@ -764,7 +764,8 @@ store.watch({
     $("viewing-cut").hidden = !looking() || selecting.selecting();
     $("viewing-who").textContent = looking() ? `Viewing ${diagram!.owner}'s diagram, read-only` : "";
     if (diagram) track.diagram(diagram.id);
-    // a recording cut off by a reload is offered back on the chat (R-1012)
+    // a recording cut off by a reload is offered back on the chat (R-1012),
+    // and one already in the box goes back into it (R-1022)
     if (diagram && !looking()) void attachment.offer();
   },
 });
@@ -1221,7 +1222,11 @@ async function deliver(
   // read before this message is stored, which would count as the last one
   if (lapsed) await settings.refresh();
   const started = await begin(
-    () => api.say(store.id(), turn, statement, file),
+    async () => {
+      const stored = await api.say(store.id(), turn, statement, file);
+      attachment.sent(file);
+      return stored;
+    },
     // the same turn: words the server already holds are not stored again
     () => void deliver(turn, statement, file, bubble),
     // a file the server will not take is said in its words, and the message
@@ -1230,6 +1235,7 @@ async function deliver(
       ? (failed) => {
           toast(api.whatFailed(failed, (words) => words), true);
           chat.takeBack(bubble);
+          attachment.refused(file);
         }
       : null,
   );
