@@ -482,3 +482,22 @@ def test_a_person_with_no_name_is_refused_as_a_speaker_on_a_change(
     db.session.expire_all()
     assert speaker(heard, "Ada Hale")
     assert message().attachment_text == before
+
+
+def test_a_recordings_session_names_the_people_who_have_no_name(web, heard, family):
+    # R-1035, R-1030
+    nameless(family)
+    assert web.get(f"/app/sessions/{heard.id}").get_json()["unnamed_person_ids"] == [3]
+
+
+def test_a_change_of_speakers_answers_with_the_people_who_have_no_name(
+    web, token, heard, family
+):
+    # R-1035, R-1030
+    nameless(family)
+    changed = web.patch(
+        f"/app/sessions/{heard.id}",
+        json={"speakers": [{"id": speaker(heard, "Hugh Hale"), "person_id": 1}]},
+        headers={"X-CSRFToken": token},
+    )
+    assert changed.get_json()["unnamed_person_ids"] == [3]

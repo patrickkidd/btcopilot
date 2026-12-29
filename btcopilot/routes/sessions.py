@@ -36,7 +36,16 @@ from btcopilot.discussions import (
     sync_chat_speakers,
     utc_iso,
 )
-from btcopilot import attachments, chips, clock, toolnames, transcription, turns, turnstore
+from btcopilot import (
+    attachments,
+    chips,
+    clock,
+    speakers,
+    toolnames,
+    transcription,
+    turns,
+    turnstore,
+)
 from btcopilot.toolbox import excerpt, said_in, said_with
 from btcopilot.turnlog import TurnEventKind
 
@@ -355,8 +364,12 @@ def lines_payload(discussion: Discussion) -> dict:
 
 
 def recording_payload(discussion: Discussion) -> dict:
-    """The recording's session, each line with its speaker (R-1017, R-1030)."""
+    """The recording's session, each line with its speaker, and the people
+    the page must ask a name for (R-1017, R-1030, R-1035)."""
     payload = lines_payload(discussion)
+    payload["unnamed_person_ids"] = speakers.unnamed(
+        discussion.diagram.get_diagram_data()
+    )
     for line, s in zip(payload["statements"], discussion.statements):
         line["speaker_id"] = s.speaker_id
         line["speaker_person_id"] = s.speaker.person_id
