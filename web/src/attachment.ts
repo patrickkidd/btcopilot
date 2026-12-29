@@ -419,7 +419,6 @@ const SAY_WHO = "Say who each speaker is";
  * upload. */
 export function lookOf(clip: Clip): Look {
   const name = clip.made ? "Recording" : (clip.saved?.title ?? bare(clip.file.name));
-  // a recording made in the app has no name in the box before it is sent
   const look = { kind: Kind.Recording, name, held: clip.held, ...(clip.made ? { instead: "" } : {}) };
   const speakers = clip.voices.length;
   const say = (words: string) => (clip.held ? "Waiting for a connection" : words);

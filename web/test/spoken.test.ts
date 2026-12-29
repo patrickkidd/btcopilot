@@ -2,13 +2,11 @@ import { expect, it, vi } from "vitest";
 import { opensTo, readSheet } from "../src/attachment";
 import { nameLabel, sideOf, sidesOf, SpeakerType, threadSheet, type Turn } from "../src/spoken";
 import { Role } from "../src/types";
+import { turn } from "./turn";
 
 vi.stubGlobal("window", { BOOTSTRAP: { user: { username: "c", admin: false, pro: false, coder: true } } });
 const { line } = await import("../src/coding");
 
-const turn = (speaker_id: number, speaker_name: string, speaker_type: SpeakerType, speaker_person_id: number | null, text: string): Turn => ({
-  speaker_id, speaker_name, speaker_type, speaker_person_id, text,
-});
 const talk: Turn[] = [
   turn(21, "Dr. Ines Halvorsen", SpeakerType.Expert, null, "When did the move happen? [[ask:the move]]"),
   turn(22, "Tobias Wren", SpeakerType.Subject, 3, "The spring after <Dad> left."),

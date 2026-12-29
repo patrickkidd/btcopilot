@@ -367,11 +367,10 @@ export const productEvents = (sessionId: string, events: ProductEvent[]) =>
 export const session = (id: number) =>
   call<Session & { statements: Statement[] }>("GET", `/sessions/${id}`);
 
-/** A sent recording's session: its title, its date and its turns of talk,
- * each under its speaker (R-1017). */
-/** A sent recording's session, its turns under their speakers. */
 export type Recorded = Session & { statements: (Statement & Turn)[] };
 
+/** A sent recording's session: its title, its date and its turns of talk,
+ * each under its speaker (R-1017). */
 export const recording = (id: number) => call<Recorded>("GET", `/sessions/${id}`);
 
 export const saveEvent = (

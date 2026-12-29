@@ -524,7 +524,10 @@ def test_the_text_of_a_recording_with_no_clinician():
     # R-1009, R-1010
     named = transcription.names(
         {"A": {"person_id": 1}, "B": {"person_id": 2}},
-        [{"id": 1, "name": "Ada", "last_name": None}, {"id": 2, "name": "Rory", "last_name": "Hale"}],
+        [
+            {"id": 1, "name": "Ada", "last_name": None},
+            {"id": 2, "name": "Rory", "last_name": "Hale"},
+        ],
     )
     text = transcription.written(
         transcription.turns(
@@ -546,7 +549,10 @@ def test_the_text_of_a_recording_with_no_clinician():
 def test_a_clinician_keeps_the_name_given_and_is_the_clinician_without_one():
     # R-1029
     named = transcription.names(
-        {"A": {"clinician": True, "name": " Dr. Lena Ortiz "}, "B": {"clinician": True}},
+        {
+            "A": {"clinician": True, "name": " Dr. Lena Ortiz "},
+            "B": {"clinician": True},
+        },
         [],
     )
     assert named == {

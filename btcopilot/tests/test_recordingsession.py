@@ -136,7 +136,10 @@ def test_a_name_with_no_person_is_refused_and_nothing_is_kept(
     sent = send(
         web,
         token,
-        form('{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"name": "Uncle Rory"}}', turn_id=TURN),
+        form(
+            '{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"name": "Uncle Rory"}}',
+            turn_id=TURN,
+        ),
     )
     assert sent.status_code == 400
     assert Discussion.query.filter_by(kind=DiscussionKind.Recording).count() == 0
@@ -214,8 +217,11 @@ def test_changing_who_the_speakers_are_rewrites_their_lines_and_the_text_only(
         },
         headers={"X-CSRFToken": token},
     )
-    assert answer.status_code == 200, answer.get_data(as_text=True)
-    assert [(s["speaker_name"], s["speaker_type"], s["speaker_person_id"]) for s in answer.get_json()["statements"]] == [
+    assert answer.status_code == 200
+    assert [
+        (s["speaker_name"], s["speaker_type"], s["speaker_person_id"])
+        for s in answer.get_json()["statements"]
+    ] == [
         ("Hugh Hale", "subject", 2),
         ("Ada Hale", "subject", 1),
         ("Dr. Lena Ortiz", "expert", None),

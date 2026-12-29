@@ -346,12 +346,17 @@ def recording_session(session_id: int) -> Discussion | None:
     return found
 
 
-def recording_payload(discussion: Discussion) -> dict:
-    """The recording's session, each line with its speaker (R-1017, R-1030)."""
+def lines_payload(discussion: Discussion) -> dict:
     payload = session_payload(discussion)
     payload["statements"] = statements_payload(
         discussion.statements, auth.current_user()
     )
+    return payload
+
+
+def recording_payload(discussion: Discussion) -> dict:
+    """The recording's session, each line with its speaker (R-1017, R-1030)."""
+    payload = lines_payload(discussion)
     for line, s in zip(payload["statements"], discussion.statements):
         line["speaker_id"] = s.speaker_id
         line["speaker_person_id"] = s.speaker.person_id
@@ -365,12 +370,7 @@ def session_get(session_id: int):
     recording = recording_session(session_id)
     if recording:
         return jsonify(recording_payload(recording))
-    discussion = owned_session(session_id)
-    payload = session_payload(discussion)
-    payload["statements"] = statements_payload(
-        discussion.statements, auth.current_user()
-    )
-    return jsonify(payload)
+    return jsonify(lines_payload(owned_session(session_id)))
 
 
 @bp.route("/sessions/<int:session_id>", methods=["PATCH"])

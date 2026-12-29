@@ -189,6 +189,7 @@ const field = (name: string, label: string, value: string) =>
 export function pickList(voice: api.Suggested, choice: Choice | undefined, people: Person[], own: number | null): string {
   const guess = voice.suggestion ? guessed(voice.suggestion) : null;
   const isCur = (test: Choice) => JSON.stringify(test) === JSON.stringify(choice);
+  const suggested = guess?.who === Who.Person ? guess.id : null;
   const person = (one: Person) =>
     row(
       `data-person="${one.id}" data-name="${esc(named(one, own).toLowerCase())}"`,
@@ -196,7 +197,6 @@ export function pickList(voice: api.Suggested, choice: Choice | undefined, peopl
       one.id === suggested ? "suggested" : year(one),
       isCur({ who: Who.Person, id: one.id }),
     );
-  const suggested = guess?.who === Who.Person ? guess.id : null;
   const you = people.find((one) => unnamed(one, own))?.id ?? null;
   const firsts = [...new Set([you, suggested])].filter((id): id is number => id !== null);
   const listed = [
@@ -224,7 +224,7 @@ export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance
   const sugg = `<span class="rv-sugg">suggested</span>`;
   const words = said.filter((one) => one.speaker === voice.label).map((one) => one.text).join(" ");
   const start = words.length <= START ? words : `${words.slice(0, START + 1).replace(/\s+\S*$/, "")}\u2026`;
-  const field = clinician
+  const who = clinician
     ? `<input class="rv-pick" type="text" data-clin="${label}" placeholder="Name (optional)" ` +
       `aria-label="Speaker ${label}'s name" value="${esc(choice.name)}">`
     : `<span class="rv-name"><button class="rv-pick${choice ? "" : " rv-none"}" type="button" data-voice="${label}">` +
@@ -239,7 +239,7 @@ export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance
     `<span class="tick-t">Clinician${clinician && guess ? sugg : ""}</span></label></div>` +
     `<button class="bub user rv-hear" type="button" data-hear="${label}" aria-label="What Speaker ${label} said">` +
     `${OPENS}<span class="rv-words">${esc(start)}</span></button>` +
-    `<div class="rv-box"><div class="rv-field">${field}</div>` +
+    `<div class="rv-box"><div class="rv-field">${who}</div>` +
     `</div></div>`
   );
 }

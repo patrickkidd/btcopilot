@@ -17,8 +17,9 @@ import {
   Who,
   type Choice,
 } from "../src/recording";
-import { SpeakerType, type Turn } from "../src/spoken";
+import { SpeakerType } from "../src/spoken";
 import type { Person } from "../src/types";
+import { turn } from "./turn";
 
 const ruth = { id: 5, name: "Ruth", last_name: "Bell" } as Person;
 const lena = { id: 6, name: "Lena", last_name: "Ortiz" } as Person;
@@ -158,17 +159,13 @@ it("says who the clinician is with a tick box on the speaker's line, ticked for 
   expect(clinician).toContain('placeholder="Name (optional)"');
 });
 
-const sent = (speaker_id: number, speaker_name: string, speaker_type: SpeakerType, speaker_person_id: number | null, text: string): Turn => ({
-  speaker_id, speaker_name, speaker_type, speaker_person_id, text,
-});
-
 // R-1030
 it("reopens a sent recording's speakers as the thread names them, lettered by who speaks first, and saves them by speaker row", async () => {
   const lines = [
-    sent(41, "Dr. Lena Ortiz", SpeakerType.Expert, null, "How did the winter go"),
-    sent(42, "Ruth Bell", SpeakerType.Subject, 5, "Long."),
-    sent(41, "Dr. Lena Ortiz", SpeakerType.Expert, null, "And your mother"),
-    sent(43, "The clinician", SpeakerType.Expert, null, "Thank you both."),
+    turn(41, "Dr. Lena Ortiz", SpeakerType.Expert, null, "How did the winter go"),
+    turn(42, "Ruth Bell", SpeakerType.Subject, 5, "Long."),
+    turn(41, "Dr. Lena Ortiz", SpeakerType.Expert, null, "And your mother"),
+    turn(43, "The clinician", SpeakerType.Expert, null, "Thank you both."),
   ];
   const { voices, said, draft, ids } = spokenDraft(lines, "Winter", "2026-11-02");
   expect(voices.map((one) => one.label)).toEqual(["A", "B", "C"]);

@@ -383,9 +383,7 @@ def turns(utterances: list[dict]) -> list[tuple[str, str]]:
     return [(label, " ".join(said)) for label, said in out]
 
 
-def written(
-    talk: list[tuple], named: dict, title: str, date: datetime.date
-) -> str:
+def written(talk: list[tuple], named: dict, title: str, date: datetime.date) -> str:
     """The recording as the text the coach reads: a heading, then each turn of
     talk under its speaker's name."""
     unnamed = {label for label, _ in talk} - set(named)
