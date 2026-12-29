@@ -173,7 +173,10 @@ After any coach turn that adds or changes an event, when the cache key (the
 events' kinds, people, descriptions, dates, date certainty and shifts, the message ids of the person's
 answers to when the most was going on, plus `DETECTION_VERSION`, now 16)
 differs from the stored one; `flask admin diagrams regroup` reruns diagrams that
-are behind. Version 12 regroups every diagram on its next event change, so
+are behind. A change of the cluster model leaves every key as it was, so its catch-up is
+`flask admin diagrams regroup --every` (a saved plan of every diagram with the app's clusters,
+no model call), then `--apply --plan <file>` (one or two grouping calls per diagram, each
+written once per plan), and `--undo --plan <file> --yes` to take it back [Oracle: R-0772]. Version 12 regroups every diagram on its next event change, so
 periods set aside only for too few supporting shifts are offered again; version
 13 does again, with runs of fewer than three supporting shifts in the hint;
 version 14 does again, with events of unknown date offered, the wider naming
