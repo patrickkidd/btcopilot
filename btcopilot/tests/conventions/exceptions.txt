@@ -246,3 +246,5 @@ R-1028 | TEST OWED | not built: the behaviour is in the round-two build of FD-39
 R-1029 | TEST OWED | not built: the behaviour is in the round-two build of FD-395, not built until Patrick answers the mockup (FD-395)
 R-1030 | TEST OWED | not built: the behaviour is in the round-two build of FD-395, not built until Patrick answers the mockup (FD-395)
 R-1031 | TEST OWED | not built: the behaviour is in the round-two build of FD-395, not built until Patrick answers the mockup (FD-395)
+R-1033 | TEST OWED | not built: the behaviour is in the round-two build of FD-395, not built until Patrick answers the mockup (FD-395)
+R-1034 | TEST OWED | not built: the behaviour is in the round-two build of FD-395, not built until Patrick answers the mockup (FD-395)
