@@ -780,3 +780,23 @@ def test_the_old_recording_session_route_is_gone(web, token):
     # R-1016
     gone = web.post("/app/recordings", json={}, headers={"X-CSRFToken": token})
     assert gone.status_code in (404, 405)
+
+
+def test_a_new_speaker_on_an_empty_diagram_is_never_the_person_it_is_about(
+    web, token, guessed, test_user
+):
+    # R-0934, R-1011
+    web.post(
+        "/app/recordings/voices",
+        json={"utterances": UTTERANCES},
+        headers={"X-CSRFToken": token},
+    )
+    added = web.post(
+        "/app/people",
+        json={"name": "Ada", "last_name": "Hale"},
+        headers={"X-CSRFToken": token},
+    ).get_json()
+    db.session.refresh(test_user.free_diagram)
+    primary = test_user.free_diagram.get_diagram_data().primary_person()
+    assert primary is not None
+    assert primary["id"] != added["id"]

@@ -19,7 +19,7 @@ from btcopilot.models import (
     StatementKind,
 )
 from btcopilot import turnlog
-from btcopilot.schema import DEFAULT_SUBJECT_NAME
+from btcopilot.schema import DEFAULT_SUBJECT_NAME, DiagramData
 
 PREVIEW_CHARS = 120
 # Nobody opens or closes a sitting by hand. Words
@@ -273,18 +273,12 @@ def open_session(user, diagram: Diagram) -> Discussion:
     return discussion
 
 
-def sync_chat_speakers(discussion: Discussion):
-    """Ensure the person the family belongs to exists in the diagram, and sync
-    the Subject speaker to who the user is on the case: keep person_id and the
-    display label (real name, else neutral default) in step so the chat
-    transcript and extraction prompt name the user, not "Client". A human
-    coach on the case speaks as no one in it."""
-    if not discussion.diagram:
-        return
-    diagram = discussion.diagram
+def ensure_own_person(diagram: Diagram) -> DiagramData:
+    """The person the family belongs to exists in the diagram, marked as the
+    one it is about, before anyone else is added to it (R-0934)."""
     diagram_data = diagram.get_diagram_data()
     own = profile.person_of(diagram.user, diagram) is not None
-    user_person_id, changed = diagram_data.ensure_chat_defaults(
+    _, changed = diagram_data.ensure_chat_defaults(
         profile.PLACEHOLDER_NAME if own else None
     )
     if changed:
@@ -297,6 +291,19 @@ def sync_chat_speakers(discussion: Discussion):
             Author.User,
             diagram.version,
         )
+    return diagram_data
+
+
+def sync_chat_speakers(discussion: Discussion):
+    """Ensure the person the family belongs to exists in the diagram, and sync
+    the Subject speaker to who the user is on the case: keep person_id and the
+    display label (real name, else neutral default) in step so the chat
+    transcript and extraction prompt name the user, not "Client". A human
+    coach on the case speaks as no one in it."""
+    if not discussion.diagram:
+        return
+    diagram = discussion.diagram
+    diagram_data = ensure_own_person(diagram)
     person_id, name = voice(discussion.user, diagram, diagram_data)
 
     user_speaker = Speaker.query.filter_by(
