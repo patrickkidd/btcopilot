@@ -58,9 +58,10 @@ def transcription_delete(transcript_id: str):
 def recording_voices():
     """What the person is shown when saying who is who: each voice in the
     transcript with the first thing it said, and who it seems to be. A model
-    call that fails is written down, and the voices go without a suggestion
-    (R-1022). The diagram's own person is there first, so no speaker added
-    as someone new becomes the one the diagram is about (R-0934)."""
+    call that fails is written down, and every voice goes under a stand-in
+    name (R-1022, R-1035). The diagram's own person is there first, so no
+    speaker added as someone new becomes the one the diagram is about
+    (R-0934)."""
     diagram = writable_diagram()
     ensure_own_person(diagram)
     db.session.commit()
@@ -79,5 +80,7 @@ def recording_voices():
             ObservationKind.TurnFailed,
         )
         return jsonify(
-            [dict(voice, suggestion=None) for voice in speakers.first(utterances)]
+            speakers.stood_in(
+                speakers.first(utterances), {}, diagram.get_diagram_data().people
+            )
         )

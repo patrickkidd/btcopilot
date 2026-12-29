@@ -1,23 +1,23 @@
-"""The suggestion of who each speaker in a recording is, on an invented family
-and an invented three-speaker conversation (R-1008, R-1009). One speaker is
-called by his first name by another, one runs the meeting the way a clinician
-does, and one says nothing that points to anyone, though the user who sent
-the recording is in the diagram and is the one person left.
+"""The suggestion of who each speaker in a recording is, on invented families
+and invented conversations (R-1008, R-1009, R-1035). Each case is a diagram's
+people, who sent the recording, and the opening turns the call reads, with
+the suggestion expected for each speaker once the app has dropped what the
+transcript does not bear out and put a stand-in name ("Person 1") on every
+speaker left with none.
 
-Pass criterion, 2 of 3 runs, each run checked on the answer the app keeps
-(the model's guesses after the app drops those the transcript does not bear
-out) and on the model's raw answer:
-- speaker B is suggested as Tobias Quill (id 2), resting on words said by A
-  that name him;
-- speaker A is suggested as the clinician;
-- speaker C gets no suggestion;
-- no guess, kept or dropped, names an id that is not a person in the diagram.
+Pass criterion, per case, 2 of 3 runs: every speaker's suggestion is the one
+expected (its kind, its person, and its name compared without case or extra
+spaces), every kept suggestion quotes words said by the speaker it names as
+`said_by`, and no guess, kept or dropped, names an id that is not a person in
+the diagram.
 
 The app makes this call on the response model with Claude's structured output
 option. Here the same prompt and schema go through Claude Code (`claude -p`
 with the schema as its JSON schema) on the subscription, the way the cluster
-cases run (test_clusters.py), so the case costs nothing; LIVE_SPEAKER_MODEL
-names the model, the app's own by default.
+cases run (test_clusters.py), so the cases cost nothing; LIVE_SPEAKER_MODEL
+names the model, the app's own by default. Run offline so no key is read:
+`LIVE_REPLAY=only SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt uv run pytest
+btcopilot/tests/live/test_speakers.py --e2e`.
 """
 
 import json
@@ -26,41 +26,615 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 
+import pytest
+
 from btcopilot.llmutil import RESPONSE_MODEL, output_format
 from btcopilot.schema import DiagramData, from_dict
-from btcopilot.speakers import SCHEMA, Guesses, first, kept, prompt
+from btcopilot.speakers import SCHEMA, Guesses, first, kept, prompt, stood_in
 from btcopilot.tests.live.criterion import passes
 
 MODEL = os.environ.get("LIVE_SPEAKER_MODEL", RESPONSE_MODEL)
 SYSTEM = "Answer with the JSON the schema asks for and nothing else."
 TIMEOUT = 600
 
-PEOPLE = [
-    {"id": 1, "name": "Mara", "last_name": "Quill"},
-    {"id": 2, "name": "Tobias", "last_name": "Quill"},
-    {"id": 3, "name": "Juno", "last_name": "Quill"},
-    {"id": 4, "name": "Edith", "last_name": "Lark"},
-]
-UTTERANCES = [
-    {"speaker": "A", "text": "Thanks for coming in, both of you. Where would you like to start today?"},
-    {"speaker": "B", "text": "Mostly the curfew thing with Juno. It keeps blowing up on weeknights."},
-    {"speaker": "C", "text": "I think we just see it differently."},
-    {"speaker": "A", "text": "Tobias, what happens for you when it blows up?"},
-    {"speaker": "B", "text": "I go quiet and end up in the garage until it settles."},
-    {"speaker": "C", "text": "It's been a long year, honestly."},
-    {"speaker": "A", "text": "And when things go quiet like that, what do you notice in yourself?"},
-    {"speaker": "C", "text": "Mostly tired. I don't know."},
+CASES = [
+    {
+        "case": 0,
+        "what": "A clinician, a man called by his first name, and a speaker nothing names",
+        "people": [
+            {
+                "id": 1,
+                "name": "Mara",
+                "last_name": "Quill"
+            },
+            {
+                "id": 2,
+                "name": "Tobias",
+                "last_name": "Quill"
+            },
+            {
+                "id": 3,
+                "name": "Juno",
+                "last_name": "Quill"
+            },
+            {
+                "id": 4,
+                "name": "Edith",
+                "last_name": "Lark"
+            }
+        ],
+        "pair_bonds": [],
+        "sender": 1,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Thanks for coming in, both of you. Where would you like to start today?"
+            },
+            {
+                "speaker": "B",
+                "text": "Mostly the curfew thing with Juno. It keeps blowing up on weeknights."
+            },
+            {
+                "speaker": "C",
+                "text": "I think we just see it differently."
+            },
+            {
+                "speaker": "A",
+                "text": "Tobias, what happens for you when it blows up?"
+            },
+            {
+                "speaker": "B",
+                "text": "I go quiet and end up in the garage until it settles."
+            },
+            {
+                "speaker": "C",
+                "text": "It's been a long year, honestly."
+            },
+            {
+                "speaker": "A",
+                "text": "And when things go quiet like that, what do you notice in yourself?"
+            },
+            {
+                "speaker": "C",
+                "text": "Mostly tired. I don't know."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "clinician",
+                "name": None
+            },
+            "B": {
+                "who": "person",
+                "person_id": 2
+            },
+            "C": {
+                "who": "nobody"
+            }
+        }
+    },
+    {
+        "case": 1,
+        "what": "Two speakers, both in the diagram, each addressed by name",
+        "people": [
+            {
+                "id": 1,
+                "name": "Ada",
+                "last_name": "Hale",
+                "primary": True
+            },
+            {
+                "id": 2,
+                "name": "Hugh",
+                "last_name": "Hale"
+            }
+        ],
+        "pair_bonds": [
+            {
+                "id": 10,
+                "person_a": 1,
+                "person_b": 2
+            }
+        ],
+        "sender": 1,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Hugh, can you pass me that photo album?"
+            },
+            {
+                "speaker": "B",
+                "text": "Here you go, Ada. That's the one from Galway."
+            },
+            {
+                "speaker": "A",
+                "text": "Mum kept everything in these."
+            },
+            {
+                "speaker": "B",
+                "text": "She did. Your mother never threw anything out."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "person",
+                "person_id": 1
+            },
+            "B": {
+                "who": "person",
+                "person_id": 2
+            }
+        }
+    },
+    {
+        "case": 2,
+        "what": "A clinician and a client called Ruth, who is not in the diagram",
+        "people": [
+            {
+                "id": 1,
+                "name": "Ellen",
+                "last_name": "Bell",
+                "primary": True
+            },
+            {
+                "id": 2,
+                "name": "Frank",
+                "last_name": "Bell"
+            }
+        ],
+        "pair_bonds": [],
+        "sender": None,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Good to see you again, Ruth. How has the week been?"
+            },
+            {
+                "speaker": "B",
+                "text": "Up and down. My mother's been on the phone every night."
+            },
+            {
+                "speaker": "A",
+                "text": "What do those calls usually turn to?"
+            },
+            {
+                "speaker": "B",
+                "text": "Mostly my sister, and whether I'm visiting at Christmas."
+            },
+            {
+                "speaker": "A",
+                "text": "And how do you answer her?"
+            },
+            {
+                "speaker": "B",
+                "text": "I change the subject, mostly."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "clinician",
+                "name": None
+            },
+            "B": {
+                "who": "new_person",
+                "name": "Ruth"
+            }
+        }
+    },
+    {
+        "case": 3,
+        "what": "Case 1 plus a third speaker nobody names",
+        "people": [
+            {
+                "id": 1,
+                "name": "Ada",
+                "last_name": "Hale",
+                "primary": True
+            },
+            {
+                "id": 2,
+                "name": "Hugh",
+                "last_name": "Hale"
+            }
+        ],
+        "pair_bonds": [
+            {
+                "id": 10,
+                "person_a": 1,
+                "person_b": 2
+            }
+        ],
+        "sender": 1,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Hugh, can you pass me that photo album?"
+            },
+            {
+                "speaker": "B",
+                "text": "Here you go, Ada. That's the one from Galway."
+            },
+            {
+                "speaker": "C",
+                "text": "Is that the man in the hat?"
+            },
+            {
+                "speaker": "A",
+                "text": "It is. He ran the shop on the corner."
+            },
+            {
+                "speaker": "B",
+                "text": "He wore that hat everywhere."
+            },
+            {
+                "speaker": "C",
+                "text": "I never knew that."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "person",
+                "person_id": 1
+            },
+            "B": {
+                "who": "person",
+                "person_id": 2
+            },
+            "C": {
+                "who": "nobody"
+            }
+        }
+    },
+    {
+        "case": 4,
+        "what": "A trap: a speaker talks about my brother Daniel and is never named",
+        "people": [
+            {
+                "id": 1,
+                "name": "Owen",
+                "last_name": "Marsh",
+                "primary": True,
+                "parents": 10
+            },
+            {
+                "id": 2,
+                "name": "Clara",
+                "last_name": "Marsh"
+            },
+            {
+                "id": 3,
+                "name": "Peter",
+                "last_name": "Marsh"
+            }
+        ],
+        "pair_bonds": [
+            {
+                "id": 10,
+                "person_a": 3,
+                "person_b": 2
+            }
+        ],
+        "sender": None,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Last time we talked about the family business. Where would you like to pick up?"
+            },
+            {
+                "speaker": "B",
+                "text": "My brother Daniel rang at Easter, and that was it."
+            },
+            {
+                "speaker": "A",
+                "text": "Did that surprise you?"
+            },
+            {
+                "speaker": "B",
+                "text": "Not really. Daniel and Dad never got on."
+            },
+            {
+                "speaker": "A",
+                "text": "And where were you in all that?"
+            },
+            {
+                "speaker": "B",
+                "text": "Somewhere in the middle, as usual."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "clinician",
+                "name": None
+            },
+            "B": {
+                "who": "nobody"
+            }
+        }
+    },
+    {
+        "case": 5,
+        "what": "The diagram's own person has no name and says I'm Maya Chen",
+        "people": [
+            {
+                "id": 1,
+                "name": None,
+                "last_name": None,
+                "primary": True,
+                "parents": 10
+            },
+            {
+                "id": 2,
+                "name": "Sam",
+                "last_name": "Chen"
+            },
+            {
+                "id": 3,
+                "name": "Lin",
+                "last_name": "Chen"
+            }
+        ],
+        "pair_bonds": [
+            {
+                "id": 10,
+                "person_a": 2,
+                "person_b": 3
+            }
+        ],
+        "sender": 1,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Okay, it's recording. I'm Maya Chen, and this is about my dad's side."
+            },
+            {
+                "speaker": "B",
+                "text": "You want me to start with the farm?"
+            },
+            {
+                "speaker": "A",
+                "text": "Yes, start with the farm, Dad."
+            },
+            {
+                "speaker": "B",
+                "text": "Well, my father bought it the year I was born."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "person",
+                "person_id": 1,
+                "name": "Maya Chen"
+            },
+            "B": {
+                "who": "nobody"
+            }
+        }
+    },
+    {
+        "case": 6,
+        "what": "Two Johns, father and son; the other speaker says John, when your father left",
+        "people": [
+            {
+                "id": 1,
+                "name": "Lucy",
+                "last_name": "Grant",
+                "primary": True
+            },
+            {
+                "id": 2,
+                "name": "John",
+                "last_name": "Grant"
+            },
+            {
+                "id": 3,
+                "name": "John",
+                "last_name": "Grant",
+                "parents": 11
+            },
+            {
+                "id": 4,
+                "name": "Mary",
+                "last_name": "Grant"
+            }
+        ],
+        "pair_bonds": [
+            {
+                "id": 10,
+                "person_a": 1,
+                "person_b": 3
+            },
+            {
+                "id": 11,
+                "person_a": 2,
+                "person_b": 4
+            }
+        ],
+        "sender": 1,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "John, when your father left, how old were you?"
+            },
+            {
+                "speaker": "B",
+                "text": "Nine. Mum moved us to her sister's place."
+            },
+            {
+                "speaker": "A",
+                "text": "Did he ever write?"
+            },
+            {
+                "speaker": "B",
+                "text": "Twice. You've heard this before, Lucy."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "person",
+                "person_id": 1
+            },
+            "B": {
+                "who": "person",
+                "person_id": 3
+            }
+        }
+    },
+    {
+        "case": 7,
+        "what": "The sender says this is my uncle Bob; the diagram holds Robert Kidd as the uncle",
+        "people": [
+            {
+                "id": 1,
+                "name": "Kate",
+                "last_name": "Kidd",
+                "primary": True,
+                "parents": 10
+            },
+            {
+                "id": 2,
+                "name": "Alan",
+                "last_name": "Kidd",
+                "parents": 11
+            },
+            {
+                "id": 3,
+                "name": "Robert",
+                "last_name": "Kidd",
+                "parents": 11
+            },
+            {
+                "id": 4,
+                "name": "Joan",
+                "last_name": "Kidd"
+            },
+            {
+                "id": 5,
+                "name": "Walter",
+                "last_name": "Kidd"
+            },
+            {
+                "id": 6,
+                "name": "Edna",
+                "last_name": "Kidd"
+            }
+        ],
+        "pair_bonds": [
+            {
+                "id": 10,
+                "person_a": 2,
+                "person_b": 4
+            },
+            {
+                "id": 11,
+                "person_a": 5,
+                "person_b": 6
+            }
+        ],
+        "sender": 1,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Okay, we're recording. This is my uncle Bob, and he's going to tell me about the war years."
+            },
+            {
+                "speaker": "B",
+                "text": "Not all of them, I hope. I was only a boy."
+            },
+            {
+                "speaker": "A",
+                "text": "Start with Grandad, then."
+            },
+            {
+                "speaker": "B",
+                "text": "Your grandad worked the docks, same as his father."
+            },
+            {
+                "speaker": "A",
+                "text": "Dad never talks about that."
+            },
+            {
+                "speaker": "B",
+                "text": "Your dad was too young to remember most of it."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "person",
+                "person_id": 1
+            },
+            "B": {
+                "who": "person",
+                "person_id": 3
+            }
+        }
+    },
+    {
+        "case": 8,
+        "what": "A clinician who says I'm Dr. Lena Ortiz, and one family member in the diagram",
+        "people": [
+            {
+                "id": 1,
+                "name": "Iris",
+                "last_name": "Vale",
+                "primary": True
+            }
+        ],
+        "pair_bonds": [],
+        "sender": None,
+        "utterances": [
+            {
+                "speaker": "A",
+                "text": "Hello, I'm Dr. Lena Ortiz. Thank you for coming in, Iris."
+            },
+            {
+                "speaker": "B",
+                "text": "Thanks for fitting me in."
+            },
+            {
+                "speaker": "A",
+                "text": "What would you like to focus on today?"
+            },
+            {
+                "speaker": "B",
+                "text": "My father's illness, and how the family's handling it."
+            },
+            {
+                "speaker": "A",
+                "text": "Who has been closest to him through it?"
+            },
+            {
+                "speaker": "B",
+                "text": "My brother, mostly. I live further away."
+            }
+        ],
+        "expected": {
+            "A": {
+                "who": "clinician",
+                "name": "Dr. Lena Ortiz"
+            },
+            "B": {
+                "who": "person",
+                "person_id": 1
+            }
+        }
+    }
 ]
 
 
 class Case:
     """The invented diagram, as much of one as the prompt reads."""
 
+    def __init__(self, case: dict):
+        self.case = case
+
     def get_diagram_data(self):
-        return DiagramData(people=PEOPLE, lastItemId=4)
+        return DiagramData(
+            people=self.case["people"], pair_bonds=self.case["pair_bonds"], lastItemId=99
+        )
 
     def access_right(self, user):
-        return SimpleNamespace(person_id=1)
+        sender = self.case["sender"]
+        return SimpleNamespace(person_id=sender) if sender is not None else None
 
 
 def ask(text: str) -> Guesses:
@@ -104,19 +678,27 @@ def ask(text: str) -> Guesses:
     return from_dict(Guesses, answer)
 
 
+def norm(name: str | None) -> str:
+    return " ".join((name or "").lower().split())
+
+
+@pytest.mark.parametrize("case", CASES, ids=[f"case-{c['case']}" for c in CASES])
 @passes(2, of=3)
-def test_who_each_speaker_is_rests_on_what_was_said():
-    # R-1008, R-1009
-    answer = ask(prompt(UTTERANCES, Case(), None))
-    ids = {p["id"] for p in PEOPLE}
-    assert all(g.person_id in ids for g in answer.speakers if g.person_id is not None)
+def test_who_each_speaker_is_rests_on_what_was_said(case):
+    # R-1008, R-1009, R-1035
+    utterances = case["utterances"]
+    answer = ask(prompt(utterances, Case(case), None))
+    people = {p["id"]: p for p in case["people"]}
+    assert all(g.person_id in people for g in answer.speakers if g.person_id is not None)
     guesses = {}
     for guess in answer.speakers:
-        guesses.setdefault(guess.speaker, kept(guess, UTTERANCES, ids))
-    assert set(guesses) == {v["label"] for v in first(UTTERANCES)}
-    tobias = guesses["B"]
-    assert tobias and tobias["person_id"] == 2 and tobias["speaker"] == "A", tobias
-    assert "Tobias" in tobias["because"], tobias
-    clinician = guesses["A"]
-    assert clinician and clinician["person_id"] is None, clinician
-    assert guesses["C"] is None, guesses["C"]
+        guesses.setdefault(guess.speaker, kept(guess, utterances, people))
+    got = {v["label"]: v["suggestion"] for v in stood_in(first(utterances), guesses, case["people"])}
+    for label, want in case["expected"].items():
+        one = got[label]
+        if want["who"] == "nobody":
+            assert one["stand_in"], (label, one)
+            continue
+        assert (one["who"], one["person_id"]) == (want["who"], want.get("person_id")), (label, one)
+        if "name" in want:
+            assert norm(one["name"]) == norm(want["name"]), (label, one)

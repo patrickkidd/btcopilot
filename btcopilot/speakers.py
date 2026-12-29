@@ -1,10 +1,12 @@
 """Who each speaker in a recording seems to be, from what was said: one model
-call suggests a person in the diagram, the clinician, or nobody, with the
-words it rests on; a suggestion whose words are not in the transcript, or that
-names no one in the diagram, is dropped. The person picks, the suggestion only
-puts a pick first (R-1008, R-1009)."""
+call suggests a person in the diagram, the clinician or a new person, with the
+name heard and the words it rests on; a suggestion whose words are not in the
+transcript, or that names no one in the diagram, is dropped, and every speaker
+with none goes under a stand-in name. The person picks, the suggestion only
+puts a pick first (R-1008, R-1009, R-1035)."""
 
 import enum
+import itertools
 import uuid
 from dataclasses import dataclass
 
@@ -21,6 +23,7 @@ TOKENS = 8000
 
 class Who(enum.StrEnum):
     Person = "person"
+    NewPerson = "new_person"
     Clinician = "clinician"
     Nobody = "nobody"
 
@@ -32,6 +35,7 @@ class Guess:
     person_id: int | None
     because: str
     said_by: str
+    name: str | None = None
 
 
 @dataclass
@@ -52,8 +56,9 @@ SCHEMA = {
                     "person_id": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
                     "because": {"type": "string"},
                     "said_by": {"type": "string"},
+                    "name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 },
-                "required": ["speaker", "who", "person_id", "because", "said_by"],
+                "required": ["speaker", "who", "person_id", "because", "said_by", "name"],
             },
         }
     },
@@ -111,28 +116,60 @@ def prompt(utterances: list[dict], diagram: Diagram, user) -> str:
     )
 
 
-def kept(guess: Guess, utterances: list[dict], ids: set[int]) -> dict | None:
-    """A guess the transcript bears out, as the page takes it, or None."""
+def kept(guess: Guess, utterances: list[dict], people: dict[int, dict]) -> dict | None:
+    """A guess the transcript bears out, as the page takes it, or None: a
+    name only for a new person, the clinician, or a person the diagram has
+    no name for."""
     if guess.who is Who.Nobody:
         return None
-    if guess.who is Who.Person and guess.person_id not in ids:
+    if guess.who is Who.Person and guess.person_id not in people:
         return None
     quoted = guess.because.strip()
     if not quoted or not any(
         u["speaker"] == guess.said_by and quoted in u["text"] for u in utterances
     ):
         return None
+    name = (guess.name or "").strip() or None
+    if guess.who is Who.Person and full_name(people[guess.person_id]).strip():
+        name = None
+    if guess.who is Who.NewPerson and name is None:
+        return None
     return {
+        "who": guess.who.value,
         "person_id": guess.person_id if guess.who is Who.Person else None,
+        "name": name,
         "because": quoted,
-        "speaker": guess.said_by,
+        "said_by": guess.said_by,
+        "stand_in": False,
     }
 
 
+def stood_in(voices: list[dict], guesses: dict[str, dict | None], people: list[dict]) -> list[dict]:
+    """Every voice with its suggestion; one with none is a new person under
+    "Person 1", "Person 2", in the order they first speak, skipping a number
+    a person in the diagram is already named (R-1035)."""
+    taken = {full_name(p).strip() for p in people}
+    numbers = (f"Person {n}" for n in itertools.count(1) if f"Person {n}" not in taken)
+    return [
+        dict(
+            voice,
+            suggestion=guesses.get(voice["label"])
+            or {
+                "who": Who.NewPerson.value,
+                "person_id": None,
+                "name": next(numbers),
+                "because": None,
+                "said_by": None,
+                "stand_in": True,
+            },
+        )
+        for voice in voices
+    ]
+
+
 def suggested(utterances: list[dict], diagram: Diagram, user) -> list[dict]:
-    """[{label, said, suggestion}] for every voice, `suggestion` null where
-    nothing said points to anyone. One structured call on the attachment
-    read's model, charged to the person as a file's read is."""
+    """[{label, said, suggestion}] for every voice. One structured call on the
+    response model, charged to the person as a file's read is."""
     voices = first(utterances)
     if not voices:
         return []
@@ -141,9 +178,10 @@ def suggested(utterances: list[dict], diagram: Diagram, user) -> list[dict]:
         answer = meter.asked(prompt(utterances, diagram, user), Guesses, SCHEMA, TOKENS)
     finally:
         TokenMeter.charge(user.id, meter.spent)
-    ids = {p["id"] for p in diagram.get_diagram_data().people}
+    people = diagram.get_diagram_data().people
+    found = {p["id"]: p for p in people}
     guesses: dict[str, dict | None] = {}
     for guess in answer.speakers:
         if guess.speaker not in guesses:
-            guesses[guess.speaker] = kept(guess, utterances, ids)
-    return [dict(voice, suggestion=guesses.get(voice["label"])) for voice in voices]
+            guesses[guess.speaker] = kept(guess, utterances, found)
+    return stood_in(voices, guesses, people)

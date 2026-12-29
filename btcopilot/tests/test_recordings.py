@@ -706,24 +706,50 @@ class Prompts:
         return f"<{name}>"
 
 
+def voices(web, token) -> list[dict]:
+    return web.post(
+        "/app/recordings/voices",
+        json={"utterances": UTTERANCES},
+        headers={"X-CSRFToken": token},
+    ).get_json()
+
+
+def resting(who, person_id, name, because, said_by) -> dict:
+    return {
+        "who": who,
+        "person_id": person_id,
+        "name": name,
+        "because": because,
+        "said_by": said_by,
+        "stand_in": False,
+    }
+
+
+def stand_in(number: int) -> dict:
+    return {
+        "who": "new_person",
+        "person_id": None,
+        "name": f"Person {number}",
+        "because": None,
+        "said_by": None,
+        "stand_in": True,
+    }
+
+
 def test_a_suggestion_needs_its_words_in_the_transcript_from_the_speaker_named(
     web, token, family, guessed, test_user
 ):
-    # R-1008
+    # R-1008, R-1035
     guessed.guesses = [
         Guess("A", Who.Clinician, None, "What brings you both in today?", "A"),
         Guess("B", Who.Person, 1, "That's not how I remember it, Ada.", "C"),
         Guess("C", Who.Person, 2, "Hugh, you never listen", "B"),
     ]
-    voices = web.post(
-        "/app/recordings/voices",
-        json={"utterances": UTTERANCES},
-        headers={"X-CSRFToken": token},
-    ).get_json()
-    assert [(v["label"], v["said"], v["suggestion"]) for v in voices] == [
-        ("A", "What brings you both in today?", {"person_id": None, "because": "What brings you both in today?", "speaker": "A"}),
-        ("B", "Hugh and I keep fighting about his mother.", {"person_id": 1, "because": "That's not how I remember it, Ada.", "speaker": "C"}),
-        ("C", "That's not how I remember it, Ada.", None),
+    answered = voices(web, token)
+    assert [(v["label"], v["said"], v["suggestion"]) for v in answered] == [
+        ("A", "What brings you both in today?", resting("clinician", None, None, "What brings you both in today?", "A")),
+        ("B", "Hugh and I keep fighting about his mother.", resting("person", 1, None, "That's not how I remember it, Ada.", "C")),
+        ("C", "That's not how I remember it, Ada.", stand_in(1)),
     ]
     assert "1: Ada Hale" in guessed.prompts[0]
     row = ModelCall.query.filter_by(purpose=Purpose.Transcribe).one()
@@ -732,20 +758,57 @@ def test_a_suggestion_needs_its_words_in_the_transcript_from_the_speaker_named(
     assert (meter.input_tokens, meter.output_tokens) == (900, 80)
 
 
-def test_a_suggestion_of_someone_not_in_the_diagram_or_of_nobody_is_dropped(
+def test_every_speaker_gets_a_suggestion_and_a_stand_in_skips_a_number_taken(
     web, token, family, guessed
 ):
-    # R-1008
+    # R-1035, R-1008
+    data = family.get_diagram_data()
+    data.people.append(asdict(Person(id=3, name="Person", last_name="1")))
+    data.lastItemId = 3
+    family.set_diagram_data(data)
+    db.session.commit()
     guessed.guesses = [
         Guess("A", Who.Nobody, None, "", ""),
         Guess("B", Who.Person, 7, "Hugh and I keep fighting about his mother.", "B"),
     ]
-    voices = web.post(
-        "/app/recordings/voices",
-        json={"utterances": UTTERANCES},
-        headers={"X-CSRFToken": token},
-    ).get_json()
-    assert [v["suggestion"] for v in voices] == [None, None, None]
+    assert [v["suggestion"] for v in voices(web, token)] == [stand_in(2), stand_in(3), stand_in(4)]
+
+
+def test_a_name_heard_is_kept_only_with_its_words_in_the_transcript(
+    web, token, family, guessed
+):
+    # R-1035
+    data = family.get_diagram_data()
+    data.people[1]["name"] = None
+    data.people[1]["last_name"] = None
+    family.set_diagram_data(data)
+    db.session.commit()
+    guessed.guesses = [
+        Guess("A", Who.NewPerson, None, "I'm Ruth", "A", "Ruth"),
+        Guess("B", Who.Person, 2, "Hugh and I keep fighting", "B", "Ada"),
+        Guess("C", Who.NewPerson, None, "remember it, Ada.", "C", "Ada"),
+    ]
+    assert [v["suggestion"] for v in voices(web, token)] == [
+        stand_in(1),
+        resting("person", 2, "Ada", "Hugh and I keep fighting", "B"),
+        resting("new_person", None, "Ada", "remember it, Ada.", "C"),
+    ]
+
+
+def test_a_named_person_takes_no_name_and_a_clinician_keeps_the_one_heard(
+    web, token, family, guessed
+):
+    # R-1035, R-1029
+    guessed.guesses = [
+        Guess("A", Who.Clinician, None, "What brings you both in today?", "A", " Dr. Lena Ortiz "),
+        Guess("B", Who.Person, 1, "remember it, Ada.", "C", "Adeline"),
+        Guess("C", Who.NewPerson, None, "remember it, Ada.", "C", "  "),
+    ]
+    assert [v["suggestion"] for v in voices(web, token)] == [
+        resting("clinician", None, "Dr. Lena Ortiz", "What brings you both in today?", "A"),
+        resting("person", 1, None, "remember it, Ada.", "C"),
+        stand_in(1),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -755,24 +818,24 @@ def test_a_suggestion_of_someone_not_in_the_diagram_or_of_nobody_is_dropped(
         (anthropic.APIConnectionError(request=httpx.Request("POST", "https://model")), 0),
     ],
 )
-def test_the_speakers_come_without_a_suggestion_when_the_model_fails(
+def test_the_speakers_come_under_stand_in_names_when_the_model_fails(
     web, token, family, monkeypatch, guessed, failure, paid
 ):
-    # R-1022
+    # R-1022, R-1035
     def fails(*args, **kwargs):
         raise failure
 
     monkeypatch.setattr("btcopilot.metered.gemini_structured_sync", fails)
-    voices = web.post(
+    answered = web.post(
         "/app/recordings/voices",
         json={"utterances": UTTERANCES},
         headers={"X-CSRFToken": token},
     )
-    assert voices.status_code == 200
-    assert voices.get_json() == [
-        {"label": "A", "said": "What brings you both in today?", "suggestion": None},
-        {"label": "B", "said": "Hugh and I keep fighting about his mother.", "suggestion": None},
-        {"label": "C", "said": "That's not how I remember it, Ada.", "suggestion": None},
+    assert answered.status_code == 200
+    assert answered.get_json() == [
+        {"label": "A", "said": "What brings you both in today?", "suggestion": stand_in(1)},
+        {"label": "B", "said": "Hugh and I keep fighting about his mother.", "suggestion": stand_in(2)},
+        {"label": "C", "said": "That's not how I remember it, Ada.", "suggestion": stand_in(3)},
     ]
     row = Observation.query.one()
     assert (row.kind, row.diagram_id) == (ObservationKind.TurnFailed, family.id)
