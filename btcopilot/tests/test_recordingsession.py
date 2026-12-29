@@ -436,3 +436,46 @@ def test_an_admin_viewing_cuts_on_recording_lines_and_the_coder_sees_them(
     shown = admin.get(f"/review/codings/{coding.id}/thread").get_json()["turns"]
     assert [t["id"] for t in shown][-2:] == ids[1:3]
     assert [t["recorded"] for t in shown][-2:] == [True, True]
+
+
+def nameless(family) -> None:
+    data = family.get_diagram_data()
+    data.people.append(asdict(Person(id=3, name=" ", last_name="")))
+    data.lastItemId = 3
+    family.set_diagram_data(data)
+    db.session.commit()
+
+
+def test_a_person_with_no_name_is_refused_as_a_speaker_on_the_send(
+    web, token, service, family, monkeypatch
+):
+    # R-1028
+    nameless(family)
+    coach(monkeypatch, Model(said("Thank you.")))
+    sent = send(
+        web,
+        token,
+        form('{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"person_id": 3}}', turn_id=TURN),
+    )
+    assert sent.status_code == 400
+    assert "no name" in sent.get_data(as_text=True)
+    assert Discussion.query.filter_by(kind=DiscussionKind.Recording).count() == 0
+    assert Statement.query.filter_by(turn_id=TURN).count() == 0
+
+
+def test_a_person_with_no_name_is_refused_as_a_speaker_on_a_change(
+    web, token, heard, family
+):
+    # R-1030
+    nameless(family)
+    before = message().attachment_text
+    refused = web.patch(
+        f"/app/sessions/{heard.id}",
+        json={"speakers": [{"id": speaker(heard, "Ada Hale"), "person_id": 3}]},
+        headers={"X-CSRFToken": token},
+    )
+    assert refused.status_code == 400
+    assert "no name" in refused.get_data(as_text=True)
+    db.session.expire_all()
+    assert speaker(heard, "Ada Hale")
+    assert message().attachment_text == before

@@ -327,6 +327,8 @@ def voice(label, said: dict, found: dict[int, dict]) -> dict:
         person = found.get(said["person_id"])
         if person is None:
             raise ValueError(f"No person {said['person_id']} in the diagram")
+        if not full_name(person).strip():
+            raise ValueError(f"Person {person['id']} in the diagram has no name")
         return {"name": full_name(person), "person_id": person["id"]}
     if clinician(said):
         return {"name": said.get("name", "").strip() or CLINICIAN, "person_id": None}
