@@ -43,13 +43,13 @@ export class BarDrag {
     this.drag = { kind, y0: y, dy: 0 };
   }
 
-  move(y: number): void {
+  private move(y: number): void {
     if (!this.drag) return;
     this.drag.dy = y - this.drag.y0;
     this.moved(this.drag.kind, this.drag.dy);
   }
 
-  release(): void {
+  private release(): void {
     const drag = this.drag;
     this.drag = null;
     if (!drag) return;

@@ -455,7 +455,10 @@ def test_a_person_with_no_name_is_refused_as_a_speaker_on_the_send(
     sent = send(
         web,
         token,
-        form('{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"person_id": 3}}', turn_id=TURN),
+        form(
+            '{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"person_id": 3}}',
+            turn_id=TURN,
+        ),
     )
     assert sent.status_code == 400
     assert "no name" in sent.get_data(as_text=True)

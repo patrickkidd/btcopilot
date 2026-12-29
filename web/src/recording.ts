@@ -402,7 +402,7 @@ export class Recording {
       toast("Give the recording a title");
       return;
     }
-    const you = this.yours();
+    const you = nameFirst(this.voices.map((one) => one.label), this.draft.chosen, this.people());
     if (you) {
       // a speaker is a person with no name yet: their name first, then the save
       this.picking = you.label;
@@ -604,10 +604,6 @@ export class Recording {
       this.resume = false;
       await this.save();
     }
-  }
-
-  private yours(): { label: string; id: number } | null {
-    return nameFirst(this.voices.map((one) => one.label), this.draft.chosen, this.people());
   }
 
   private set(label: string, choice: Choice): void {
