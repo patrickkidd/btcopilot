@@ -367,7 +367,8 @@ export const productEvents = (sessionId: string, events: ProductEvent[]) =>
 export const session = (id: number) =>
   call<Session & { statements: Statement[] }>("GET", `/sessions/${id}`);
 
-export type Recorded = Session & { statements: (Statement & Turn)[] };
+/** A recording's session: its turns, and the ids of the diagram's people who have no name. */
+export type Recorded = Session & { statements: (Statement & Turn)[]; unnamed_person_ids: number[] };
 
 /** A sent recording's session: its title, its date and its turns of talk,
  * each under its speaker (R-1017). */

@@ -945,7 +945,12 @@ export class Attachment {
 
   /** Who each speaker of a sent recording is, said again; its title stays. */
   private async respeak({ id, session }: { id: number; session: api.Recorded }): Promise<void> {
-    const { voices, said, draft, ids } = spokenDraft(session.statements, session.title ?? "", session.date ?? "");
+    const { voices, said, draft, ids } = spokenDraft(
+      session.statements,
+      session.title ?? "",
+      session.date ?? "",
+      session.unnamed_person_ids,
+    );
     const saved = await this.naming(voices, said, draft, () => {}, true);
     if (!saved) return;
     try {

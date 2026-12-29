@@ -160,7 +160,7 @@ export function drafted(file: File, voices: api.Suggested[], unnamed: number[] |
 /** What a sent recording's drawer of speakers starts from: each speaker as
  * the thread names them now, lettered in the order they first speak; `ids`
  * gives each letter's speaker row back for the save. */
-export function spokenDraft(lines: Turn[], title: string, date: string) {
+export function spokenDraft(lines: Turn[], title: string, date: string, unnamed: number[] | null = null) {
   const firsts = lines.filter((one, i) => lines.findIndex((other) => other.speaker_id === one.speaker_id) === i);
   const letter = new Map(firsts.map((one, i) => [one.speaker_id, String.fromCharCode(65 + i)]));
   const label = (one: Turn) => letter.get(one.speaker_id)!;
@@ -174,7 +174,7 @@ export function spokenDraft(lines: Turn[], title: string, date: string) {
   return {
     voices: firsts.map((one): api.Suggested => ({ label: label(one), said: one.text, suggestion: null })),
     said: lines.map((one): Utterance => ({ speaker: label(one), text: one.text })),
-    draft: { chosen, suggested: new Set<string>(), title, date, unnamed: null },
+    draft: { chosen, suggested: new Set<string>(), title, date, unnamed },
     ids: new Map(firsts.map((one) => [label(one), one.speaker_id])),
   };
 }

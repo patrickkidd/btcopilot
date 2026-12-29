@@ -7,6 +7,7 @@ import {
   guessed,
   namedFor,
   pickList,
+  Recording,
   respoken,
   shown,
   speakerBlock,
@@ -22,6 +23,7 @@ import {
   noName,
   unnamed,
   untick,
+  type Draft,
   Who,
   type Choice,
 } from "../src/recording";
@@ -386,4 +388,42 @@ it("asks a name only for a chosen person the server lists as nameless and for wh
   given(draft, 9);
   expect(nameFirst(labels, draft.chosen, people, noName(draft.unnamed))).toBeNull();
   expect(noName(null)({ id: 2, name: "", last_name: null } as Person)).toBe(true);
+});
+
+// R-1035
+it("on Save adds each new person and writes a name heard onto the person who had none, then asks nothing of them", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+  const asked: [string, string, unknown][] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    asked.push([init.method!, url, JSON.parse(init.body as string)]);
+    return Response.json({ id: init.method === "POST" ? 31 : 1 });
+  });
+  const draft = drafted(new File(["a"], "Talk.m4a"), five, [1]);
+  const seen: Draft[] = [];
+  const made = await (Recording.prototype as unknown as { made: (d: Draft, c: (d: Draft) => void) => Promise<Map<string, number>> }).made.call(
+    {},
+    draft,
+    (one) => void seen.push(one),
+  );
+  expect(asked.map(([method, , body]) => [method, body])).toEqual([
+    ["PATCH", { name: "Maya", last_name: "Chen" }],
+    ["POST", { name: "Ruth", last_name: "Ann Bell" }],
+    ["POST", { name: "Person 1", last_name: null }],
+  ]);
+  expect(asked[0][1]).toMatch(/\/people\/1/);
+  expect(draft.chosen.get("A")).toEqual({ who: Who.Person, id: 1 });
+  expect([...made.keys()]).toEqual(["B", "C"]);
+  expect(draft.unnamed).toEqual([]);
+  expect(seen.length).toBe(3);
+  vi.unstubAllGlobals();
+});
+
+// R-1008, R-1035
+it("asks a name in Change speakers for a nameless person by the list the sent recording carries", () => {
+  const lines = [turn(41, "Someone", SpeakerType.Subject, 9, "Hello."), turn(42, "Ruth Bell", SpeakerType.Subject, 5, "Hi.")];
+  const people = [ruth, { id: 9, name: "Someone", last_name: null } as Person];
+  const { voices, draft } = spokenDraft(lines, "Winter", "2026-11-02", [9]);
+  expect(draft.unnamed).toEqual([9]);
+  expect(nameFirst(voices.map((one) => one.label), draft.chosen, people, noName(draft.unnamed))).toEqual({ label: "A", id: 9 });
+  expect(nameFirst(voices.map((one) => one.label), draft.chosen, people, noName(spokenDraft(lines, "", "").draft.unnamed))).toBeNull();
 });
