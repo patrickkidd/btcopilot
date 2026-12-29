@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import { saveSpeakers, type Suggested } from "../src/api";
+import { saveSpeakers, SuggestedWho, type Suggested } from "../src/api";
 import {
   dayOf,
   drafted,
@@ -17,6 +17,9 @@ import {
   nameless,
   nameFirst,
   formTitle,
+  given,
+  heldFor,
+  noName,
   unnamed,
   untick,
   Who,
@@ -30,8 +33,8 @@ import { turn } from "./turn";
 const ruth = { id: 5, name: "Ruth", last_name: "Bell" } as Person;
 const lena = { id: 6, name: "Lena", last_name: "Ortiz" } as Person;
 const pair: Suggested[] = [
-  { label: "A", said: "How did the winter go", suggestion: { person_id: null, because: "How did the winter go", speaker: "A" } },
-  { label: "B", said: "Long.", suggestion: { person_id: 5, because: "Thank you, Ruth", speaker: "A" } },
+  { label: "A", said: "How did the winter go", suggestion: { who: SuggestedWho.Clinician, person_id: null, name: null, because: "How did the winter go", said_by: "A", stand_in: false } },
+  { label: "B", said: "Long.", suggestion: { who: SuggestedWho.Person, person_id: 5, name: null, because: "Thank you, Ruth", said_by: "A", stand_in: false } },
 ];
 const heard = [
   { speaker: "A", text: "How did the winter go for the two of you" },
@@ -40,7 +43,7 @@ const heard = [
   { speaker: "B", text: "She stayed with us." },
 ];
 const blockOf = (label: string, chosen: [string, Choice][], suggested: string[] = []) => {
-  const draft = { chosen: new Map(chosen), suggested: new Set(suggested), title: "", date: "" };
+  const draft = { chosen: new Map(chosen), suggested: new Set(suggested), title: "", date: "", unnamed: null };
   return speakerBlock(pair.find((one) => one.label === label)!, draft, heard, [ruth, lena], null);
 };
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -73,8 +76,8 @@ it("tells the server each speaker's person, a new person by the id made for them
 
 // R-1008
 it("fills each speaker with the app's suggestion, a person in the diagram or the clinician", () => {
-  expect(guessed({ person_id: 5, because: "Corinne, you were too little", speaker: "B" })).toEqual({ who: Who.Person, id: 5 });
-  expect(guessed({ person_id: null, because: "Thank you both for coming in", speaker: "A" })).toEqual({ who: Who.Clinician, name: "" });
+  expect(guessed({ who: SuggestedWho.Person, person_id: 5, name: null, because: "Corinne, you were too little", said_by: "B", stand_in: false })).toEqual({ who: Who.Person, id: 5 });
+  expect(guessed({ who: SuggestedWho.Clinician, person_id: null, name: null, because: "Thank you both for coming in", said_by: "A", stand_in: false })).toEqual({ who: Who.Clinician, name: "" });
 });
 
 // R-1009
@@ -100,8 +103,8 @@ it("dates a recording by the day its file was made", () => {
 it("no longer names or suggests a person who has left the diagram since the recording was kept", () => {
   const person = (id: number) => ({ id, name: "Gerald", last_name: null }) as Person;
   const voices: Suggested[] = [
-    { label: "A", said: "Thank you both", suggestion: { person_id: null, because: "Thank you both", speaker: "A" } },
-    { label: "B", said: "Galway.", suggestion: { person_id: 5, because: "Thank you, Gerald", speaker: "A" } },
+    { label: "A", said: "Thank you both", suggestion: { who: SuggestedWho.Clinician, person_id: null, name: null, because: "Thank you both", said_by: "A", stand_in: false } },
+    { label: "B", said: "Galway.", suggestion: { who: SuggestedWho.Person, person_id: 5, name: null, because: "Thank you, Gerald", said_by: "A", stand_in: false } },
   ];
   const draft = drafted(new File(["a"], "Talk.m4a", { lastModified: Date.UTC(2026, 10, 2, 15) }), voices);
   draft.chosen.set("C", { who: Who.New, name: "Rosalie", last: "" });
@@ -147,7 +150,7 @@ it("previews a speaker's own statements in the chat's person bubble that opens t
 // R-1027, R-1033
 it("cuts a long preview at a whole word before it is fitted to three lines", () => {
   const long = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
-  const draft = { chosen: new Map<string, Choice>(), suggested: new Set<string>(), title: "", date: "" };
+  const draft = { chosen: new Map<string, Choice>(), suggested: new Set<string>(), title: "", date: "", unnamed: null };
   const html = speakerBlock(pair[0], draft, [{ speaker: "A", text: long }], [], null);
   const shown = html.match(/<span class="rv-words">(.*?)<\/span>/)![1];
   expect(shown.endsWith("\u2026")).toBe(true);
@@ -209,12 +212,12 @@ it("raises a sent recording's thread, and Who is each speaker, to 8px under the 
 
 // R-1029
 it("takes suggested away when a suggested Clinician box is unticked with nobody chosen before it", () => {
-  const draft = { chosen: new Map<string, Choice>([["A", { who: Who.Clinician, name: "" }]]), suggested: new Set(["A"]), title: "", date: "" };
+  const draft = { chosen: new Map<string, Choice>([["A", { who: Who.Clinician, name: "" }]]), suggested: new Set(["A"]), title: "", date: "", unnamed: null };
   untick(draft, "A");
   expect([...draft.chosen.keys()]).toEqual([]);
   expect([...draft.suggested]).toEqual([]);
   expect(speakerBlock(pair[0], draft, heard, [ruth, lena], null)).not.toContain("suggested");
-  const back = { chosen: new Map<string, Choice>([["B", { who: Who.Clinician, name: "Ruth Bell" }]]), suggested: new Set<string>(), title: "", date: "" };
+  const back = { chosen: new Map<string, Choice>([["B", { who: Who.Clinician, name: "Ruth Bell" }]]), suggested: new Set<string>(), title: "", date: "", unnamed: null };
   untick(back, "B", { choice: { who: Who.Person, id: 5 }, suggested: true });
   expect(back.chosen.get("B")).toEqual({ who: Who.Person, id: 5 });
   expect([...back.suggested]).toEqual(["B"]);
@@ -319,4 +322,68 @@ it("asks a name for every nameless person chosen for a speaker before the save, 
   const kept = { voices: { A: { person_id: 5 }, B: { person_id: 7 } }, title: "Intake", date: "2026-12-29" };
   expect(stands(kept, people)).toBe(false);
   expect(stands(kept, [ruth, { ...blank, name: "Ada" }])).toBe(true);
+});
+
+const said = (who: SuggestedWho, person_id: number | null, name: string | null, stand_in = false) => ({
+  who, person_id, name, because: stand_in ? null : "", said_by: stand_in ? null : "A", stand_in,
+});
+const own = { id: 1, name: "Someone", last_name: null } as Person;
+const five: Suggested[] = [
+  { label: "A", said: "", suggestion: said(SuggestedWho.Person, 1, "Maya Chen") },
+  { label: "B", said: "", suggestion: said(SuggestedWho.NewPerson, null, "Ruth Ann Bell") },
+  { label: "C", said: "", suggestion: said(SuggestedWho.NewPerson, null, "Person 1", true) },
+  { label: "D", said: "", suggestion: said(SuggestedWho.Clinician, null, "Dr. Lena Ortiz") },
+  { label: "E", said: "", suggestion: said(SuggestedWho.Person, 5, null) },
+];
+
+// R-1035
+it("fills every speaker with the server's suggestion: a person, a name heard for a nameless one, someone new, a stand-in, the clinician", () => {
+  const draft = drafted(new File(["a"], "Talk.m4a"), five, [1]);
+  expect(Object.fromEntries(draft.chosen)).toEqual({
+    A: { who: Who.Person, id: 1, name: "Maya Chen" },
+    B: { who: Who.New, name: "Ruth", last: "Ann Bell" },
+    C: { who: Who.New, name: "Person 1", last: "", stand: true },
+    D: { who: Who.Clinician, name: "Dr. Lena Ortiz" },
+    E: { who: Who.Person, id: 5 },
+  });
+  expect([...draft.suggested]).toEqual(["A", "B", "C", "D", "E"]);
+  expect(draft.unnamed).toEqual([1]);
+  expect(shown(draft.chosen.get("A")!, [own, ruth], 1, noName([1]))).toBe("Maya Chen");
+});
+
+// R-1035
+it("draws someone new with the plus of New person and says new person and suggested beside them", () => {
+  const draft = drafted(new File(["a"], "Talk.m4a"), five, [1]);
+  const block = (label: string) => speakerBlock(five.find((one) => one.label === label)!, draft, [], [own, ruth], 1);
+  expect(block("B")).toContain('<span class="rv-plus" aria-label="New person">+</span>Ruth Ann Bell</button>');
+  expect(block("B")).toContain('<span class="rv-tags"><span class="rv-sugg">suggested</span><span class="rv-sugg">new person</span></span>');
+  expect(block("C")).toContain(">+</span>Person 1</button>");
+  expect(block("A")).toContain(">Maya Chen</button>");
+  expect(block("A")).not.toContain("new person");
+  expect(block("D")).toContain('<input type="checkbox" data-tick="D" checked>');
+  expect(block("D")).toContain('value="Dr. Lena Ortiz"');
+});
+
+// R-1035
+it("offers New person under the name heard, and empty for a stand-in", () => {
+  const draft = drafted(new File(["a"], "Talk.m4a"), five, [1]);
+  expect(heldFor(draft.chosen.get("B"))).toBe("Ruth Ann Bell");
+  expect(heldFor(draft.chosen.get("C"))).toBe("");
+  expect(pickList(five[1], draft.chosen.get("B"), [own, ruth], 1, heldFor(draft.chosen.get("B")))).toContain(">+ New person: Ruth Ann Bell</button>");
+  expect(pickList(five[2], draft.chosen.get("C"), [own, ruth], 1, heldFor(draft.chosen.get("C")))).toContain(">+ New person</button>");
+});
+
+// R-1008, R-1035
+it("asks a name only for a chosen person the server lists as nameless and for whom no name was heard", () => {
+  const people = [own, ruth, { id: 9, name: "Someone", last_name: null } as Person];
+  const draft = drafted(new File(["a"], "Talk.m4a"), five, [1, 9]);
+  const labels = five.map((one) => one.label);
+  expect(nameFirst(labels, draft.chosen, people, noName(draft.unnamed))).toBeNull();
+  draft.chosen.set("E", { who: Who.Person, id: 9 });
+  expect(nameFirst(labels, draft.chosen, people, noName(draft.unnamed))).toEqual({ label: "E", id: 9 });
+  expect(shown({ who: Who.Person, id: 9 }, people, 1, noName(draft.unnamed))).toBe("Someone");
+  expect(shown({ who: Who.Person, id: 1 }, people, 1, noName(draft.unnamed))).toBe("You");
+  given(draft, 9);
+  expect(nameFirst(labels, draft.chosen, people, noName(draft.unnamed))).toBeNull();
+  expect(noName(null)({ id: 2, name: "", last_name: null } as Person)).toBe(true);
 });

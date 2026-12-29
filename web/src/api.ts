@@ -581,21 +581,42 @@ export interface Heard {
   date: string;
 }
 
-/** Who the app takes a voice to be, from what was said: a person in the
- * diagram, or the clinician when `person_id` is null; the words it rests on,
- * and the voice that said them. */
-export interface Suggestion {
-  person_id: number | null;
-  because: string;
-  speaker: string;
+/** Who the server takes a voice to be. Mirrors the server's suggestion kinds. */
+export enum SuggestedWho {
+  Person = "person",
+  NewPerson = "new_person",
+  Clinician = "clinician",
 }
 
-/** A voice, and who it seems to be when something said points to someone. */
+/** Who the app takes a voice to be, from what was said: a person in the
+ * diagram, with the name heard when they have none there; the clinician under
+ * the name heard, if one was; or someone new under the name heard, or under a
+ * stand-in, "Person 1", when none was. The words it rests on, and the voice
+ * that said them, are null for a stand-in. */
+export interface Suggestion {
+  who: SuggestedWho;
+  person_id: number | null;
+  name: string | null;
+  because: string | null;
+  said_by: string | null;
+  stand_in: boolean;
+}
+
+/** A voice, and who it seems to be. The server suggests someone for every
+ * voice; the page holds none when the call failed, when the person suggested
+ * has left the diagram since, or for a recording already sent. */
 export type Suggested = Voice & { suggestion: Suggestion | null };
+
+/** Who each voice of a transcript seems to be, and the ids of the diagram's
+ * people who have no name. */
+export interface Voices {
+  voices: Suggested[];
+  unnamed_person_ids: number[];
+}
 
 /** The voices a transcript holds, each with the first thing it said. */
 export const recordingVoices = (diagramId: number | null, utterances: Utterance[]) =>
-  call<Suggested[]>("POST", onDiagram("/recordings/voices", diagramId), { utterances });
+  call<Voices>("POST", onDiagram("/recordings/voices", diagramId), { utterances });
 
 /** The devices this account can sign in from without an emailed code. */
 export const passkeys = () =>

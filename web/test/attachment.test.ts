@@ -548,10 +548,13 @@ describe("a recording on its way to its transcript", () => {
       { speaker: "A", text: "Galway." },
       { speaker: "B", text: "When?" },
     ];
-    expect(await voicesOf(clip)).toEqual([
-      { label: "B", said: "Where were you born?", suggestion: null },
-      { label: "A", said: "Galway.", suggestion: null },
-    ]);
+    expect(await voicesOf(clip)).toEqual({
+      voices: [
+        { label: "B", said: "Where were you born?", suggestion: null },
+        { label: "A", said: "Galway.", suggestion: null },
+      ],
+      unnamed: null,
+    });
     vi.unstubAllGlobals();
   });
 });
@@ -560,7 +563,7 @@ describe("a transcribed recording after the page reloads", () => {
   const gerald = { id: 5, name: "Gerald", last_name: "Whitlock" } as Person;
   const voices: api.Suggested[] = [
     { label: "A", said: "Where were you born?", suggestion: null },
-    { label: "B", said: "Galway.", suggestion: { person_id: 5, because: "Thank you, Gerald", speaker: "A" } },
+    { label: "B", said: "Galway.", suggestion: { who: api.SuggestedWho.Person, person_id: 5, name: null, because: "Thank you, Gerald", said_by: "A", stand_in: false } },
   ];
   const talk = (): api.Transcription => ({
     ...done(),
@@ -573,7 +576,7 @@ describe("a transcribed recording after the page reloads", () => {
     vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       asked.push(`${init.method} ${url}`);
-      return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json(voices);
+      return init.method === "DELETE" ? new Response(null, { status: 204 }) : Response.json({ voices, unnamed_person_ids: [] });
     });
   });
   afterEach(() => vi.unstubAllGlobals());
@@ -594,7 +597,7 @@ describe("a transcribed recording after the page reloads", () => {
   it("asks who each speaker seems to be once, and never again after a reload", async () => {
     const first = clipOf(memo());
     const kept: Partial<About> = {};
-    await heard(first, talk(), [gerald], (voices) => (kept.voices = voices));
+    await heard(first, talk(), [gerald], (fresh) => Object.assign(kept, fresh));
     expect(asked).toHaveLength(1);
     expect(kept.voices).toEqual(voices);
     const back = await reloaded(kept);
@@ -602,6 +605,22 @@ describe("a transcribed recording after the page reloads", () => {
     expect(asked).toHaveLength(1);
     expect(back.voices).toEqual(voices);
     expect(back.stage).toBe(Stage.Naming);
+  });
+
+  // R-1035, R-1022
+  it("keeps every suggestion, a stand-in too, and who has no name, across a reload", async () => {
+    const stand = { who: api.SuggestedWho.NewPerson, person_id: null, name: "Person 1", because: null, said_by: null, stand_in: true };
+    const answered = [voices[1], { label: "A", said: "Where were you born?", suggestion: stand }];
+    vi.stubGlobal("fetch", async () => Response.json({ voices: answered, unnamed_person_ids: [3] }));
+    const first = clipOf(memo());
+    const kept: Partial<About> = {};
+    await heard(first, talk(), [gerald], (fresh) => Object.assign(kept, fresh));
+    const back = await reloaded(kept);
+    await heard(back, talk(), [gerald], () => {});
+    expect(back.draft!.chosen.get("A")).toEqual({ who: Who.New, name: "Person 1", last: "", stand: true });
+    expect(back.draft!.chosen.get("B")).toEqual({ who: Who.Person, id: 5 });
+    expect([...back.draft!.suggested]).toEqual(["B", "A"]);
+    expect(back.draft!.unnamed).toEqual([3]);
   });
 
   // R-1022

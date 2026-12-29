@@ -320,15 +320,17 @@ export const unsuggested = (utterances: Utterance[]): api.Suggested[] =>
     .filter((one, i) => utterances.findIndex((other) => other.speaker === one.speaker) === i)
     .map((one) => ({ label: one.speaker, said: one.text, suggestion: null }));
 
-/** Who each speaker seems to be; when that fails, no one is suggested, and
- * the person still says who is who (R-1022). */
-export async function voicesOf(clip: Clip): Promise<api.Suggested[]> {
+/** Who each speaker seems to be, and who in the diagram has no name; when
+ * that fails, no one is suggested, the people without a name are told by the
+ * names the page holds, and the person still says who is who (R-1022). */
+export async function voicesOf(clip: Clip): Promise<{ voices: api.Suggested[]; unnamed: number[] | null }> {
   try {
-    return await api.recordingVoices(clip.diagram, clip.utterances);
+    const answer = await api.recordingVoices(clip.diagram, clip.utterances);
+    return { voices: answer.voices, unnamed: answer.unnamed_person_ids };
   } catch (error) {
     if (!(error instanceof api.Failed)) throw error;
     console.warn(error.message);
-    return unsuggested(clip.utterances);
+    return { voices: unsuggested(clip.utterances), unnamed: null };
   }
 }
 
@@ -340,7 +342,7 @@ export async function heard(
   clip: Clip,
   answer: api.Transcription,
   people: Person[],
-  keep: (voices: api.Suggested[]) => void,
+  keep: (kept: { voices: api.Suggested[]; draft: Draft }) => void,
   reread: () => Promise<Person[]> = async () => people,
 ): Promise<void> {
   clip.seconds = answer.audio_seconds;
@@ -348,8 +350,11 @@ export async function heard(
   clip.utterances = answer.utterances ?? [];
   // the ring turns on until the speakers are known
   if (clip.utterances.length && !clip.voices.length) {
-    clip.voices = await voicesOf(clip);
-    keep(clip.voices);
+    const { voices, unnamed } = await voicesOf(clip);
+    clip.voices = voices;
+    // the suggestions, the stand-ins among them, are drafted now so a reload keeps them
+    clip.draft ??= drafted(clip.file, voices, unnamed);
+    keep({ voices, draft: clip.draft });
     people = await reread();
   }
   if (clip.saved && !stands(clip.saved, people)) clip.saved = null;
@@ -754,7 +759,7 @@ export class Attachment {
         clip,
         answer,
         store.current().record.people,
-        (voices) => this.mark(clip, { voices }),
+        (kept) => this.mark(clip, kept),
         async () => {
           await store.refresh(Part.Record);
           return store.current().record.people;

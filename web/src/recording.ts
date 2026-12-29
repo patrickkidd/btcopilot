@@ -20,8 +20,10 @@ export enum Who {
 }
 
 export type Choice =
-  | { who: Who.Person; id: number }
-  | { who: Who.New; name: string; last: string }
+  /** `name`: the name heard for a person in the diagram who has none yet, put on them on Save. */
+  | { who: Who.Person; id: number; name?: string }
+  /** `stand`: a name the server made up, "Person 1", because no name was heard. */
+  | { who: Who.New; name: string; last: string; stand?: true }
   | { who: Who.Clinician; name: string };
 
 /** What the pick-list's rows and buttons do, besides picking a person. */
@@ -44,18 +46,37 @@ export const fullName = (person: { name: string; last_name: string | null }) =>
 export const nameless = (person: Person) =>
   (!person.name?.trim() || person.name === PLACEHOLDER) && !person.last_name;
 
+/** Who has no name: the people the server listed as nameless when its list
+ * is at hand, else by the name the page holds. */
+export const noName =
+  (ids: number[] | null | undefined) =>
+  (person: Person): boolean =>
+    ids ? ids.includes(person.id) : nameless(person);
+
+/** A person given a name: off the server's list of people without one. */
+export function given(draft: Draft, id: number): void {
+  if (draft.unnamed) draft.unnamed = draft.unnamed.filter((one) => one !== id);
+}
+
 /** The diagram's own person, still nameless. */
-export const unnamed = (person: Person, own: number | null) => person.id === own && nameless(person);
+export const unnamed = (person: Person, own: number | null, blank = nameless) => person.id === own && blank(person);
 
-const named = (person: Person, own: number | null) =>
-  unnamed(person, own) ? "You" : nameless(person) ? "Someone" : fullName(person);
+const named = (person: Person, own: number | null, blank = nameless) =>
+  unnamed(person, own, blank) ? "You" : blank(person) ? "Someone" : fullName(person);
 
-/** The first speaker, in the speakers' order, whose chosen person is nameless:
- * they are given a name before the save goes through. */
-export function nameFirst(labels: string[], chosen: Map<string, Choice>, people: Person[]): { label: string; id: number } | null {
+/** The first speaker, in the speakers' order, whose chosen person is nameless
+ * and was heard by no name: they are given a name before the save goes
+ * through. */
+export function nameFirst(
+  labels: string[],
+  chosen: Map<string, Choice>,
+  people: Person[],
+  blank = nameless,
+): { label: string; id: number } | null {
   for (const label of labels) {
     const choice = chosen.get(label);
-    if (choice?.who === Who.Person && nameless(people.find((one) => one.id === choice.id)!)) return { label, id: choice.id };
+    if (choice?.who === Who.Person && !choice.name && blank(people.find((one) => one.id === choice.id)!))
+      return { label, id: choice.id };
   }
   return null;
 }
@@ -64,12 +85,23 @@ export function nameFirst(labels: string[], chosen: Map<string, Choice>, people:
 export const formTitle = (id: number | null, own: number | null): string =>
   id === null ? "New person" : id === own ? "Your name" : "This person's name";
 
-export const guessed = (suggestion: api.Suggestion): Choice =>
-  suggestion.person_id === null ? { who: Who.Clinician, name: "" } : { who: Who.Person, id: suggestion.person_id };
+/** The server's suggestion as a choice: a person of the diagram, with the name
+ * heard when they have none; the clinician under the name heard; or someone
+ * new under the name heard, its first word the first name, or under the
+ * server's stand-in, "Person 1", whole. */
+export function guessed(suggestion: api.Suggestion): Choice {
+  const name = suggestion.name ?? "";
+  if (suggestion.who === api.SuggestedWho.Clinician) return { who: Who.Clinician, name };
+  if (suggestion.who === api.SuggestedWho.Person)
+    return name ? { who: Who.Person, id: suggestion.person_id!, name } : { who: Who.Person, id: suggestion.person_id! };
+  if (suggestion.stand_in) return { who: Who.New, name, last: "", stand: true };
+  const [first = "", ...last] = name.split(/\s+/);
+  return { who: Who.New, name: first, last: last.join(" ") };
+}
 
-export const shown = (choice: Choice, people: Person[], own: number | null = null): string => {
+export const shown = (choice: Choice, people: Person[], own: number | null = null, blank = nameless): string => {
   if (choice.who === Who.Clinician) return choice.name.trim() || CLINICIAN;
-  if (choice.who === Who.Person) return named(people.find((one) => one.id === choice.id)!, own);
+  if (choice.who === Who.Person) return choice.name ?? named(people.find((one) => one.id === choice.id)!, own, blank);
   return fullName({ name: choice.name, last_name: choice.last });
 };
 
@@ -103,14 +135,16 @@ export interface Draft {
   suggested: Set<string>;
   title: string;
   date: string;
+  /** The diagram's people the server said have no name, when its list is at hand. */
+  unnamed: number[] | null;
 }
 
 /** A file's name without its ending: "Talk with Mom.m4a" is "Talk with Mom". */
 export const bare = (name: string) => name.replace(/\.[a-z0-9]{1,5}$/i, "");
 
-/** The drawer the first time it opens: the app's suggestions, the file's own
- * name and the day it was made. */
-export function drafted(file: File, voices: api.Suggested[]): Draft {
+/** The drawer the first time it opens: the app's suggestion for every
+ * speaker, the file's own name and the day it was made. */
+export function drafted(file: File, voices: api.Suggested[], unnamed: number[] | null = null): Draft {
   const guesses = voices.flatMap(({ label, suggestion }): [string, Choice][] =>
     suggestion ? [[label, guessed(suggestion)]] : [],
   );
@@ -119,6 +153,7 @@ export function drafted(file: File, voices: api.Suggested[]): Draft {
     suggested: new Set(guesses.map(([label]) => label)),
     title: bare(file.name),
     date: dayOf(file),
+    unnamed,
   };
 }
 
@@ -139,7 +174,7 @@ export function spokenDraft(lines: Turn[], title: string, date: string) {
   return {
     voices: firsts.map((one): api.Suggested => ({ label: label(one), said: one.text, suggestion: null })),
     said: lines.map((one): Utterance => ({ speaker: label(one), text: one.text })),
-    draft: { chosen, suggested: new Set<string>(), title, date },
+    draft: { chosen, suggested: new Set<string>(), title, date, unnamed: null },
     ids: new Map(firsts.map((one) => [label(one), one.speaker_id])),
   };
 }
@@ -219,18 +254,25 @@ const field = (name: string, label: string, value: string) =>
 /** The pick-list for one speaker: the diagram's people, first the diagram's
  * own person while they have no name yet, then the suggested one; under it,
  * New person. */
-export function pickList(voice: api.Suggested, choice: Choice | undefined, people: Person[], own: number | null): string {
+export function pickList(
+  voice: api.Suggested,
+  choice: Choice | undefined,
+  people: Person[],
+  own: number | null,
+  held = "",
+  blank = nameless,
+): string {
   const guess = voice.suggestion ? guessed(voice.suggestion) : null;
   const isCur = (test: Choice) => JSON.stringify(test) === JSON.stringify(choice);
   const suggested = guess?.who === Who.Person ? guess.id : null;
   const person = (one: Person) =>
     row(
-      `data-person="${one.id}" data-name="${esc(named(one, own).toLowerCase())}"`,
-      named(one, own),
+      `data-person="${one.id}" data-name="${esc(named(one, own, blank).toLowerCase())}"`,
+      named(one, own, blank),
       one.id === suggested ? "suggested" : year(one),
       isCur({ who: Who.Person, id: one.id }),
     );
-  const you = people.find((one) => unnamed(one, own))?.id ?? null;
+  const you = people.find((one) => unnamed(one, own, blank))?.id ?? null;
   const firsts = [...new Set([you, suggested])].filter((id): id is number => id !== null);
   const listed = [
     ...firsts.map((id) => people.find((one) => one.id === id)!),
@@ -242,9 +284,15 @@ export function pickList(voice: api.Suggested, choice: Choice | undefined, peopl
     `<div class="sn-grp rv-who">` +
     listed.map(person).join("") +
     `</div>` +
-    `<div class="fs-foot"><button class="fs-new" type="button" data-act="${Act.New}">+ New person</button></div>`
+    `<div class="fs-foot"><button class="fs-new" type="button" data-act="${Act.New}">` +
+    `+ New person${held ? `: ${esc(held)}` : ""}</button></div>`
   );
 }
+
+/** The name heard for a speaker who arrived as someone new under it; a
+ * stand-in, "Person 1", is no name. */
+export const heldFor = (choice: Choice | undefined): string =>
+  choice?.who === Who.New && !choice.stand ? fullName({ name: choice.name, last_name: choice.last }) : "";
 
 /** One speaker: the label and Clinician, the start of their own words in a
  * bubble that opens all of them in the thread, then who they are, with the
@@ -252,19 +300,21 @@ export function pickList(voice: api.Suggested, choice: Choice | undefined, peopl
 export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance[], people: Person[], own: number | null): string {
   const label = esc(voice.label);
   const choice = draft.chosen.get(voice.label);
-  const guess = draft.suggested.has(voice.label) ? voice.suggestion : null;
+  const guess = draft.suggested.has(voice.label);
   const clinician = choice?.who === Who.Clinician;
   const sugg = `<span class="rv-sugg">suggested</span>`;
+  const tags = [guess ? "suggested" : "", choice?.who === Who.New ? "new person" : ""].filter(Boolean);
   const words = said.filter((one) => one.speaker === voice.label).map((one) => one.text).join(" ");
   const start = words.length <= START ? words : `${words.slice(0, START + 1).replace(/\s+\S*$/, "")}\u2026`;
   const who = clinician
     ? `<input class="rv-pick" type="text" data-clin="${label}" placeholder="Name (optional)" ` +
       `aria-label="Speaker ${label}'s name" value="${esc(choice.name)}">`
     : `<span class="rv-name"><button class="rv-pick${choice ? "" : " rv-none"}" type="button" data-voice="${label}">` +
-      `${esc(choice ? shown(choice, people, own) : "Choose who this is")}</button>` +
+      (choice?.who === Who.New ? `<span class="rv-plus" aria-label="New person">+</span>` : "") +
+      `${esc(choice ? shown(choice, people, own, noName(draft.unnamed)) : "Choose who this is")}</button>` +
       (choice ? `<button class="rv-clear" type="button" aria-label="Clear Speaker ${label}" data-unset="${label}"></button>` : "") +
       `</span>` +
-      (guess ? sugg : "");
+      (tags.length ? `<span class="rv-tags">${tags.map((tag) => `<span class="rv-sugg">${tag}</span>`).join("")}</span>` : "");
   return (
     `<div class="rv-voice" data-for="${label}">` +
     `<div class="rv-said"><span class="rv-lab">Speaker ${label}</span>` +
@@ -341,7 +391,10 @@ export class Recording {
       const tick = target.closest<HTMLElement>("[data-tick]");
       if (tick) this.tick(tick.dataset.tick!);
     });
-    this.body.addEventListener("focusin", (e) => this.reveal(e.target as HTMLElement));
+    // a field taking the focus to be typed in; a button's focus moves nothing
+    this.body.addEventListener("focusin", (e) => {
+      if ((e.target as Element).matches("input")) this.reveal(e.target as HTMLElement);
+    });
     this.body.addEventListener("input", (e) => {
       const typed = e.target as HTMLInputElement;
       if (typed.type === "checkbox") return;
@@ -364,7 +417,7 @@ export class Recording {
         const query = typed.value.trim().toLowerCase();
         for (const one of this.list.panel.querySelectorAll<HTMLElement>("[data-name]"))
           one.hidden = !!query && !one.dataset.name!.includes(query);
-        const named = this.unmatched();
+        const named = this.unmatched() || this.held();
         this.list.panel.querySelector(`[data-act="${Act.New}"]`)!.textContent = `+ New person${named ? `: ${named}` : ""}`;
       } else this.addable();
     });
@@ -402,7 +455,7 @@ export class Recording {
       toast("Give the recording a title");
       return;
     }
-    const you = nameFirst(this.voices.map((one) => one.label), this.draft.chosen, this.people());
+    const you = nameFirst(this.voices.map((one) => one.label), this.draft.chosen, this.people(), this.blank());
     if (you) {
       // a speaker is a person with no name yet: their name first, then the save
       this.picking = you.label;
@@ -425,19 +478,38 @@ export class Recording {
     answer({ voices, title: draft.title.trim(), date: draft.date });
   }
 
-  /** The new people the speakers named, added to the diagram, by speaker. Each
-   * is from then on a person in the diagram, never added again. */
+  /** The new people the speakers named, added to the diagram, by speaker, and
+   * a name heard written onto a person who had none. Each is from then on a
+   * person in the diagram with a name, never added or named again. */
   private async made(draft: Draft, changed: (draft: Draft) => void): Promise<Map<string, number>> {
     const made = new Map<string, number>();
+    let renamed = false;
     for (const [label, choice] of [...draft.chosen])
       if (choice.who === Who.New) {
         const { id } = await api.savePerson(null, { name: choice.name, last_name: choice.last || null }, store.id()!);
         made.set(label, id);
         draft.chosen.set(label, { who: Who.Person, id });
         changed(draft);
+      } else if (choice.who === Who.Person && choice.name) {
+        const [name, ...last] = choice.name.split(/\s+/);
+        await api.savePerson(choice.id, { name, last_name: last.join(" ") || null }, store.id()!);
+        given(draft, choice.id);
+        draft.chosen.set(label, { who: Who.Person, id: choice.id });
+        changed(draft);
+        renamed = true;
       }
-    if (made.size) await store.refresh(Part.Record);
+    if (made.size || renamed) await store.refresh(Part.Record);
     return made;
+  }
+
+  /** Who has no name, by the server's list when it is at hand. */
+  private blank(): (person: Person) => boolean {
+    return noName(this.draft.unnamed);
+  }
+
+  /** The name heard for the speaker being picked, when they arrived as someone new under it. */
+  private held(): string {
+    return heldFor(this.draft.chosen.get(this.picking));
   }
 
   private people(): Person[] {
@@ -465,8 +537,8 @@ export class Recording {
       return this.redraw(label);
     }
     if (choice) this.unticked.set(label, { choice, suggested: this.draft.suggested.has(label) });
-    const carried = choice && !(choice.who === Who.Person && nameless(this.people().find((one) => one.id === choice.id)!));
-    this.draft.chosen.set(label, { who: Who.Clinician, name: carried ? shown(choice, this.people()) : "" });
+    const carried = choice && !(choice.who === Who.Person && !choice.name && this.blank()(this.people().find((one) => one.id === choice.id)!));
+    this.draft.chosen.set(label, { who: Who.Clinician, name: carried ? shown(choice, this.people(), null, this.blank()) : "" });
     this.settled(label);
     this.reveal(this.body.querySelector<HTMLElement>(`[data-clin="${CSS.escape(label)}"]`)!);
   }
@@ -522,7 +594,7 @@ export class Recording {
   private hear(label: string): void {
     const called = (one: string) => {
       const choice = this.draft.chosen.get(one);
-      return choice ? shown(choice, this.people(), this.own()) : `Speaker ${one}`;
+      return choice ? shown(choice, this.people(), this.own(), this.blank()) : `Speaker ${one}`;
     };
     const lines = this.said.map(
       (one): Spoken => ({
@@ -546,7 +618,7 @@ export class Recording {
     this.picking = label;
     this.resume = false;
     const voice = this.voices.find((one) => one.label === label)!;
-    this.list.show(pickList(voice, this.draft.chosen.get(label), this.people(), this.own()));
+    this.list.show(pickList(voice, this.draft.chosen.get(label), this.people(), this.own(), this.held(), this.blank()));
     dragScroll(this.list.panel.querySelector<HTMLElement>(".rv-who")!);
   }
 
@@ -555,7 +627,7 @@ export class Recording {
    * nameless person in the diagram, their name, empty. */
   private form(own: number | null = null): void {
     this.naming = own;
-    const [first = "", ...rest] = own === null ? this.unmatched().split(/\s+/) : [];
+    const [first = "", ...rest] = own === null ? (this.unmatched() || this.held()).split(/\s+/) : [];
     this.list.show(
       `${closeX()}<div class="cf-t">${formTitle(own, this.own())}</div>` +
         field("name", "First name", first) +
@@ -587,7 +659,7 @@ export class Recording {
     const label = this.picking;
     if (picked.dataset.person) {
       const id = Number(picked.dataset.person);
-      if (nameless(this.people().find((one) => one.id === id)!)) return this.form(id);
+      if (this.blank()(this.people().find((one) => one.id === id)!)) return this.form(id);
       return this.set(label, { who: Who.Person, id });
     }
     const act = picked.dataset.act as Act;
@@ -609,6 +681,7 @@ export class Recording {
     } catch (error) {
       return toast(api.whatFailed(error), true);
     }
+    given(this.draft, id);
     await store.refresh(Part.Record);
     this.set(label, { who: Who.Person, id });
     if (this.resume) {

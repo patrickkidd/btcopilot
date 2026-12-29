@@ -2544,6 +2544,10 @@ button { font-family: inherit; }
 .rv-field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .rv-pick { flex: 1; min-width: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-pick.rv-none { color: var(--faint); }
+/* suggested, and new person, beside a field, one under the other */
+.rv-tags { flex: none; display: flex; flex-direction: column; gap: 2px; }
+/* someone new, added to the diagram on Save: the plus of + New person */
+.rv-plus { margin-right: 6px; color: var(--move-text); font-weight: 600; }
 /* the chosen name, with the search field's grey round cross inside it at its right end */
 .rv-name { position: relative; flex: 1; min-width: 0; display: flex; }
 .rv-name > .rv-pick:not(.rv-none) { padding-right: 44px; }
