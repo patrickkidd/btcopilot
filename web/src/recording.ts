@@ -85,6 +85,12 @@ export function nameFirst(
 export const formTitle = (id: number | null, own: number | null): string =>
   id === null ? "New person" : id === own ? "Your name" : "This person's name";
 
+/** A name heard as first and last: its first word, and the rest. */
+const parted = (name: string): [string, string] => {
+  const [first = "", ...rest] = name.split(/\s+/);
+  return [first, rest.join(" ")];
+};
+
 /** The server's suggestion as a choice: a person of the diagram, with the name
  * heard when they have none; the clinician under the name heard; or someone
  * new under the name heard, its first word the first name, or under the
@@ -95,8 +101,8 @@ export function guessed(suggestion: api.Suggestion): Choice {
   if (suggestion.who === api.SuggestedWho.Person)
     return name ? { who: Who.Person, id: suggestion.person_id!, name } : { who: Who.Person, id: suggestion.person_id! };
   if (suggestion.stand_in) return { who: Who.New, name, last: "", stand: true };
-  const [first = "", ...last] = name.split(/\s+/);
-  return { who: Who.New, name: first, last: last.join(" ") };
+  const [first, last] = parted(name);
+  return { who: Who.New, name: first, last };
 }
 
 export const shown = (choice: Choice, people: Person[], own: number | null = null, blank = nameless): string => {
@@ -300,10 +306,10 @@ export const heldFor = (choice: Choice | undefined): string =>
 export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance[], people: Person[], own: number | null): string {
   const label = esc(voice.label);
   const choice = draft.chosen.get(voice.label);
-  const guess = draft.suggested.has(voice.label);
+  const suggested = draft.suggested.has(voice.label);
   const clinician = choice?.who === Who.Clinician;
-  const sugg = `<span class="rv-sugg">suggested</span>`;
-  const tags = [guess ? "suggested" : "", choice?.who === Who.New ? "new person" : ""].filter(Boolean);
+  const tag = (word: string) => `<span class="rv-sugg">${word}</span>`;
+  const tags = [suggested ? "suggested" : "", choice?.who === Who.New ? "new person" : ""].filter(Boolean);
   const words = said.filter((one) => one.speaker === voice.label).map((one) => one.text).join(" ");
   const start = words.length <= START ? words : `${words.slice(0, START + 1).replace(/\s+\S*$/, "")}\u2026`;
   const who = clinician
@@ -314,12 +320,12 @@ export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance
       `${esc(choice ? shown(choice, people, own, noName(draft.unnamed)) : "Choose who this is")}</button>` +
       (choice ? `<button class="rv-clear" type="button" aria-label="Clear Speaker ${label}" data-unset="${label}"></button>` : "") +
       `</span>` +
-      (tags.length ? `<span class="rv-tags">${tags.map((tag) => `<span class="rv-sugg">${tag}</span>`).join("")}</span>` : "");
+      (tags.length ? `<span class="rv-tags">${tags.map(tag).join("")}</span>` : "");
   return (
     `<div class="rv-voice" data-for="${label}">` +
     `<div class="rv-said"><span class="rv-lab">Speaker ${label}</span>` +
     `<label class="tick"><input type="checkbox" data-tick="${label}"${clinician ? " checked" : ""}>` +
-    `<span class="tick-t">Clinician${clinician && guess ? sugg : ""}</span></label></div>` +
+    `<span class="tick-t">Clinician${clinician && suggested ? tag("suggested") : ""}</span></label></div>` +
     `<button class="bub user rv-hear" type="button" data-hear="${label}" aria-label="What Speaker ${label} said">` +
     `${OPENS}<span class="rv-words">${esc(start)}</span></button>` +
     `<div class="rv-box"><div class="rv-field">${who}</div>` +
@@ -491,8 +497,8 @@ export class Recording {
         draft.chosen.set(label, { who: Who.Person, id });
         changed(draft);
       } else if (choice.who === Who.Person && choice.name) {
-        const [name, ...last] = choice.name.split(/\s+/);
-        await api.savePerson(choice.id, { name, last_name: last.join(" ") || null }, store.id()!);
+        const [name, last] = parted(choice.name);
+        await api.savePerson(choice.id, { name, last_name: last || null }, store.id()!);
         given(draft, choice.id);
         draft.chosen.set(label, { who: Who.Person, id: choice.id });
         changed(draft);

@@ -60,7 +60,14 @@ SCHEMA = {
                     "said_by": {"type": "string"},
                     "name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
                 },
-                "required": ["speaker", "who", "person_id", "because", "said_by", "name"],
+                "required": [
+                    "speaker",
+                    "who",
+                    "person_id",
+                    "because",
+                    "said_by",
+                    "name",
+                ],
             },
         }
     },
@@ -146,7 +153,9 @@ def kept(guess: Guess, utterances: list[dict], people: dict[int, dict]) -> dict 
     }
 
 
-def stood_in(voices: list[dict], guesses: dict[str, dict | None], people: list[dict]) -> list[dict]:
+def stood_in(
+    voices: list[dict], guesses: dict[str, dict | None], people: list[dict]
+) -> list[dict]:
     """Every voice with its suggestion; one with none is a new person under
     "Person 1", "Person 2", in the order they first speak, skipping a number
     a person in the diagram is already named (R-1035)."""
