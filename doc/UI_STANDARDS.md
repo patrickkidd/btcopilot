@@ -32,6 +32,8 @@ we take the stricter number. Nothing ships below these. No exceptions without a 
 - Avatar: **40px circle inside a 44 x 44 target**.
 - Text field: **44 high**, 17px value, 16px side padding.
 - Icon-only button: 44 x 44, glyph 20–24px.
+- An action is drawn as a button, never as one more row among the things a person picks
+  from, so choosing and acting never look alike. [Oracle: R-1026]
 
 ## Spacing
 - Side gutters **16px**. Related items 8px apart, groups 16–24px, section breaks 32px.
@@ -87,6 +89,12 @@ we take the stricter number. Nothing ships below these. No exceptions without a 
   [Oracle: R-0975]
 - No change raises a screen's word count at rest: marks and structure carry it, reading goes
   behind the (i). [Oracle: R-0975]
+- Progress and state are shown by marks and designed controls, never by a line of status
+  text or a word standing in for a button; a prompt to act leaves the screen once the person
+  has acted on it. [Oracle: R-1023]
+- A screen draws a thing the way the app's other screens already draw it; a preview of a
+  person's words is a small bubble with room for some of the text, never a bare button in a
+  corner. [Oracle: R-1033]
 
 ## Behaviour
 - A control that starts something starts it immediately, not on the next tick of a

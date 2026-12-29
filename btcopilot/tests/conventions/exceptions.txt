@@ -239,3 +239,5 @@ R-0903 | TEST OWED | not built: the coach coding dialog shown once after an impo
 R-0934 | TEST OWED | the page's sheet that asks which person you are is its test, with the page (FD-377)
 R-0937 | TEST OWED | the page's events, people and questions lists updating in place; their tests come with the page builder's in-place work (FD-377)
 R-0948 | TEST OWED | not built: the baseline entry on a pair and the scribe's prompt rule for when to write one, with its live eval (FD-392)
+R-1035 | TEST OWED | not built: a cheap model suggesting each speaker's name, in the round-two build of FD-395 (FD-395)
+R-1039 | TEST OWED | not built: the app's model settings moved to the latest version of each model class; no test reads them yet (FD-395)
