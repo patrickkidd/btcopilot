@@ -8,7 +8,7 @@ const LOWER_MS = 280;
  * is. While it is up the scrim takes every tap and the rest of the app is
  * inert, so nothing behind it can be reached until the sheet is answered. */
 export class Sheet {
-  private scrim = el("div", "fs-scrim");
+  readonly scrim = el("div", "fs-scrim");
   readonly panel = el("div", "fs-sheet cf-sheet");
   private hiding = 0;
   /** What this sheet made inert, and gives back when it goes down. */
@@ -34,6 +34,8 @@ export class Sheet {
   show(html: string): void {
     this.panel.innerHTML = html;
     if (this.up) return;
+    // the last one raised is over the rest
+    this.host.append(this.scrim, this.panel);
     window.clearTimeout(this.hiding);
     this.stilled = [...this.host.children].filter(
       (one): one is HTMLElement =>

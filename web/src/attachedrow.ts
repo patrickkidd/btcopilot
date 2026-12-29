@@ -25,7 +25,6 @@ export const kindMark = (kind: Kind): string => svg(MARKS[kind], "att-kind");
 
 /** What stands at the row's right end, before the cross. */
 export const lengthOf = (minutes: number): string => `<span class="att-v">${minutes} min</span>`;
-const timeOf = (time: string) => `<span class="att-v" aria-hidden="true">${time}</span>`;
 /** Asks who is speaking. */
 export const UNNAMED = `<span class="chip ask">${svg(SPEAKERS)}?</span>`;
 
@@ -43,11 +42,12 @@ export interface Look {
   say: string;
   /** Drawn where the name stands, in its place. */
   instead?: string;
+  /** What a recording made in the app is doing, "Uploading…", drawn faint in
+   * the name's place: it has no name before it is sent. */
+  doing?: string;
   /** How much of the upload has gone, from 0 to 1. Once all of it has, the
    * ring turns until the transcript is back; null when neither is under way. */
   sent?: number | null;
-  /** The time since it was attached, "0:41", for as long as the ring shows. */
-  time?: string;
   /** Waiting for a connection: the ring stands still. */
   held?: boolean;
   /** Refused, or no speech in it. */
@@ -102,23 +102,21 @@ export class AttachedRow {
     this.row.hidden = false;
     this.row.classList.toggle("still", !!look.held);
     this.row.classList.toggle("out", !!look.out);
-    this.row.setAttribute("aria-label", `${noun}, ${look.name}`);
+    this.row.setAttribute("aria-label", look.name === noun ? noun : `${noun}, ${look.name}`);
     if (was?.kind !== look.kind) {
       this.row.querySelector(".att-kind")?.remove();
       this.part(".att-mark").insertAdjacentHTML("beforeend", kindMark(look.kind));
       this.part(".cardx").setAttribute("aria-label", `Remove ${noun.toLowerCase()}`);
     }
-    const words = look.instead ?? look.name;
-    if (was?.name !== look.name || (was.instead ?? was.name) !== words) {
+    const words = look.doing ?? look.instead ?? look.name;
+    this.part(".att-name").classList.toggle("doing", !!look.doing);
+    if (was?.name !== look.name || (was.doing ?? was.instead ?? was.name) !== words) {
       this.part(".att-name").textContent = words;
-      this.part(".att-name").title = look.name;
+      this.part(".att-name").title = words;
     }
     this.ring(look.sent ?? null);
     const values = this.part(".att-vals");
-    // the time counts on where it stands, and never fades in again
-    if (was?.time && look.time) values.firstElementChild!.textContent = look.time;
-    else if (was?.time !== look.time || was?.values !== look.values)
-      values.innerHTML = look.time ? timeOf(look.time) : (look.values ?? "");
+    if (was?.values !== look.values) values.innerHTML = look.values ?? "";
     this.opens(look.opens ?? null);
     this.part(".att-act").hidden = !look.again;
     if (was?.say !== look.say) this.part(".att-say").textContent = look.say;

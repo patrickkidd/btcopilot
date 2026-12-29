@@ -51,7 +51,7 @@ import type {
   Utterance,
   Voice,
 } from "./types";
-import type { Spoken } from "./spoken";
+import type { Turn } from "./spoken";
 
 const ROOT = "/app";
 /** The review is its own door, beside the app's own (R-0296). */
@@ -369,8 +369,10 @@ export const session = (id: number) =>
 
 /** A sent recording's session: its title, its date and its turns of talk,
  * each under its speaker (R-1017). */
-export const recording = (id: number) =>
-  call<Session & { statements: (Statement & Spoken)[] }>("GET", `/sessions/${id}`);
+/** A sent recording's session, its turns under their speakers. */
+export type Recorded = Session & { statements: (Statement & Turn)[] };
+
+export const recording = (id: number) => call<Recorded>("GET", `/sessions/${id}`);
 
 export const saveEvent = (
   id: number | null,
@@ -440,6 +442,11 @@ export const deleteSession = (id: number) => call<void>("DELETE", `/sessions/${i
 
 export const renameSession = (id: number, title: string) =>
   call<Session>("PATCH", `/sessions/${id}`, { title });
+
+/** Who each speaker of a sent recording is, said again, each by its speaker
+ * row: the thread comes back under the new names. */
+export const saveSpeakers = (id: number, speakers: (Named & { id: number })[]) =>
+  call<Recorded>("PATCH", `/sessions/${id}`, { speakers });
 
 /** A bug or feedback the coach offered and the person answered (R-0056). */
 export const report = (body: Report) => call<{ id: number }>("POST", "/reports", body);
@@ -564,7 +571,7 @@ export const deleteTranscription = (diagramId: number | null, id: string) =>
 /** Who a speaker in a recording sent with a message is: a person in the
  * diagram (one made on Save included), the clinician, or someone the diagram
  * leaves out, by name. */
-export type Named = { person_id: number } | { clinician: true } | { name: string };
+export type Named = { person_id: number } | { clinician: true; name?: string };
 
 /** A recording as a message carries it: the transcript to read, who each
  * speaker is, and the title and date it is kept under. */

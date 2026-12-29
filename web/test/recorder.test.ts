@@ -27,13 +27,13 @@ it("records MP4 where the browser can, else WebM", () => {
 });
 
 // R-1024
-it("calls a recording by the day and time it started, in the box, in the drawer and as its title", () => {
+it("calls a recording by the day and time it started in the drawer and as its title, and only Recording in the box", () => {
   const started = new Date(2026, 11, 28, 13, 19).getTime();
   const about = { kind: "audio/webm", started, seconds: 5, missed: 0, diagram: 7, name: "Hartley family" };
   const file = rebuilt({ about, pieces: [new Blob(["sound"])] });
   expect(file.name).toBe(nameFor(new Date(started)));
   expect(file.name).toBe("28 Dec 1:19 PM");
-  expect(lookOf(clipOf(file), 0).name).toBe("28 Dec 1:19 PM");
+  expect(lookOf(clipOf(file)).name).toBe("Recording");
   expect(drafted(file, []).title).toBe("28 Dec 1:19 PM");
 });
 

@@ -3,10 +3,10 @@ import { AttachedRow, Kind, kindMark, lengthOf, type Look, UNNAMED, Wait } from 
 import { closeX, esc } from "./dom";
 import { dragScroll } from "./drag";
 import { type About, KeptRecording } from "./keptrecording";
-import { clock, Recorder, rebuilt } from "./recorder";
-import { type Draft, type Saved, stands } from "./recording";
+import { Recorder, rebuilt } from "./recorder";
+import { bare, type Draft, drafted, respoken, type Saved, spokenDraft, stands } from "./recording";
 import { Sheet } from "./sheet";
-import { threadSheet } from "./spoken";
+import { sidesOf, threadSheet } from "./spoken";
 import { store } from "./store";
 import { toast } from "./toast";
 import type { Person, Utterance } from "./types";
@@ -121,8 +121,8 @@ export interface Clip {
   stage: Stage;
   /** How much of the upload has gone, from 0 to 1. */
   sent: number;
-  /** When it was put in the box, in milliseconds. */
-  attached: number;
+  /** Recorded in the app, not picked: it has no name until it is sent. */
+  made: boolean;
   /** Its last request had no answer, or the server's error: it waits to ask
    * again, and carries on by itself. */
   held: boolean;
@@ -144,15 +144,16 @@ export interface Clip {
  * recording has moved to another diagram with other people in it. */
 const UNSAID = { voices: undefined, draft: undefined, saved: undefined };
 
-/** `about` is what the device kept of it, when the page has reloaded since. */
-export const clipOf = (file: File, about: About | null = null): Clip => ({
+/** `about` is what the device kept of it, when the page has reloaded since;
+ * only a picked file is kept with its own name. */
+export const clipOf = (file: File, about: About | null = null, made = about?.title === undefined): Clip => ({
   file,
   whole: file.size > 0,
   upload: about?.upload ?? api.turnId(),
   going: !!about?.going,
   stage: Stage.Uploading,
   sent: 0,
-  attached: about?.attached ?? Date.now(),
+  made,
   held: false,
   id: about?.transcript ?? "",
   diagram: null,
@@ -411,16 +412,21 @@ export const holding = (recording: boolean, clip: Clip | null): boolean => recor
 const SAY_WHO = "Say who each speaker is";
 
 /** The recording's row in the box. Going up and being transcribed are one
- * wait, with one ring and one time. Only what the person can do something
- * about is amber: speakers not named, and a failure to try again, while there
- * is a transcript to ask for or sound to upload. */
-export function lookOf(clip: Clip, now: number): Look {
-  const look = { kind: Kind.Recording, name: clip.saved?.title ?? clip.file.name, held: clip.held };
+ * wait, with one ring. One made in the app is called Recording, and while it
+ * waits says what it is doing; it is named only once it is sent. Only what
+ * the person can do something about is amber: speakers not named, and a
+ * failure to try again, while there is a transcript to ask for or sound to
+ * upload. */
+export function lookOf(clip: Clip): Look {
+  const name = clip.made ? "Recording" : (clip.saved?.title ?? bare(clip.file.name));
+  // a recording made in the app has no name in the box before it is sent
+  const look = { kind: Kind.Recording, name, held: clip.held, ...(clip.made ? { instead: "" } : {}) };
   const speakers = clip.voices.length;
-  const time = clock((now - clip.attached) / 1000);
   const say = (words: string) => (clip.held ? "Waiting for a connection" : words);
-  if (clip.stage === Stage.Uploading) return { ...look, sent: clip.sent, time, say: say("Uploading") };
-  if (clip.stage === Stage.Transcribing) return { ...look, sent: 1, time, say: say("Transcribing") };
+  const doing = (words: string) => (clip.made ? { doing: `${clip.held ? "Waiting" : words}\u2026` } : {});
+  if (clip.stage === Stage.Uploading)
+    return { ...look, sent: clip.sent, ...doing("Uploading"), say: say("Uploading") };
+  if (clip.stage === Stage.Transcribing) return { ...look, sent: 1, ...doing("Transcribing"), say: say("Transcribing") };
   if (clip.stage === Stage.Failed)
     return { ...look, out: true, again: !!clip.id || clip.whole, say: "Could not be transcribed" };
   if (clip.stage === Stage.Silent) return { ...look, out: true, instead: "No speech", say: "No speech found" };
@@ -449,9 +455,9 @@ export const kindSent = (attached: File | api.Heard): Kind =>
 /** What the paperclip offers: recording in the app first, the fewest steps
  * for a person on their own (R-1015), then a file already made. */
 export const MENU =
-  `<div class="cf-t">Attach</div><div class="sn-grp ap-rows">` +
-  `<button class="sn-row push" type="button" data-act="record"><span class="sn-t">Record a conversation</span></button>` +
-  `<button class="sn-row push" type="button" data-act="file"><span class="sn-t">Choose a file</span></button>` +
+  `<div class="cf-t">Attach</div><div class="ap-acts">` +
+  `<button class="fs-new" type="button" data-act="record">Record a conversation</button>` +
+  `<button class="fs-new" type="button" data-act="file">Choose a file</button>` +
   `</div>`;
 
 /** A file dropped on the chat on a computer. While the box has no place for
@@ -486,7 +492,6 @@ export class Attachment {
   private clip: Clip | null = null;
   /** Counts the recordings put in the box, so one removed stops answering. */
   private run = 0;
-  private ticking = 0;
   private input = document.createElement("input");
   private row: AttachedRow;
   private sheet: Sheet;
@@ -498,6 +503,8 @@ export class Attachment {
   private going: Clip | null = null;
   private offering = false;
   private opens = new WeakMap<HTMLElement, Opens>();
+  /** The sent recording whose thread is in the drawer. */
+  private heard: { id: number; session: api.Recorded } | null = null;
 
   constructor(
     private readonly button: HTMLElement,
@@ -505,10 +512,11 @@ export class Attachment {
     screen: HTMLElement,
     list: HTMLElement,
     private readonly naming: (
-      file: File,
       voices: api.Suggested[],
-      draft: Draft | null,
+      said: Utterance[],
+      draft: Draft,
       changed: (draft: Draft) => void,
+      sent?: boolean,
     ) => Promise<Saved | null>,
     /** Told why the box cannot send, or null once it can. */
     private readonly waits: (why: Wait | null) => void,
@@ -545,13 +553,18 @@ export class Attachment {
     this.input.addEventListener("cancel", () => this.menu.lower());
     this.row = new AttachedRow(field, {
       open: () => this.askWho(),
-      again: () => this.again(this.clip!),
+      again: () => void this.transcribe(this.clip!),
       remove: () => this.clear(true),
     });
     dropsOn(screen, () => this.vacant(), (file) => this.pick(file));
     this.sheet = new Sheet(screen, "fl");
+    this.sheet.panel.addEventListener("click", (e) => {
+      if (this.heard && (e.target as Element).closest("[data-speakers], .rc-thread .spk")) void this.respeak(this.heard);
+    });
     screen.addEventListener("click", (e) => {
-      if ((e.target as Element).closest(".fs-sheet.fl .cardx, .fs-scrim.fl")) this.sheet.lower();
+      // its own cross and scrim only: the drawer of what a speaker said is drawn the same way
+      const target = e.target as Element;
+      if (target === this.sheet.scrim || (this.sheet.panel.contains(target) && target.closest(".cardx"))) this.sheet.lower();
     });
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
@@ -585,7 +598,7 @@ export class Attachment {
   private async choose(file: File): Promise<void> {
     if (!(await this.free())) return;
     this.supplant();
-    const clip = clipOf(file);
+    const clip = clipOf(file, null, false);
     this.kept.begin(
       {
         kind: file.type,
@@ -595,7 +608,6 @@ export class Attachment {
         ...this.place(),
         title: file.name,
         upload: clip.upload,
-        attached: clip.attached,
       },
       file,
     );
@@ -625,8 +637,8 @@ export class Attachment {
   /** A recording just made, or kept from its offer: the device's copy is
    * from now on the one in this diagram's box. */
   private keep(file: File): void {
-    const clip = clipOf(file);
-    this.kept.mark({ upload: clip.upload, attached: clip.attached, ...this.place() });
+    const clip = clipOf(file, null, true);
+    this.kept.mark({ upload: clip.upload, ...this.place() });
     this.put(clip);
   }
 
@@ -696,7 +708,7 @@ export class Attachment {
    * type only while there is something to send. */
   private draw(): void {
     const file = this.picked.file;
-    if (this.clip) this.row.draw(lookOf(this.clip, Date.now()));
+    if (this.clip) this.row.draw(lookOf(this.clip));
     else if (file) this.row.draw({ kind: kindOf(file), name: file.name, say: "Attached" });
     else this.row.clear();
     this.button.hidden = this.has();
@@ -710,18 +722,9 @@ export class Attachment {
     if (clip && (clip.stage === Stage.Naming || clip.stage === Stage.Named)) void this.name(clip, this.run);
   }
 
-  /** Tried again, it is attached anew, and its time starts over. */
-  private again(clip: Clip): void {
-    clip.attached = Date.now();
-    this.mark(clip, { attached: clip.attached });
-    void this.transcribe(clip);
-  }
-
   private async transcribe(clip: Clip): Promise<void> {
     const run = ++this.run;
     const live = () => run === this.run;
-    window.clearInterval(this.ticking);
-    this.ticking = window.setInterval(() => this.draw(), 1000);
     const answer = await transcript(clip, {
       live,
       draw: () => this.draw(),
@@ -748,7 +751,6 @@ export class Attachment {
       await heard(clip, answer, store.current().record.people, (voices) => this.mark(clip, { voices }));
     }
     if (!live()) return;
-    window.clearInterval(this.ticking);
     this.draw();
     if (clip.stage === Stage.Naming) await this.name(clip, run);
   }
@@ -778,7 +780,7 @@ export class Attachment {
    * transcript is in; going down without Save leaves the row to tap again,
    * with what was chosen so far. */
   private async name(clip: Clip, run: number): Promise<void> {
-    const saved = await this.naming(clip.file, clip.voices, clip.draft, (draft) => {
+    const saved = await this.naming(clip.voices, clip.utterances, clip.draft ?? drafted(clip.file, clip.voices), (draft) => {
       clip.draft = draft;
       this.mark(clip, { draft });
     });
@@ -819,7 +821,6 @@ export class Attachment {
 
   private empty(): void {
     this.run += 1;
-    window.clearInterval(this.ticking);
     this.clip = null;
     this.picked.take();
     this.draw();
@@ -909,14 +910,33 @@ export class Attachment {
 
   /** A sent recording, as a chat thread in a drawer of its own (R-1017). */
   private async thread(id: number): Promise<void> {
-    let session;
     try {
-      session = await api.recording(id);
+      this.told(id, await api.recording(id));
     } catch (error) {
-      return toast(api.whatFailed(error), true);
+      toast(api.whatFailed(error), true);
     }
-    this.sheet.show(threadSheet(session.title ?? "", session.date, session.statements));
+  }
+
+  /** The thread drawn, or drawn again in place under its speakers' new names. */
+  private told(id: number, session: api.Recorded): void {
+    this.heard = { id, session };
+    const lines = session.statements;
+    const side = sidesOf(lines, store.current().diagram?.person_id ?? null);
+    const speakers = `<button class="stepbtn" type="button" data-speakers>Change speakers</button>`;
+    this.sheet.show(threadSheet(session.title ?? "", session.date, lines, side, speakers));
     dragScroll(this.sheet.panel.querySelector<HTMLElement>(".rc-thread")!);
+  }
+
+  /** Who each speaker of a sent recording is, said again; its title stays. */
+  private async respeak({ id, session }: { id: number; session: api.Recorded }): Promise<void> {
+    const { voices, said, draft, ids } = spokenDraft(session.statements, session.title ?? "", session.date ?? "");
+    const saved = await this.naming(voices, said, draft, () => {}, true);
+    if (!saved) return;
+    try {
+      this.told(id, await api.saveSpeakers(id, respoken(saved.voices, ids)));
+    } catch (error) {
+      toast(api.whatFailed(error), true);
+    }
   }
 
   /** The chips still reading once a turn has failed: none is read any more. */

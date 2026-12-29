@@ -1,7 +1,42 @@
-import { expect, it } from "vitest";
-import type { Suggested } from "../src/api";
-import { because, dayOf, drafted, guessed, namedFor, standing, stands, suggestable, Who, type Choice } from "../src/recording";
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
+import { saveSpeakers, type Suggested } from "../src/api";
+import {
+  dayOf,
+  drafted,
+  guessed,
+  namedFor,
+  pickList,
+  respoken,
+  shown,
+  speakerBlock,
+  spokenDraft,
+  standing,
+  stands,
+  suggestable,
+  Who,
+  type Choice,
+} from "../src/recording";
+import { SpeakerType, type Turn } from "../src/spoken";
 import type { Person } from "../src/types";
+
+const ruth = { id: 5, name: "Ruth", last_name: "Bell" } as Person;
+const lena = { id: 6, name: "Lena", last_name: "Ortiz" } as Person;
+const pair: Suggested[] = [
+  { label: "A", said: "How did the winter go", suggestion: { person_id: null, because: "How did the winter go", speaker: "A" } },
+  { label: "B", said: "Long.", suggestion: { person_id: 5, because: "Thank you, Ruth", speaker: "A" } },
+];
+const heard = [
+  { speaker: "A", text: "How did the winter go for the two of you" },
+  { speaker: "B", text: "Long. The furnace went out twice." },
+  { speaker: "A", text: "And your mother" },
+  { speaker: "B", text: "She stayed with us." },
+];
+const blockOf = (label: string, chosen: [string, Choice][], suggested: string[] = []) => {
+  const draft = { chosen: new Map(chosen), suggested: new Set(suggested), title: "", date: "" };
+  return speakerBlock(pair.find((one) => one.label === label)!, draft, heard, [ruth, lena], null);
+};
+const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
 // R-1010
 it("dates a recording by the person's own calendar day, not the day in UTC", () => {
@@ -13,13 +48,11 @@ it("dates a recording by the person's own calendar day, not the day in UTC", () 
 });
 
 // R-1008
-it("says whose words a suggestion rests on only when another speaker said them", () => {
-  const voice = { label: "B", said: "Corinne, you were too little to remember", suggestion: null };
-  expect(because(voice, { person_id: 5, because: "Thank you, Corinne", speaker: "A" })).toContain("Speaker A said: <q>Thank you, Corinne</q>");
-  expect(because(voice, { person_id: 5, because: "Corinne, you were too little", speaker: "B" })).toBe("");
-  const alone = because(voice, { person_id: 5, because: "My name is Corinne", speaker: "B" });
-  expect(alone).toContain("<q>My name is Corinne</q>");
-  expect(alone).not.toContain("said:");
+it("calls the diagram's own person You while the server's placeholder name stands", () => {
+  const own = { id: 1, name: "User", last_name: null } as Person;
+  expect(shown({ who: Who.Person, id: 1 }, [own], 1)).toBe("You");
+  expect(shown({ who: Who.Person, id: 1 }, [{ ...own, name: "Maya", last_name: "Chen" }], 1)).toBe("Maya Chen");
+  expect(shown({ who: Who.Person, id: 1 }, [own], 2)).toBe("User");
 });
 
 // R-1008
@@ -34,18 +67,21 @@ it("tells the server each speaker's person, a new person by the id made for them
 // R-1008
 it("fills each speaker with the app's suggestion, a person in the diagram or the clinician", () => {
   expect(guessed({ person_id: 5, because: "Corinne, you were too little", speaker: "B" })).toEqual({ who: Who.Person, id: 5 });
-  expect(guessed({ person_id: null, because: "Thank you both for coming in", speaker: "A" })).toEqual({ who: Who.Clinician });
+  expect(guessed({ person_id: null, because: "Thank you both for coming in", speaker: "A" })).toEqual({ who: Who.Clinician, name: "" });
 });
 
 // R-1009
-it("takes a recording with no clinician in it, or any mix of speakers", () => {
+it("takes a recording with no clinician in it, or any mix of speakers, a clinician under a typed name or none", () => {
   const none = new Map<string, Choice>([
     ["A", { who: Who.Person, id: 5 }],
-    ["B", { who: Who.Outside, name: "Aunt Rosalie" }],
+    ["B", { who: Who.New, name: "Rosalie", last: "" }],
   ]);
-  expect(namedFor(none, new Map())).toEqual({ A: { person_id: 5 }, B: { name: "Aunt Rosalie" } });
-  const one = new Map<string, Choice>([["A", { who: Who.Clinician }]]);
-  expect(namedFor(one, new Map())).toEqual({ A: { clinician: true } });
+  expect(namedFor(none, new Map([["B", 91]]))).toEqual({ A: { person_id: 5 }, B: { person_id: 91 } });
+  const two = new Map<string, Choice>([
+    ["A", { who: Who.Clinician, name: "" }],
+    ["B", { who: Who.Clinician, name: " Dr. Lena Ortiz " }],
+  ]);
+  expect(namedFor(two, new Map())).toEqual({ A: { clinician: true }, B: { clinician: true, name: "Dr. Lena Ortiz" } });
 });
 
 // R-1010
@@ -66,10 +102,104 @@ it("no longer names or suggests a person who has left the diagram since the reco
   const left = standing(draft, [person(6)]);
   expect([...left.chosen.keys()]).toEqual(["A", "C"]);
   expect([...left.suggested]).toEqual(["A"]);
-  expect([left.title, left.date]).toEqual(["Talk.m4a", "2026-11-02"]);
+  expect([left.title, left.date]).toEqual(["Talk", "2026-11-02"]);
   expect(suggestable(voices, [person(5)])).toEqual(voices);
   expect(suggestable(voices, [person(6)]).map((one) => one.suggestion)).toEqual([voices[0].suggestion, null]);
   const saved = { voices: { A: { clinician: true }, B: { person_id: 5 } }, title: "Talk", date: "2026-11-02" } as const;
   expect(stands(saved, [person(5)])).toBe(true);
   expect(stands(saved, [person(6)])).toBe(false);
+});
+
+// R-1026, R-1028
+it("offers only the diagram's people to pick, with New person as a button at the foot, and no row that is not a person", () => {
+  const html = pickList(pair[1], undefined, [lena, ruth], null);
+  const rows = [...html.matchAll(/class="sn-row[^"]*"[^>]*>(.*?)<\/button>/g)].map((one) => words(one[1]));
+  expect(rows).toEqual(["Ruth Bell suggested", "Lena Ortiz"]);
+  expect(html).toContain('<div class="fs-foot"><button class="fs-new" type="button" data-act="new">+ New person</button></div>');
+  expect(html).toContain('placeholder="Find or type a name"');
+  expect(html).not.toMatch(/Clear this choice|Someone not in the diagram/);
+});
+
+// R-1026
+it("clears a chosen speaker with the cross inside its field, and offers no cross before anyone is chosen", () => {
+  expect(blockOf("B", [["B", { who: Who.Person, id: 5 }]])).toContain('<button class="rv-clear" type="button" aria-label="Clear Speaker B" data-unset="B"></button>');
+  expect(blockOf("B", [])).not.toContain("rv-clear");
+  expect(blockOf("B", [])).not.toContain("Clear this choice");
+});
+
+// R-1027, R-1033
+it("previews a speaker's own statements in the chat's person bubble that opens the thread, with no quote beside the name", () => {
+  const html = blockOf("B", [["B", { who: Who.Person, id: 5 }]], ["B"]);
+  expect(html).toContain('<button class="bub user rv-hear" type="button" data-hear="B" aria-label="What Speaker B said">');
+  expect(html).toContain('<span class="rv-words">Long. The furnace went out twice. She stayed with us.</span>');
+  expect(html).not.toContain("How did the winter go");
+  expect(html).not.toContain("Thank you, Ruth");
+  expect(words(html)).not.toContain("What they said");
+});
+
+// R-1027, R-1033
+it("cuts a long preview at a whole word before it is fitted to three lines", () => {
+  const long = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
+  const draft = { chosen: new Map<string, Choice>(), suggested: new Set<string>(), title: "", date: "" };
+  const html = speakerBlock(pair[0], draft, [{ speaker: "A", text: long }], [], null);
+  const shown = html.match(/<span class="rv-words">(.*?)<\/span>/)![1];
+  expect(shown.endsWith("\u2026")).toBe(true);
+  expect(long.startsWith(shown.slice(0, -1))).toBe(true);
+  expect(long[shown.length - 1]).toBe(" ");
+});
+
+// R-1029
+it("says who the clinician is with a tick box on the speaker's line, ticked for a clinician, suggested beside it", () => {
+  const person = blockOf("A", [["A", { who: Who.Person, id: 6 }]]);
+  expect(person).toContain('<label class="tick"><input type="checkbox" data-tick="A">');
+  const clinician = blockOf("A", [["A", { who: Who.Clinician, name: "" }]], ["A"]);
+  expect(clinician).toContain('<input type="checkbox" data-tick="A" checked>');
+  expect(clinician).toContain('<span class="tick-t">Clinician<span class="rv-sugg">suggested</span></span>');
+  expect(clinician).toContain('placeholder="Name (optional)"');
+});
+
+const sent = (speaker_id: number, speaker_name: string, speaker_type: SpeakerType, speaker_person_id: number | null, text: string): Turn => ({
+  speaker_id, speaker_name, speaker_type, speaker_person_id, text,
+});
+
+// R-1030
+it("reopens a sent recording's speakers as the thread names them, lettered by who speaks first, and saves them by speaker row", async () => {
+  const lines = [
+    sent(41, "Dr. Lena Ortiz", SpeakerType.Expert, null, "How did the winter go"),
+    sent(42, "Ruth Bell", SpeakerType.Subject, 5, "Long."),
+    sent(41, "Dr. Lena Ortiz", SpeakerType.Expert, null, "And your mother"),
+    sent(43, "The clinician", SpeakerType.Expert, null, "Thank you both."),
+  ];
+  const { voices, said, draft, ids } = spokenDraft(lines, "Winter", "2026-11-02");
+  expect(voices.map((one) => one.label)).toEqual(["A", "B", "C"]);
+  expect(said.map((one) => one.speaker)).toEqual(["A", "B", "A", "C"]);
+  expect([...draft.chosen]).toEqual([
+    ["A", { who: Who.Clinician, name: "Dr. Lena Ortiz" }],
+    ["B", { who: Who.Person, id: 5 }],
+    ["C", { who: Who.Clinician, name: "" }],
+  ]);
+  const speakers = respoken({ A: { person_id: 6 }, B: { person_id: 5 }, C: { clinician: true, name: "Dr. Ames" } }, ids);
+  expect(speakers).toEqual([
+    { id: 41, person_id: 6 },
+    { id: 42, person_id: 5 },
+    { id: 43, clinician: true, name: "Dr. Ames" },
+  ]);
+  vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+  const asked: [string, string, unknown][] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    asked.push([init.method!, url, JSON.parse(init.body as string)]);
+    return new Response(JSON.stringify({ id: 9, statements: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  await saveSpeakers(9, speakers);
+  expect(asked).toHaveLength(1);
+  expect(asked[0][0]).toBe("PATCH");
+  expect(asked[0][1]).toMatch(/\/sessions\/9$/);
+  expect(asked[0][2]).toEqual({ speakers });
+  vi.unstubAllGlobals();
+});
+
+// R-1031
+it("raises a sent recording's thread, and Who is each speaker, to 8px under the app's header row", () => {
+  const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  expect(theme).toContain(".fs-sheet.fl:has(.rc-thread), #recording-sheet { height: calc(100% - 8px); max-height: none; }");
 });

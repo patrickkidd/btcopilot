@@ -1,16 +1,20 @@
 import { expect, it, vi } from "vitest";
 import { opensTo, readSheet } from "../src/attachment";
-import { nameLabel, sideOf, SpeakerType, threadSheet, type Spoken } from "../src/spoken";
+import { nameLabel, sideOf, sidesOf, SpeakerType, threadSheet, type Turn } from "../src/spoken";
 import { Role } from "../src/types";
 
 vi.stubGlobal("window", { BOOTSTRAP: { user: { username: "c", admin: false, pro: false, coder: true } } });
 const { line } = await import("../src/coding");
 
-const talk: Spoken[] = [
-  { speaker_name: "Dr. Ines Halvorsen", speaker_type: SpeakerType.Expert, text: "When did the move happen? [[ask:the move]]" },
-  { speaker_name: "Tobias Wren", speaker_type: SpeakerType.Subject, text: "The spring after <Dad> left." },
-  { speaker_name: "Mara Wren", speaker_type: SpeakerType.Subject, text: "It was the summer." },
+const turn = (speaker_id: number, speaker_name: string, speaker_type: SpeakerType, speaker_person_id: number | null, text: string): Turn => ({
+  speaker_id, speaker_name, speaker_type, speaker_person_id, text,
+});
+const talk: Turn[] = [
+  turn(21, "Dr. Ines Halvorsen", SpeakerType.Expert, null, "When did the move happen? [[ask:the move]]"),
+  turn(22, "Tobias Wren", SpeakerType.Subject, 3, "The spring after <Dad> left."),
+  turn(23, "Mara Wren", SpeakerType.Subject, 4, "It was the summer."),
 ];
+const sides = (lines: Turn[], about: number | null) => lines.map(sidesOf(lines, about));
 
 const order = (html: string, words: string[]) => words.map((one) => html.indexOf(one));
 
@@ -22,7 +26,7 @@ it("puts the clinician on the coach's side and everyone else on the other", () =
 
 // R-1017
 it("draws a recording as a thread of bubbles, each under its speaker's name, the clinician never as the coach", () => {
-  const html = threadSheet("Second visit", "2026-03-04", talk);
+  const html = threadSheet("Second visit", "2026-03-04", talk, sidesOf(talk, null));
   expect(html).toContain('<div class="cf-t">Second visit</div>');
   expect(html).toContain("4 Mar 2026");
   expect(html).not.toContain("What the coach read");
@@ -36,9 +40,17 @@ it("draws a recording as a thread of bubbles, each under its speaker's name, the
 
 // R-1017
 it("leaves the date out of a recording that has none", () => {
-  const html = threadSheet("Kitchen talk", null, talk.slice(1));
+  const html = threadSheet("Kitchen talk", null, talk.slice(1), sidesOf(talk.slice(1), 4));
   expect(html).not.toContain("rc-v");
-  expect(html).not.toContain("spk coach");
+});
+
+// R-1017, R-1029
+it("never draws a recording's thread all on one side: clinicians, else the diagram's person, else the first speaker apart", () => {
+  expect(sides(talk, 4)).toEqual([Role.Coach, Role.User, Role.User]);
+  const family = talk.slice(1);
+  expect(sides(family, 4)).toEqual([Role.Coach, Role.User]);
+  expect(sides(family, 99)).toEqual([Role.Coach, Role.User]);
+  expect(sides([...family, family[0]], null)).toEqual([Role.Coach, Role.User, Role.Coach]);
 });
 
 // R-1017

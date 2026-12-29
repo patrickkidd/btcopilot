@@ -96,50 +96,60 @@ it("takes a recording through the same picker as any other document", () => {
 });
 
 // R-1010, R-1024
-it("draws where a recording in the box has got: one ring and one time, the speakers to name, then its length", () => {
-  const clip = clipOf(memo());
-  const lookAt = (seconds: number) => lookOf(clip, clip.attached + seconds * 1000);
+it("draws where a picked recording has got under its own name: one ring, the speakers to name, then its length", () => {
+  const clip = clipOf(memo(), null, false);
   clip.sent = 0.4;
-  expect(lookAt(6)).toMatchObject({ name: "Talk with Uncle Gerald.m4a", sent: 0.4, time: "0:06", say: "Uploading" });
+  expect(lookOf(clip)).toMatchObject({ name: "Talk with Uncle Gerald", sent: 0.4, say: "Uploading" });
+  expect(lookOf(clip).doing).toBeUndefined();
   clip.stage = Stage.Transcribing;
-  expect(lookAt(41)).toMatchObject({ sent: 1, time: "0:41", held: false, say: "Transcribing" });
+  expect(lookOf(clip)).toMatchObject({ sent: 1, held: false, say: "Transcribing" });
   clip.held = true;
-  expect(lookAt(95)).toMatchObject({ sent: 1, time: "1:35", held: true, say: "Waiting for a connection" });
+  expect(lookOf(clip)).toMatchObject({ sent: 1, held: true, say: "Waiting for a connection" });
+  expect(lookOf(clip).doing).toBeUndefined();
   Object.assign(clip, { stage: Stage.Naming, held: false, seconds: 46 * 60 + 10, voices: [{}, {}] });
-  expect(lookAt(96).values).toBe(UNNAMED);
-  expect(lookAt(96).time).toBeUndefined();
-  expect(lookAt(96).opens).toBe("Recording, 2 speakers not named yet. Say who each speaker is");
+  expect(lookOf(clip).values).toBe(UNNAMED);
+  expect(lookOf(clip).opens).toBe("Recording, 2 speakers not named yet. Say who each speaker is");
   clip.stage = Stage.Named;
-  expect(lookAt(120).values).toBe('<span class="att-v">46 min</span>');
+  expect(lookOf(clip).values).toBe('<span class="att-v">46 min</span>');
   clip.stage = Stage.Failed;
-  expect(lookAt(120)).toMatchObject({ out: true, again: true });
+  expect(lookOf(clip)).toMatchObject({ out: true, again: true });
   clip.stage = Stage.Silent;
-  expect(lookAt(120)).toMatchObject({ out: true, instead: "No speech", name: "Talk with Uncle Gerald.m4a" });
-  expect(lookAt(120).again).toBeUndefined();
-  expect(lookAt(120).values).toBeUndefined();
+  expect(lookOf(clip)).toMatchObject({ out: true, instead: "No speech", name: "Talk with Uncle Gerald" });
+  expect(lookOf(clip).again).toBeUndefined();
+  expect(lookOf(clip).values).toBeUndefined();
 });
 
-// R-1022, R-1024
-it("counts the time from when the recording was attached, not from the reload", () => {
-  const attached = Date.now() - 95_000;
-  const clip = clipOf(memo(), about({ transcript: "t1", attached }));
-  expect(lookOf(clip, attached + 95_000).time).toBe("1:35");
+// R-1034
+it("draws a recording in the box as one chip in the sent file chip's look, its mark and its length side by side", () => {
+  const clip = Object.assign(clipOf(memo()), { stage: Stage.Named, seconds: 720, voices: [{}, {}] });
+  const look = lookOf(clip);
+  expect([look.doing ?? look.instead ?? look.name, look.values]).toEqual(["", '<span class="att-v">12 min</span>']);
+  const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  expect(theme).toContain(".field > .attached { grid-area: slot; justify-self: start; display: flex; align-items: center; max-width: calc(100% - 8px); height: 34px; margin: 4px; border: 1px solid var(--data); border-radius: 17px; }");
+  expect(theme).toContain(".att-name:empty + .att-vals { margin-left: 0; }");
 });
 
-// R-1023, R-1024
-it("draws no word of where a recording has got, and no button in words, in any state", () => {
+// R-1023, R-1024, R-1025
+it("draws no name, date, time or count in the box for a recording made in the app, only what it is doing", () => {
   const words = (html: string) => html.replace(/<[^>]*>/g, "").trim();
   expect(words(ROW)).toBe("×");
-  const clip = Object.assign(clipOf(memo()), { seconds: 720, voices: [{}, {}] });
+  const clip = Object.assign(clipOf(new File(["a"], "28 Dec 1:19 PM.m4a", { type: "audio/mp4" })), { seconds: 720, voices: [{}, {}] });
   const drawn = Object.values(Stage).flatMap((stage) =>
     [false, true].map((held) => {
-      const look = lookOf({ ...clip, stage, held }, clip.attached + 41_000);
-      return [look.instead ?? look.name, look.time ?? words(look.values ?? "")];
+      const look = lookOf({ ...clip, stage, held });
+      return [look.doing ?? look.instead ?? look.name, words(look.values ?? "")];
     }),
   );
-  const name = "Talk with Uncle Gerald.m4a";
   expect(new Set(drawn.map((one) => one.join(" | ")))).toEqual(
-    new Set([`${name} | 0:41`, `${name} | `, "No speech | ", `${name} | ?`, `${name} | 12 min`]),
+    new Set([
+      "Uploading\u2026 | ",
+      "Transcribing\u2026 | ",
+      "Waiting\u2026 | ",
+      " | ",
+      "No speech | ",
+      " | ?",
+      " | 12 min",
+    ]),
   );
 });
 
@@ -164,14 +174,14 @@ it("marks a recording, a photo and a document apart by the file's name", () => {
 it("sends a recording as its transcript and who each speaker is, in the form a file goes in", () => {
   const form = said("This is the talk with my uncle", "America/Phoenix", "7a1e2c3d4b5f60718293a4b5c6d7e8f9", {
     transcription: "t-7",
-    voices: { A: { person_id: 5 }, B: { name: "Aunt Rosalie" } },
+    voices: { A: { person_id: 5 }, B: { clinician: true } },
     title: "Talk with Uncle Gerald",
     date: "2026-11-02",
   });
   expect(form.get("file")).toBeNull();
   expect(form.get("turn_id")).toBe("7a1e2c3d4b5f60718293a4b5c6d7e8f9");
   expect(form.get("transcription")).toBe("t-7");
-  expect(JSON.parse(form.get("voices") as string)).toEqual({ A: { person_id: 5 }, B: { name: "Aunt Rosalie" } });
+  expect(JSON.parse(form.get("voices") as string)).toEqual({ A: { person_id: 5 }, B: { clinician: true } });
   expect(form.get("title")).toBe("Talk with Uncle Gerald");
   expect(form.get("date")).toBe("2026-11-02");
   expect(nameOf(memo())).toBe("Talk with Uncle Gerald.m4a");
@@ -307,7 +317,7 @@ describe("a recording on its way to its transcript", () => {
     };
     const means = new Stand(clip, [done], [cut, () => "t1"]);
     const looks: ReturnType<typeof lookOf>[] = [];
-    means.draw = () => void looks.push(lookOf(clip, Date.now()));
+    means.draw = () => void looks.push(lookOf(clip));
     await transcript(clip, means);
     expect(looks).toMatchObject([
       { sent: 0, held: false },
@@ -484,12 +494,12 @@ describe("a recording on its way to its transcript", () => {
   it("offers Try again only while there is a transcript to ask for or sound to upload", async () => {
     const named = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
     expect(await transcript(named, new Stand(named, [broke]))).toBeNull();
-    expect(lookOf(named, 0)).toMatchObject({ out: true, again: true });
+    expect(lookOf(named)).toMatchObject({ out: true, again: true });
     expect(await transcript(named, new Stand(named, [gone]))).toBeNull();
-    expect(lookOf(named, 0)).toMatchObject({ out: true, again: false });
+    expect(lookOf(named)).toMatchObject({ out: true, again: false });
     const whole = clipOf(memo());
     expect(await transcript(whole, new Stand(whole, [refused]))).toBeNull();
-    expect(lookOf(whole, 0)).toMatchObject({ out: true, again: true });
+    expect(lookOf(whole)).toMatchObject({ out: true, again: true });
   });
 
   // R-1022
@@ -578,18 +588,19 @@ describe("a transcribed recording after the page reloads", () => {
   // R-1022
   it("comes back with the names chosen, its title and date, saved or not", async () => {
     const draft = drafted(memo(), voices);
-    draft.chosen.set("A", { who: Who.Outside, name: "Aunt Rosalie" });
+    draft.chosen.set("A", { who: Who.Clinician, name: "" });
     Object.assign(draft, { title: "Talk with Gerald", date: "2026-11-02" });
     const unsaved = await reloaded({ voices, draft });
     await heard(unsaved, talk(), [gerald], () => {});
     expect(unsaved.stage).toBe(Stage.Naming);
     expect(unsaved.draft).toEqual(draft);
-    const saved = { voices: { A: { name: "Aunt Rosalie" }, B: { person_id: 5 } }, title: "Talk with Gerald", date: "2026-11-02" };
+    const saved = { voices: { A: { clinician: true as const }, B: { person_id: 5 } }, title: "Talk with Gerald", date: "2026-11-02" };
     const named = await reloaded({ voices, draft, saved });
     await heard(named, talk(), [gerald], () => {});
     expect(named.stage).toBe(Stage.Named);
     expect(named.saved).toEqual(saved);
-    expect(lookOf(named, 0).name).toBe("Talk with Gerald");
+    // made in the app, it is named only once it is sent
+    expect(lookOf(named).name).toBe("Recording");
   });
 
   // R-1022
@@ -717,7 +728,7 @@ describe("the one recording the box and the device hold", () => {
       expect(uploads).toHaveLength(2);
       expect(uploads[1][0]).toBe(uploads[0][0]);
       expect(uploads[1][2]).toBe(uploads[0][2]);
-      expect(second.box.clip.attached).toBe(first.box.clip.attached);
+      expect(second.box.clip.made).toBe(kind === "a recording made in the app");
       expect(second.offer).not.toHaveBeenCalled();
       taken[1]("t1");
       await settle(second.kept);

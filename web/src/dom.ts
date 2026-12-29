@@ -51,8 +51,8 @@ export const CLUSTER = 1;
 
 /** The app's close button: a cross in the top-right corner of the box it sits
  * in (R-0317). */
-export const closeX = (attrs = "") =>
-  `<button class="cardx" type="button" aria-label="close"${attrs}>×</button>`;
+export const closeX = (attrs = "", label = "close") =>
+  `<button class="cardx" type="button" aria-label="${label}"${attrs}>×</button>`;
 
 /** A step back or forward, the same pill wherever steps are walked. */
 export const stepBtn = (label: string, attrs: string, off: boolean) =>

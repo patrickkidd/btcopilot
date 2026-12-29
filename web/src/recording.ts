@@ -3,64 +3,68 @@ import { Part, store } from "./store";
 import { closeX, el, esc } from "./dom";
 import { dragScroll } from "./drag";
 import { Sheet } from "./sheet";
+import { type Spoken, SpeakerType, threadSheet, type Turn } from "./spoken";
 import { toast } from "./toast";
-import type { Person } from "./types";
+import { type Person, Role, type Utterance } from "./types";
 
 /** Who each speaker of a recording put into the chat is, said in the drawer
  * that opens once the transcript is in, before the message goes (R-1008,
  * R-1010). */
 
 /** Who a voice is: a person in the diagram, a person to add to it on Save,
- * the clinician, or someone the diagram leaves out. */
+ * or a clinician, who is never added to the diagram and may go by a name. */
 export enum Who {
   Person = "person",
   New = "new",
   Clinician = "clinician",
-  Outside = "outside",
 }
 
 export type Choice =
   | { who: Who.Person; id: number }
   | { who: Who.New; name: string; last: string }
-  | { who: Who.Clinician }
-  | { who: Who.Outside; name: string };
+  | { who: Who.Clinician; name: string };
 
 /** What the pick-list's rows and buttons do, besides picking a person. */
 enum Act {
   New = "new",
-  Clinician = "clinician",
-  Outside = "outside",
   Add = "add",
+  Own = "own",
   Back = "back",
-  Clear = "clear",
 }
 
 const CLINICIAN = "The clinician";
+/** The name the server gives the person a new diagram is about, until they give their own. */
+const PLACEHOLDER = "User";
 
 export const fullName = (person: { name: string; last_name: string | null }) =>
   [person.name, person.last_name].filter(Boolean).join(" ");
 
-export const guessed = (suggestion: api.Suggestion): Choice =>
-  suggestion.person_id === null ? { who: Who.Clinician } : { who: Who.Person, id: suggestion.person_id };
+/** The diagram's own person, still under the server's placeholder name. */
+export const unnamed = (person: Person, own: number | null) =>
+  person.id === own && person.name === PLACEHOLDER && !person.last_name;
 
-export const shown = (choice: Choice, people: Person[]): string => {
-  if (choice.who === Who.Clinician) return CLINICIAN;
-  if (choice.who === Who.Person) return fullName(people.find((one) => one.id === choice.id)!);
-  if (choice.who === Who.New) return fullName({ name: choice.name, last_name: choice.last });
-  return choice.name;
+const named = (person: Person, own: number | null) => (unnamed(person, own) ? "You" : fullName(person));
+
+export const guessed = (suggestion: api.Suggestion): Choice =>
+  suggestion.person_id === null ? { who: Who.Clinician, name: "" } : { who: Who.Person, id: suggestion.person_id };
+
+export const shown = (choice: Choice, people: Person[], own: number | null = null): string => {
+  if (choice.who === Who.Clinician) return choice.name.trim() || CLINICIAN;
+  if (choice.who === Who.Person) return named(people.find((one) => one.id === choice.id)!, own);
+  return fullName({ name: choice.name, last_name: choice.last });
 };
 
 export const ready = (labels: string[], chosen: Map<string, Choice>) =>
   labels.every((label) => chosen.has(label));
 
 /** Who each speaker of a recording sent with a message is. Any mix is
- * taken, the clinician or not (R-1009); a new person goes in with the id made
- * for them on Save. */
+ * taken, clinicians or none (R-1009); a clinician goes with the name typed,
+ * if any, and a new person with the id made for them on Save. */
 export const namedFor = (chosen: Map<string, Choice>, made: Map<string, number>): Record<string, api.Named> =>
   Object.fromEntries(
     [...chosen].map(([label, choice]): [string, api.Named] => {
-      if (choice.who === Who.Clinician) return [label, { clinician: true }];
-      if (choice.who === Who.Outside) return [label, { name: choice.name }];
+      if (choice.who === Who.Clinician)
+        return [label, choice.name.trim() ? { clinician: true, name: choice.name.trim() } : { clinician: true }];
       return [label, { person_id: choice.who === Who.Person ? choice.id : made.get(label)! }];
     }),
   );
@@ -82,6 +86,9 @@ export interface Draft {
   date: string;
 }
 
+/** A file's name without its ending: "Talk with Mom.m4a" is "Talk with Mom". */
+export const bare = (name: string) => name.replace(/\.[a-z0-9]{1,5}$/i, "");
+
 /** The drawer the first time it opens: the app's suggestions, the file's own
  * name and the day it was made. */
 export function drafted(file: File, voices: api.Suggested[]): Draft {
@@ -91,10 +98,36 @@ export function drafted(file: File, voices: api.Suggested[]): Draft {
   return {
     chosen: new Map(guesses),
     suggested: new Set(guesses.map(([label]) => label)),
-    title: file.name,
+    title: bare(file.name),
     date: dayOf(file),
   };
 }
+
+/** What a sent recording's drawer of speakers starts from: each speaker as
+ * the thread names them now, lettered in the order they first speak; `ids`
+ * gives each letter's speaker row back for the save. */
+export function spokenDraft(lines: Turn[], title: string, date: string) {
+  const firsts = lines.filter((one, i) => lines.findIndex((other) => other.speaker_id === one.speaker_id) === i);
+  const letter = new Map(firsts.map((one, i) => [one.speaker_id, String.fromCharCode(65 + i)]));
+  const label = (one: Turn) => letter.get(one.speaker_id)!;
+  const chosen = new Map(
+    firsts.flatMap((one): [string, Choice][] => {
+      if (one.speaker_type === SpeakerType.Expert)
+        return [[label(one), { who: Who.Clinician, name: one.speaker_name === CLINICIAN ? "" : one.speaker_name }]];
+      return one.speaker_person_id === null ? [] : [[label(one), { who: Who.Person, id: one.speaker_person_id }]];
+    }),
+  );
+  return {
+    voices: firsts.map((one): api.Suggested => ({ label: label(one), said: one.text, suggestion: null })),
+    said: lines.map((one): Utterance => ({ speaker: label(one), text: one.text })),
+    draft: { chosen, suggested: new Set<string>(), title, date },
+    ids: new Map(firsts.map((one) => [label(one), one.speaker_id])),
+  };
+}
+
+/** Who each speaker of a sent recording is, by the speaker row each letter stands for. */
+export const respoken = (voices: Record<string, api.Named>, ids: Map<string, number>) =>
+  Object.entries(voices).map(([label, one]) => ({ id: ids.get(label)!, ...one }));
 
 const among = (people: Person[], id: number) => people.some((one) => one.id === id);
 
@@ -123,22 +156,93 @@ const year = (person: Person) => person.birth?.slice(0, 4) ?? "";
  * field takes it. */
 export const dayOf = (file: File) => new Date(file.lastModified).toLocaleDateString("en-CA");
 
-/** The words a suggestion rests on, under the speaker's block: said by
- * another speaker, they say whose; this speaker's own, they stand alone, or
- * not at all when they are already the first words shown. */
-export function because(voice: api.Suggested, guess: api.Suggestion): string {
-  if (guess.speaker !== voice.label)
-    return `<div class="rv-because">Speaker ${esc(guess.speaker)} said: <q>${esc(guess.because)}</q></div>`;
-  if (voice.said.includes(guess.because)) return "";
-  return `<div class="rv-because"><q>${esc(guess.because)}</q></div>`;
+/** The (i) the ballot's passage carries to open the conversation at its line,
+ * here drawn in the speaker's preview, which is the button itself. */
+const OPENS =
+  `<span class="info" aria-hidden="true"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/>` +
+  `<path d="M8 7.25v4M8 4.75v.01"/></svg></span>`;
+
+/** The most of a speaker's words a preview is given before it is fitted. */
+const START = 320;
+
+/** Ends a speaker's preview at the last whole word inside its three lines. */
+function fit(words: HTMLElement): void {
+  const most = parseFloat(getComputedStyle(words).lineHeight) * 3 + 1;
+  const all = words.textContent!.split(" ");
+  while (words.offsetHeight > most && all.length > 1) {
+    all.pop();
+    words.textContent = `${all.join(" ").replace(/[,.;:]$/, "")}\u2026`;
+  }
 }
 
 const row = (attrs: string, title: string, side = "", cur = false) =>
   `<button class="sn-row push${cur ? " cur" : ""}" type="button" ${attrs}>` +
   `<span class="sn-t">${esc(title)}</span>${side ? `<span class="sn-s">${esc(side)}</span>` : ""}</button>`;
 
-const field = (name: string, label: string) =>
-  `<div class="sn-srch rv-in"><input type="text" data-f="${name}" placeholder="${label}" aria-label="${label}"></div>`;
+const field = (name: string, label: string, value: string) =>
+  `<div class="sn-srch rv-in"><input type="text" data-f="${name}" placeholder="${label}" aria-label="${label}" ` +
+  `value="${esc(value)}"></div>`;
+
+/** The pick-list for one speaker: the diagram's people, first the diagram's
+ * own person while they have no name yet, then the suggested one; under it,
+ * New person. */
+export function pickList(voice: api.Suggested, choice: Choice | undefined, people: Person[], own: number | null): string {
+  const guess = voice.suggestion ? guessed(voice.suggestion) : null;
+  const isCur = (test: Choice) => JSON.stringify(test) === JSON.stringify(choice);
+  const person = (one: Person) =>
+    row(
+      `data-person="${one.id}" data-name="${esc(named(one, own).toLowerCase())}"`,
+      named(one, own),
+      one.id === suggested ? "suggested" : year(one),
+      isCur({ who: Who.Person, id: one.id }),
+    );
+  const suggested = guess?.who === Who.Person ? guess.id : null;
+  const you = people.find((one) => unnamed(one, own))?.id ?? null;
+  const firsts = [...new Set([you, suggested])].filter((id): id is number => id !== null);
+  const listed = [
+    ...firsts.map((id) => people.find((one) => one.id === id)!),
+    ...people.filter((one) => !firsts.includes(one.id)),
+  ];
+  return (
+    `${closeX()}<div class="cf-t">Who is Speaker ${esc(voice.label)}</div>` +
+    `<div class="sn-srch rv-find"><input type="search" placeholder="Find or type a name" aria-label="Find or type a name"></div>` +
+    `<div class="sn-grp rv-who">` +
+    listed.map(person).join("") +
+    `</div>` +
+    `<div class="fs-foot"><button class="fs-new" type="button" data-act="${Act.New}">+ New person</button></div>`
+  );
+}
+
+/** One speaker: the label and Clinician, the start of their own words in a
+ * bubble that opens all of them in the thread, then who they are, with the
+ * cross that takes it back. */
+export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance[], people: Person[], own: number | null): string {
+  const label = esc(voice.label);
+  const choice = draft.chosen.get(voice.label);
+  const guess = draft.suggested.has(voice.label) ? voice.suggestion : null;
+  const clinician = choice?.who === Who.Clinician;
+  const sugg = `<span class="rv-sugg">suggested</span>`;
+  const words = said.filter((one) => one.speaker === voice.label).map((one) => one.text).join(" ");
+  const start = words.length <= START ? words : `${words.slice(0, START + 1).replace(/\s+\S*$/, "")}\u2026`;
+  const field = clinician
+    ? `<input class="rv-pick" type="text" data-clin="${label}" placeholder="Name (optional)" ` +
+      `aria-label="Speaker ${label}'s name" value="${esc(choice.name)}">`
+    : `<span class="rv-name"><button class="rv-pick${choice ? "" : " rv-none"}" type="button" data-voice="${label}">` +
+      `${esc(choice ? shown(choice, people, own) : "Choose who this is")}</button>` +
+      (choice ? `<button class="rv-clear" type="button" aria-label="Clear Speaker ${label}" data-unset="${label}"></button>` : "") +
+      `</span>` +
+      (guess ? sugg : "");
+  return (
+    `<div class="rv-voice" data-for="${label}">` +
+    `<div class="rv-said"><span class="rv-lab">Speaker ${label}</span>` +
+    `<label class="tick"><input type="checkbox" data-tick="${label}"${clinician ? " checked" : ""}>` +
+    `<span class="tick-t">Clinician${clinician && guess ? sugg : ""}</span></label></div>` +
+    `<button class="bub user rv-hear" type="button" data-hear="${label}" aria-label="What Speaker ${label} said">` +
+    `${OPENS}<span class="rv-words">${esc(start)}</span></button>` +
+    `<div class="rv-box"><div class="rv-field">${field}</div>` +
+    `</div></div>`
+  );
+}
 
 export class Recording {
   private scrim = el("div", "fs-scrim");
@@ -153,8 +257,18 @@ export class Recording {
   private body: HTMLElement;
   private make: HTMLButtonElement;
   private list: Sheet;
+  /** One speaker's turns among everyone's, as a sent recording's thread. */
+  private thread: Sheet;
 
   private voices: api.Suggested[] = [];
+  private said: Utterance[] = [];
+  /** Who a speaker was before Clinician was ticked, to be back when it is not. */
+  private unticked = new Map<string, { choice: Choice; suggested: boolean }>();
+  private sent = false;
+  /** The diagram's own person, while the name form gives them their name. */
+  private naming: number | null = null;
+  /** Set while Save waits for the name of the diagram's own person. */
+  private resume = false;
   /** Set while the sheet names the speakers of a recording in the chat;
    * answered with what Save keeps, or null once the sheet goes down without. */
   private saved: ((answer: Saved | null) => void) | null = null;
@@ -171,6 +285,7 @@ export class Recording {
     this.scrim.id = "recording-scrim";
     overlay.append(this.scrim, this.sheet);
     this.list = new Sheet(overlay, "rv");
+    this.thread = new Sheet(overlay, "fl");
     this.body = this.sheet.querySelector<HTMLElement>(".fs-body")!;
     this.make = this.sheet.querySelector<HTMLButtonElement>(".fs-new")!;
     this.scrim.addEventListener("click", () => this.lower());
@@ -180,12 +295,33 @@ export class Recording {
       .addEventListener("click", () => this.lower());
     this.make.addEventListener("click", () => void this.save());
     this.body.addEventListener("click", (e) => {
-      const chip = (e.target as Element).closest<HTMLElement>("[data-voice]");
+      const target = e.target as Element;
+      const chip = target.closest<HTMLElement>("[data-voice]");
       if (chip) this.offer(chip.dataset.voice!);
+      const unset = target.closest<HTMLElement>("[data-unset]");
+      if (unset) {
+        this.draft.chosen.delete(unset.dataset.unset!);
+        this.settled(unset.dataset.unset!);
+      }
+      const hear = target.closest<HTMLElement>("[data-hear]");
+      if (hear) this.hear(hear.dataset.hear!);
+      const tick = target.closest<HTMLElement>("[data-tick]");
+      if (tick) this.tick(tick.dataset.tick!);
+    });
+    this.body.addEventListener("focusin", (e) => this.reveal(e.target as HTMLElement));
+    this.body.addEventListener("input", (e) => {
+      const typed = e.target as HTMLInputElement;
+      if (typed.type === "checkbox") return;
+      if (typed.dataset.clin !== undefined) this.draft.chosen.set(typed.dataset.clin, { who: Who.Clinician, name: typed.value });
+      else if (typed.dataset.name === "date") this.draft.date = typed.value;
+      else this.draft.title = typed.value;
+      this.changed(this.draft);
     });
     overlay.addEventListener("click", (e) => {
       const target = e.target as Element;
       if (target.closest(".fs-scrim.rv, .fs-sheet.rv .cardx")) return this.list.lower();
+      if (target === this.thread.scrim || (this.thread.panel.contains(target) && target.closest(".cardx")))
+        return this.thread.lower();
       const picked = target.closest<HTMLElement>(".fs-sheet.rv [data-person], .fs-sheet.rv [data-act]");
       if (picked) this.answer(picked);
     });
@@ -195,38 +331,50 @@ export class Recording {
         const query = typed.value.trim().toLowerCase();
         for (const one of this.list.panel.querySelectorAll<HTMLElement>("[data-name]"))
           one.hidden = !!query && !one.dataset.name!.includes(query);
-      } else {
-        this.list.panel.querySelector<HTMLButtonElement>(`[data-act="${Act.Add}"]`)!.disabled =
-          !this.typed("name");
-      }
+        const named = this.unmatched();
+        this.list.panel.querySelector(`[data-act="${Act.New}"]`)!.textContent = `+ New person${named ? `: ${named}` : ""}`;
+      } else this.addable();
     });
     dragScroll(this.body);
   }
 
   /** A recording put into the chat, transcribed: who each speaker is, and the
-   * date and title it is kept under (R-1008, R-1010). `draft` is what the
-   * drawer was last left holding for it. */
+   * date and title it is kept under (R-1008, R-1010); or, `sent`, who each
+   * speaker of one already sent is, its date and title left as they are.
+   * `draft` is what the drawer was last left holding for it. */
   name(
-    file: File,
     voices: api.Suggested[],
-    draft: Draft | null,
+    said: Utterance[],
+    draft: Draft,
     changed: (draft: Draft) => void,
+    sent = false,
   ): Promise<Saved | null> {
     this.saved?.(null);
     const people = this.people();
     this.voices = suggestable(voices, people);
-    this.draft = standing(draft ?? drafted(file, this.voices), people);
+    this.said = said;
+    this.unticked.clear();
+    this.draft = standing(draft, people);
     this.changed = changed;
+    this.sent = sent;
     const answer = new Promise<Saved | null>((done) => (this.saved = done));
     this.render();
     this.raise();
+    this.fitted(this.body);
     return answer;
   }
 
   private async save(): Promise<void> {
-    if (!this.draft.title.trim()) {
+    if (!this.sent && !this.draft.title.trim()) {
       toast("Give the recording a title");
       return;
+    }
+    const you = this.yours();
+    if (you) {
+      // the diagram's own person is a speaker with no name yet: their name first, then the save
+      this.picking = you.label;
+      this.resume = true;
+      return this.form(you.id);
     }
     // another recording may be in the drawer once the new people are added
     const { draft, changed } = this;
@@ -256,48 +404,76 @@ export class Recording {
     return store.current().record.people;
   }
 
-  /** One speaker: the label and first words outside, who they are inside,
-   * and the words a suggestion rests on when they are not those first words. */
+  /** The person the diagram is about. */
+  private own(): number | null {
+    return store.current().diagram?.person_id ?? null;
+  }
+
   private block(voice: api.Suggested): string {
-    const choice = this.draft.chosen.get(voice.label);
-    const guess = this.draft.suggested.has(voice.label) ? voice.suggestion : null;
-    return (
-      `<div class="rv-voice" data-for="${esc(voice.label)}">` +
-      `<div class="rv-said"><span class="rv-lab">Speaker ${esc(voice.label)}</span> ` +
-      `&ldquo;${esc(voice.said)}&rdquo;</div>` +
-      `<div class="rv-box"><div class="rv-field">` +
-      `<button class="rv-pick${choice ? "" : " rv-none"}" type="button" data-voice="${esc(voice.label)}">` +
-      `${esc(choice ? shown(choice, this.people()) : "Choose who this is")}</button>` +
-      (guess ? `<span class="rv-sugg">suggested</span>` : "") +
-      `</div>` +
-      (guess ? because(voice, guess) : "") +
-      `</div></div>`
-    );
+    return speakerBlock(voice, this.draft, this.said, this.people(), this.own());
+  }
+
+  /** Ticked, a speaker is a clinician, nobody from the diagram, under the
+   * name they were given; unticked, the person chosen before is back, and so
+   * is the suggestion if it was one. */
+  private tick(label: string): void {
+    const choice = this.draft.chosen.get(label);
+    if (choice?.who === Who.Clinician) {
+      const before = this.unticked.get(label);
+      this.unticked.delete(label);
+      if (!before) this.draft.chosen.delete(label);
+      else {
+        this.draft.chosen.set(label, before.choice);
+        if (before.suggested) this.draft.suggested.add(label);
+      }
+      this.changed(this.draft);
+      return this.redraw(label);
+    }
+    if (choice) this.unticked.set(label, { choice, suggested: this.draft.suggested.has(label) });
+    const carried = choice && !(choice.who === Who.Person && unnamed(this.people().find((one) => one.id === choice.id)!, this.own()));
+    this.draft.chosen.set(label, { who: Who.Clinician, name: carried ? shown(choice, this.people()) : "" });
+    this.settled(label);
+    this.reveal(this.body.querySelector<HTMLElement>(`[data-clin="${CSS.escape(label)}"]`)!);
+  }
+
+  /** Scrolls the drawer's body so this field is in view, clear of its edges. */
+  private reveal(one: HTMLElement): void {
+    const box = this.body.getBoundingClientRect();
+    const at = one.getBoundingClientRect();
+    if (at.bottom > box.bottom) this.body.scrollTop += at.bottom - box.bottom + 8;
+    else if (at.top < box.top) this.body.scrollTop -= box.top - at.top + 8;
   }
 
   private render(): void {
     this.body.innerHTML =
       this.voices.map((voice) => this.block(voice)).join("") +
+      (this.sent ? "" : this.dated());
+    this.settle();
+  }
+
+  /** Fitted once the drawer is laid out, so the lines are measured at its width. */
+  private fitted(within: HTMLElement): void {
+    for (const words of within.querySelectorAll<HTMLElement>(".rv-words")) fit(words);
+  }
+
+  /** The date and title a recording is kept under, set before it is sent. */
+  private dated(): string {
+    return (
       `<div class="ghead">Recording</div>` +
       `<div class="row side"><div class="rmain"><div class="r1 rtitle">Date</div></div>` +
       `<input class="rwhen said" type="date" data-name="date" aria-label="Date" ` +
       `value="${esc(this.draft.date)}"></div>` +
       `<div class="row side"><div class="rmain"><div class="r1 rtitle">Title</div></div>` +
       `<input class="rwhen said" type="text" data-name="title" aria-label="Title" ` +
-      `value="${esc(this.draft.title)}"></div>`;
-    for (const input of this.body.querySelectorAll<HTMLInputElement>("input"))
-      input.addEventListener("input", () => {
-        if (input.dataset.name === "date") this.draft.date = input.value;
-        else this.draft.title = input.value;
-        this.changed(this.draft);
-      });
-    this.settle();
+      `value="${esc(this.draft.title)}"></div>`
+    );
   }
 
   /** The one speaker that changed, drawn again where it stands. */
   private redraw(label: string): void {
     const voice = this.voices.find((one) => one.label === label)!;
     this.body.querySelector(`[data-for="${CSS.escape(label)}"]`)!.outerHTML = this.block(voice);
+    this.fitted(this.body.querySelector<HTMLElement>(`[data-for="${CSS.escape(label)}"]`)!);
     this.settle();
   }
 
@@ -305,56 +481,67 @@ export class Recording {
     this.make.disabled = !ready(this.voices.map((voice) => voice.label), this.draft.chosen);
   }
 
-  /** The pick-list for one speaker: the suggestion first, then the diagram's
-   * people as it lists them, then the three choices that are not one of them. */
+  /** The recording as a chat thread, opened at this speaker's first turn:
+   * theirs are the filled bubbles on a person's own side, everyone else's on
+   * the other, each under the name chosen for them so far. */
+  private hear(label: string): void {
+    const called = (one: string) => {
+      const choice = this.draft.chosen.get(one);
+      return choice ? shown(choice, this.people(), this.own()) : `Speaker ${one}`;
+    };
+    const lines = this.said.map(
+      (one): Spoken => ({
+        speaker_name: called(one.speaker),
+        speaker_type: this.draft.chosen.get(one.speaker)?.who === Who.Clinician ? SpeakerType.Expert : SpeakerType.Subject,
+        text: one.text,
+      }),
+    );
+    const theirs = new Set(lines.filter((_, i) => this.said[i].speaker === label));
+    this.thread.show(threadSheet(called(label), null, lines, (line) => (theirs.has(line) ? Role.User : Role.Coach)));
+    const view = this.thread.panel.querySelector<HTMLElement>(".rc-thread")!;
+    const first = view.querySelector<HTMLElement>(".spk.user")!;
+    // to the middle of the gap above that speaker's name, so nothing of the statement before shows
+    const before = first.previousElementSibling?.getBoundingClientRect().bottom ?? first.getBoundingClientRect().top;
+    view.scrollTop += (before + first.getBoundingClientRect().top) / 2 - view.getBoundingClientRect().top;
+    dragScroll(view);
+  }
+
+  /** Raises the pick-list for one speaker. */
   private offer(label: string): void {
     this.picking = label;
+    this.resume = false;
     const voice = this.voices.find((one) => one.label === label)!;
-    const choice = this.draft.chosen.get(label);
-    const guess = voice.suggestion ? guessed(voice.suggestion) : null;
-    const isCur = (test: Choice) => JSON.stringify(test) === JSON.stringify(choice);
-    const person = (one: Person, side = year(one)) =>
-      row(
-        `data-person="${one.id}" data-name="${esc(fullName(one).toLowerCase())}"`,
-        fullName(one),
-        side,
-        isCur({ who: Who.Person, id: one.id }),
-      );
-    const clinician = row(`data-act="${Act.Clinician}"`, CLINICIAN, "", choice?.who === Who.Clinician);
-    const people = this.people();
-    const first =
-      guess?.who === Who.Person
-        ? person(people.find((one) => one.id === guess.id)!, "suggested")
-        : guess
-          ? row(`data-act="${Act.Clinician}"`, CLINICIAN, "suggested", choice?.who === Who.Clinician)
-          : "";
-    this.list.show(
-      `${closeX()}<div class="cf-t">Who is Speaker ${esc(label)}</div>` +
-        `<div class="sn-srch rv-find"><input type="search" placeholder="Find a name" aria-label="Find a name"></div>` +
-        `<div class="sn-grp rv-who">` +
-        first +
-        people
-          .filter((one) => !(guess?.who === Who.Person && guess.id === one.id))
-          .map((one) => person(one))
-          .join("") +
-        row(`data-act="${Act.New}"`, "New person", "", choice?.who === Who.New) +
-        (guess?.who === Who.Clinician ? "" : clinician) +
-        row(`data-act="${Act.Outside}"`, "Someone not in the diagram", "", choice?.who === Who.Outside) +
-        (choice ? row(`data-act="${Act.Clear}"`, "Clear this choice") : "") +
-        `</div>`,
-    );
+    this.list.show(pickList(voice, this.draft.chosen.get(label), this.people(), this.own()));
     dragScroll(this.list.panel.querySelector<HTMLElement>(".rv-who")!);
   }
 
-  private form(title: string, fields: string, hint = ""): void {
+  /** The name form, holding what was typed in the search when it found
+   * nobody: its first word the first name, the rest the last. Or, for the
+   * diagram's own person with no name yet, their name, empty. */
+  private form(own: number | null = null): void {
+    this.naming = own;
+    const [first = "", ...rest] = own === null ? this.unmatched().split(/\s+/) : [];
     this.list.show(
-      `${closeX()}<div class="cf-t">${esc(title)}</div>` +
-        (hint ? `<p class="cf-p">${esc(hint)}</p>` : "") +
-        fields +
-        `<div class="cf-btns"><button class="cf-go" type="button" data-act="${Act.Add}" disabled>Add</button>` +
+      `${closeX()}<div class="cf-t">${own === null ? "New person" : "Your name"}</div>` +
+        field("name", "First name", first) +
+        field("last", "Last name", rest.join(" ")) +
+        `<div class="cf-btns"><button class="cf-go" type="button" data-act="${own === null ? Act.Add : Act.Own}">` +
+        `${own === null ? "Add" : "Save"}</button>` +
         `<button class="cf-no" type="button" data-act="${Act.Back}">Back</button></div>`,
     );
+    this.addable();
     this.list.panel.querySelector<HTMLInputElement>("input")!.focus({ preventScroll: true });
+  }
+
+  /** What was typed in the search when it found nobody, or nothing. */
+  private unmatched(): string {
+    const query = this.list.panel.querySelector<HTMLInputElement>('input[type="search"]')!.value.trim();
+    const found = [...this.list.panel.querySelectorAll<HTMLElement>("[data-name]")].some((one) => !one.hidden);
+    return found ? "" : query;
+  }
+
+  private addable(): void {
+    this.list.panel.querySelector<HTMLButtonElement>(".cf-go")!.disabled = !this.typed("name");
   }
 
   private typed(name: string): string {
@@ -363,23 +550,41 @@ export class Recording {
 
   private answer(picked: HTMLElement): void {
     const label = this.picking;
-    if (picked.dataset.person) return this.set(label, { who: Who.Person, id: Number(picked.dataset.person) });
-    const act = picked.dataset.act as Act;
-    if (act === Act.Clinician) return this.set(label, { who: Who.Clinician });
-    if (act === Act.New)
-      return this.form("New person", field("name", "First name") + field("last", "Last name"));
-    if (act === Act.Outside)
-      return this.form("Someone not in the diagram", field("name", "Name"), "Nobody is added to the diagram.");
-    if (act === Act.Back) return this.offer(label);
-    if (act === Act.Clear) {
-      this.draft.chosen.delete(label);
-      return this.settled(label);
+    if (picked.dataset.person) {
+      const id = Number(picked.dataset.person);
+      if (unnamed(this.people().find((one) => one.id === id)!, this.own())) return this.form(id);
+      return this.set(label, { who: Who.Person, id });
     }
-    const last = this.list.panel.querySelector(`[data-f="last"]`);
-    this.set(
-      label,
-      last ? { who: Who.New, name: this.typed("name"), last: this.typed("last") } : { who: Who.Outside, name: this.typed("name") },
-    );
+    const act = picked.dataset.act as Act;
+    if (act === Act.New) return this.form();
+    if (act === Act.Own) return void this.rename(label);
+    if (act === Act.Back) {
+      if (!this.resume) return this.offer(label);
+      this.resume = false;
+      return this.list.lower();
+    }
+    this.set(label, { who: Who.New, name: this.typed("name"), last: this.typed("last") });
+  }
+
+  /** The diagram's own person takes the name typed; nobody is added. */
+  private async rename(label: string): Promise<void> {
+    const id = this.naming!;
+    await api.savePerson(id, { name: this.typed("name"), last_name: this.typed("last") || null }, store.id()!);
+    await store.refresh(Part.Record);
+    this.set(label, { who: Who.Person, id });
+    if (this.resume) {
+      this.resume = false;
+      await this.save();
+    }
+  }
+
+  /** A speaker who is the diagram's own person, still with no name. */
+  private yours(): { label: string; id: number } | null {
+    const people = this.people();
+    for (const [label, choice] of this.draft.chosen)
+      if (choice.who === Who.Person && unnamed(people.find((one) => one.id === choice.id)!, this.own()))
+        return { label, id: choice.id };
+    return null;
   }
 
   private set(label: string, choice: Choice): void {
@@ -400,6 +605,9 @@ export class Recording {
   private raise(): void {
     if (this.hiding !== null) window.clearTimeout(this.hiding);
     this.hiding = null;
+    // over a sent recording's thread, which stilled it when it went up
+    this.scrim.inert = this.sheet.inert = false;
+    this.sheet.parentElement!.append(this.scrim, this.sheet);
     this.scrim.hidden = false;
     this.sheet.hidden = false;
     void this.sheet.offsetWidth;

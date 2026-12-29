@@ -1308,12 +1308,17 @@ button { font-family: inherit; }
 .chip.file .att-kind { flex: none; width: 14px; height: 14px; margin-right: 5px; }
 /* The attachment's row in the message box: mark, name, values, cross. One
    line, 42px inside the box's hairlines, so the box keeps its 44px. */
-.field > .attached { grid-area: slot; display: flex; align-items: center; height: 42px; }
+/* The attachment in the message box is one chip, in the look of the sent
+   message's file chip (.chip.file): its mark, what it is doing, its name or its
+   length, and its own cross, hugging its content at the left. Its targets keep
+   44px past its outline. */
+.field > .attached { grid-area: slot; justify-self: start; display: flex; align-items: center; max-width: calc(100% - 8px); height: 34px; margin: 4px; border: 1px solid var(--data); border-radius: 17px; }
+.field > .attached.out { border-color: var(--line); }
 .att-open {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
   height: 44px;
-  margin: -1px 8px -1px -1px;
+  margin: -5px 0 -5px -1px;
   display: flex;
   align-items: center;
   border-radius: 22px;
@@ -1326,7 +1331,7 @@ button { font-family: inherit; }
 .att-open[role="button"]:active { background: var(--tint); }
 .att-mark { flex: none; position: relative; width: 44px; height: 44px; display: grid; place-items: center; color: var(--data); }
 .att-kind, .att-vals svg, .att-act svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
-.att-kind { width: 18px; height: 18px; stroke-width: 1.4; }
+.att-kind { width: 20px; height: 20px; stroke-width: 1.6; }
 .att-ring { position: absolute; inset: 6px; width: 32px; height: 32px; transform: rotate(-90deg); fill: none; transition: opacity var(--speed-pop); }
 .att-ring.off { opacity: 0; }
 .att-track { stroke: var(--line); stroke-width: 1.5; }
@@ -1336,17 +1341,19 @@ button { font-family: inherit; }
 .att-ring.turns .att-gone { stroke-dashoffset: 75; animation: att-short 0.4s; }
 @keyframes att-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
 @keyframes att-short { from { stroke-dashoffset: 0; } }
-.att-name { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 15px/1.3 var(--sans); color: var(--ink); }
+.att-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 15px/1.3 var(--sans); color: var(--ink); }
 .att-vals { flex: none; display: flex; align-items: center; margin-left: 8px; }
+.att-name:empty + .att-vals { margin-left: 0; }
+.att-name.doing { color: var(--faint); }
 .att-v { font: 400 13px/18px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .att-vals svg { flex: none; width: 14px; height: 14px; stroke-width: 1.4; }
 .field > .attached .chip { display: inline-flex; align-items: center; gap: 3px; margin: 0; max-width: none; cursor: inherit; }
-.att-act { flex: none; position: relative; width: 44px; height: 44px; margin: -1px 8px -1px 0; padding: 0; display: grid; place-items: center; background: none; border: none; color: var(--ask-text); cursor: pointer; }
+.att-act { flex: none; position: relative; width: 44px; height: 44px; margin: -5px 0 -5px 4px; padding: 0; display: grid; place-items: center; background: none; border: none; color: var(--ask-text); cursor: pointer; }
 .att-act::before { content: ""; position: absolute; inset: 7px; border: 1px solid var(--ask); border-radius: 50%; }
 .att-act:active { color: var(--ask-press); }
 .att-act:active::before { background: var(--ask-tint); }
 .att-act svg { position: relative; width: 16px; height: 16px; stroke-width: 1.5; }
-.attached > .cardx { position: static; flex: none; margin: -1px -1px -1px 0; }
+.attached > .cardx { position: static; flex: none; margin: -5px -1px -5px -4px; }
 /* said to a screen reader, never drawn */
 .att-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* waiting for a connection: the ring stands still and pale */
@@ -1361,8 +1368,7 @@ button { font-family: inherit; }
   .att-ring, .att-gone { transition: none; }
   .att-ring.turns, .att-ring.turns .att-gone, .attached :is(.att-kind, .att-name, .att-vals > *, .att-act) { animation: none; }
 }
-.ap-rows { margin: 0 -16px 8px; }
-.ap-rows .sn-row { width: 100%; border-left: none; border-right: none; border-bottom: none; background: none; color: inherit; font: inherit; text-align: left; }
+.ap-acts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 /* recording in the app: the running time, and why it stopped early */
 .rc-time { margin: 4px 0 12px; font: 500 40px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
 .rc-vals { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
@@ -1391,6 +1397,18 @@ button { font-family: inherit; }
 #chat-screen.dropping .chat { outline: 2px dashed var(--data); outline-offset: -6px; }
 .fs-sheet.fl { max-height: min(85%, 85dvh); }
 .fs-sheet.fl .cf-t { padding-right: 44px; overflow-wrap: anywhere; }
+/* a recording's thread is long: its drawer reaches to 8px under the app's
+   header row, and so does Who is each speaker, so three speakers show whole;
+   the title keeps clear of the close cross */
+.fs-sheet.fl:has(.rc-thread), #recording-sheet { height: calc(100% - 8px); max-height: none; }
+.fs-sheet.fl:has(.rc-thread) > .cf-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the heading keeps its height; only the thread under it gives way and scrolls */
+.fs-sheet.fl:has(.rc-thread) > :is(.cf-t, .rc-vals) { flex: none; }
+/* with no date line under the title, the thread starts below the close cross */
+.fs-sheet.fl > .cf-t + .rc-thread { margin-top: 22px; }
+/* the date at the left, Change speakers at the right, clear of the close cross */
+.fs-sheet.fl .rc-vals:has(.stepbtn) { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; margin: -6px 0 6px; padding-right: 44px; }
+.fs-sheet.fl .rc-vals > .stepbtn { height: 44px; border-radius: 22px; }
 .spk { max-width: 82%; margin: 0 4px -6px; overflow-wrap: anywhere; }
 .spk.coach { align-self: flex-start; }
 .spk.user { align-self: flex-end; text-align: right; }
@@ -2504,27 +2522,36 @@ button { font-family: inherit; }
 .fs-sheet.rv > .cardx { top: 2px; }
 .rv-who .sn-t { flex: 1; min-width: 0; }
 .rv-who .sn-s { flex: none; }
+/* New person stays at the foot while the people scroll above it */
+.fs-sheet.rv .fs-foot { margin: 0 -20px calc(-20px - env(safe-area-inset-bottom)); }
 .cf-go:disabled, .fs-new:disabled { opacity: 0.4; cursor: default; }
 /* who each speaker of a recording is: the speaker and their first words above
    the block, the person a value in a field inside it */
 .rv-voice { padding: 10px 16px 0; }
-.rv-said {
-  padding: 0 4px 6px;
-  font: 400 13px/1.3 var(--mono);
-  color: var(--faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.rv-said { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 0 6px 4px; }
+.rv-said > .rv-lab { flex: 1 0 auto; }
+/* the start of a speaker's own words in the chat's bubble, fitted to three
+   lines, with the ballot's (i): a tap opens them all in the thread */
+.rv-hear.bub { position: relative; display: block; width: 100%; max-width: none; margin: 0 0 8px; text-align: left; cursor: pointer; border: none; font: 400 17px/1.45 var(--sans); }
+.rv-hear.bub:active { background: var(--data-press); }
+.rv-words { display: block; padding-right: 22px; white-space: normal; }
+.rv-hear.bub > .info { color: inherit; }
 .rv-lab { font: 600 13px/1.3 var(--sans); color: var(--ink); }
 .rv-box { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .rv-field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .rv-pick { flex: 1; min-width: 0; text-align: left; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rv-pick.rv-none { color: var(--faint); }
+/* the chosen name, with the search field's grey round cross inside it at its right end */
+.rv-name { position: relative; flex: 1; min-width: 0; display: flex; }
+.rv-name > .rv-pick:not(.rv-none) { padding-right: 44px; }
+.rv-clear { position: absolute; top: 0; right: 0; width: 44px; height: 44px; padding: 0; border: none; background: none; cursor: pointer; }
+.rv-clear::before { content: "\00d7"; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin: auto; border-radius: 50%; background: var(--faint); color: var(--panel); font: 600 14px/1 var(--sans); }
+/* Clinician is ticked in the box beside speak replies */
+.tick { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 4px; color: var(--ink); font: 400 15px/1.3 var(--sans); cursor: pointer; }
+/* a suggested Clinician says so under its word, beside the box */
+.tick-t { display: flex; flex-direction: column; gap: 2px; }
 .rv-pick:focus-visible { border-color: var(--data); }
 .rv-sugg { font: 500 13px/1 var(--mono); color: var(--ask-text); }
-.rv-because { padding: 2px 4px 4px; font: 400 15px/1.35 var(--sans); color: var(--faint); }
-.rv-because q { color: var(--ink); }
 .fdc-cost { color: var(--faint); font-size: 13px; }
 .sn-stack .dropping { outline: 2px dashed var(--data); outline-offset: -6px; }
 .sn-srch input, .rv-pick {
@@ -2608,7 +2635,7 @@ button { font-family: inherit; }
   user-select: none;
   -webkit-user-select: none;
 }
-.speakrow input {
+.speakrow input, .tick input {
   flex: none;
   width: 24px;
   height: 24px;
