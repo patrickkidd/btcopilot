@@ -241,3 +241,7 @@ R-0937 | TEST OWED | the page's events, people and questions lists updating in p
 R-0948 | TEST OWED | not built: the baseline entry on a pair and the scribe's prompt rule for when to write one, with its live eval (FD-392)
 R-1035 | TEST OWED | not built: a cheap model suggesting each speaker's name, in the round-two build of FD-395 (FD-395)
 R-1039 | TEST OWED | not built: the app's model settings moved to the latest version of each model class; no test reads them yet (FD-395)
+R-1042 | TEST OWED | not built: the speaker call's trial and settings use Opus 5.6 only; no test reads them yet (FD-395)
+R-1043 | TEST OWED | not built: every model call moves to its newest model in FD-395; no test reads the model settings yet (FD-395)
+R-1047 | TEST OWED | not built: the approved speaker suggestion design, in the round-two build of FD-395 (FD-395)
+R-1048 | TEST OWED | not built: the speaker call on Gemini 3.8 Flash, in the round-two build of FD-395 (FD-395)
