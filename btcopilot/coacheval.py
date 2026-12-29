@@ -34,7 +34,7 @@ _BOOL_KEYS = (
 
 
 def _parse_judge(raw: str) -> dict | None:
-    """Tolerant parse. gemini-2.5-flash sometimes truncates the JSON tail
+    """Tolerant parse. The Gemini judge sometimes truncates the JSON tail
     (the advisory `notes` string). The five booleans gate pass/fail, so
     recover them by regex when strict JSON fails; notes is best-effort."""
     s = raw.strip()
@@ -139,11 +139,11 @@ def evaluate_coach(
     )
     judge = Metered(user_id, None, uuid.uuid4().hex, Purpose.Judge)
     d = None
-    for _ in range(2):  # gemini-2.5-flash occasionally truncates the JSON tail
+    for _ in range(2):  # the Gemini judge occasionally truncates the JSON tail
         raw = judge.gemini(
             turns=[("user", prompt)],
             system_instruction="You are a precise auditor. Output only JSON.",
-            model="gemini-2.5-flash",
+            model="gemini-3.8-flash",
             temperature=0.0,
             max_output_tokens=4096,
         )

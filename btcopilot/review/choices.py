@@ -38,7 +38,7 @@ class Writer:
 
 
 TASK = "review_choices"
-WRITER = Writer(model="claude-sonnet-5-5", effort="high")
+WRITER = Writer(model="claude-sonnet-5-6", effort="high")
 LIMIT = 64000
 KIND = {ItemKind.Person: "person", ItemKind.PairBond: "couple", ItemKind.Event: "event"}
 LETTERS = re.compile(r"\{([A-Z])\}")

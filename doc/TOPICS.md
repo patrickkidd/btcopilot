@@ -712,6 +712,9 @@ warning and the setting written back without it (the check sits in the shadow ex
 since the rebase onto master's FD-368 work), never a failed turn; the sandbox's real mode needs no
 key on a Bedrock machine. Proof: one real Opus 5.5 call through the coach path on Bedrock
 answered; 949 unit tests passed at the build and 1086 after the rebase, with the web build green.
+Updated 2026-12-29 (FD-395, R-1039): the `sonnet` alias is Sonnet 5.6, the coach's default is
+Opus 5.6, and Haiku 5.5 answers the Gemini-named calls on a Bedrock machine, each mapped to its
+us. inference profile.
 **Live on the box:** droplet familydiagram-app at 209.38.135.250 in sfo3; five containers — the
 web app, the worker, Postgres, Redis and Caddy; secrets in a root-owned file every compose
 command passes; the migration chain rewritten in dependency order because Postgres refuses a

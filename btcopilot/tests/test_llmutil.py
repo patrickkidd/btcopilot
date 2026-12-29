@@ -39,12 +39,12 @@ def unset() -> dict:
     )
 
 
-def test_the_conversation_runs_on_opus_5_5():
-    # R-0405
+def test_the_conversation_runs_on_opus_5_6():
+    # R-0405, R-1039
     assert unset() == {
-        "model": "claude-opus-5-5",
-        "alias": "claude-opus-5-5",
-        "none": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
+        "alias": "claude-opus-5-6",
+        "none": "claude-opus-5-6",
     }
 
 
@@ -238,9 +238,38 @@ def test_the_structured_call_for_claude_reads_the_key_the_box_has(anthropic_env)
     assert client.api_key == "anthropic-key"
 
 
-def test_sonnet_5_5_costs_what_sonnet_5_costs():
-    # R-0405
-    assert price("claude-sonnet-5-5") == price("claude-sonnet-5")
+def test_opus_5_6_is_priced_as_opus_5_5_not_as_opus_5():
+    # R-1039
+    rate = price("claude-opus-5-6")
+    assert (rate.input, rate.output, rate.cache_write, rate.cache_read) == (
+        4,
+        20,
+        5,
+        Decimal("0.20"),
+    )
+
+
+def test_sonnet_5_5_and_5_6_read_the_cache_at_ten_cents():
+    # R-1039
+    assert price("claude-sonnet-5-5").cache_read == Decimal("0.10")
+    assert price("claude-sonnet-5-6").cache_read == Decimal("0.10")
+
+
+def test_haiku_5_5_and_gemini_3_flash_preview_have_a_price():
+    # R-1039
+    haiku = price("claude-haiku-5-5")
+    assert (haiku.input, haiku.output, haiku.cache_read) == (
+        Decimal("0.10"),
+        Decimal("0.50"),
+        Decimal("0.01"),
+    )
+    assert price("gemini-3-flash-preview").output == 3
+
+
+def test_gemini_3_5_flash_lite_is_not_priced_as_gemini_3_5_flash():
+    # R-1039
+    rate = price("gemini-3.5-flash-lite")
+    assert (rate.input, rate.output) == (Decimal("0.30"), Decimal("2.50"))
 
 
 def test_gemini_3_1_pro_preview_has_its_own_price():

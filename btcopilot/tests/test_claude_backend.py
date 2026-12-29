@@ -113,7 +113,11 @@ async def test_claude_text_with_turns():
     assert call_kwargs["output_config"] == {"effort": TEXT_EFFORT}
     assert call_kwargs["betas"] == [FALLBACK_BETA]
     assert call_kwargs["extra_body"] == {
-        "fallbacks": [{"model": "claude-opus-5"}, {"model": "claude-opus-4-8"}]
+        "fallbacks": [
+            {"model": "claude-opus-5-5"},
+            {"model": "claude-opus-5"},
+            {"model": "claude-opus-4-8"},
+        ]
     }
     assert "temperature" not in call_kwargs
     messages = call_kwargs["messages"]

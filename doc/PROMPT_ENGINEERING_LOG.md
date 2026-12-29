@@ -2,9 +2,19 @@
 
 **Purpose**: Dated record of prompt engineering decisions, experiments, and lessons learned, from the extraction pipeline era through the coach. Entries are never rewritten; the newest entry wins.
 
-**Last Updated**: 2026-12-03 (the open vote's text: sentence one says what unites an item's options)
+**Last Updated**: 2026-12-29 (every call moves to the newest model of its class)
 
 ---
+
+## FD-395 — every call moves to the newest model of its class (2026-12-29)
+
+R-1039. A model change only: no prompt wording changed, and no model call was made for it.
+- Opus 5.6 (`claude-opus-5-6`) now answers what Opus 5.5 answered: the coach's turn, the case report, the catch-ups, reading a file and suggesting who each speaker is. Its refusals fall back to Opus 5.5, then Opus 5, then Opus 4.8.
+- Sonnet 5.6 (`claude-sonnet-5-6`) is the `sonnet` alias, so the side-by-side default and the review ballot's writer run on it.
+- Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`) now runs cluster detection, the sitting's title and summary, and the titles command; its output costs 2.50 a million tokens against 1.50 on 3.1 Flash-Lite.
+- Gemini 3.8 Flash (`gemini-3.8-flash`) is now the Gemini text default, the calibration call and the coach eval judge, which ran on 2.5 Flash.
+- Haiku 5.5 (`claude-haiku-5-5`) answers every Gemini-named call on a Bedrock machine, and, unlike Haiku 4.5, is sent adaptive thinking and an effort.
+- Not yet measured: the live evals of each call have not been run on the new models.
 
 ## FD-393 — the open vote's text: sentence one says what unites an item's options (2026-12-03)
 

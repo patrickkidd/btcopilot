@@ -42,7 +42,7 @@ from btcopilot.schema import ClusterSource
 from btcopilot.tests.live.criterion import once, passes
 from btcopilot.tests.test_clusters import ALL_HALE, HALE, HALE_NAMES, HALE_STORED
 
-MODEL = os.environ.get("LIVE_CLUSTER_MODEL", "us.anthropic.claude-opus-5")
+MODEL = os.environ.get("LIVE_CLUSTER_MODEL", "us.anthropic.claude-opus-5-6")
 # The app sends the grouping prompt with no system prompt of its own; Claude
 # Code's own is replaced by one line so nothing about coding reaches the model.
 SYSTEM = "Answer with the JSON the schema asks for and nothing else."

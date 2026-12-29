@@ -24,8 +24,8 @@ from btcopilot.provider import Provider
 from btcopilot.push import keypair
 from btcopilot.tests.test_llmutil import Named
 
-SONNET = "us.anthropic.claude-sonnet-5-5"
-HAIKU = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+SONNET = "us.anthropic.claude-sonnet-5-6"
+HAIKU = "us.anthropic.claude-haiku-5-5"
 
 
 @pytest.fixture
@@ -119,7 +119,7 @@ def test_every_model_the_app_names_has_a_bedrock_profile(bedrock_machine):
     provider.require_bedrock_ids(llmutil.bedrock_models())
     assert llmutil.wire_model(llmutil.resolve_model("sonnet")) == SONNET
     assert CoachModel(model="sonnet").model == SONNET
-    assert CoachModel().model == "us.anthropic.claude-opus-5-5"
+    assert CoachModel().model == "us.anthropic.claude-opus-5-6"
     assert model_for("haiku-4.5").model == (
         "us.anthropic.claude-haiku-4-5-20251001-v1:0"
     )
@@ -195,7 +195,7 @@ def test_on_bedrock_haiku_answers_a_call_that_names_gemini(bedrock_machine):
     assert llmutil.gemini_text_sync("prompt", model="gemini-2.5-flash") == text
     assert llmutil.gemini_calibration_sync("prompt") == "words"
     assert llmutil.response_text_sync("prompt") == text
-    assert llmutil.GEMINI_STAND_IN == "claude-haiku-4-5-20251001"
+    assert llmutil.GEMINI_STAND_IN == "claude-haiku-5-5"
     assert llmutil.wire_model(llmutil.GEMINI_STAND_IN) == HAIKU
     assert asked == [llmutil.GEMINI_STAND_IN] * 3 + [llmutil.RESPONSE_MODEL]
 
@@ -286,7 +286,11 @@ class Claude:
 
 @pytest.mark.parametrize(
     "model, reasons",
-    [(llmutil.GEMINI_STAND_IN, False), (llmutil.RESPONSE_MODEL, True)],
+    [
+        ("claude-haiku-4-5-20251001", False),
+        (llmutil.GEMINI_STAND_IN, True),
+        (llmutil.RESPONSE_MODEL, True),
+    ],
 )
 def test_haiku_is_sent_no_thinking_and_no_effort(bedrock_machine, model, reasons):
     # R-0847
@@ -371,7 +375,7 @@ def test_with_no_flag_the_title_and_summary_call_gemini_flash_lite_unthinking(
         discussion.update_summary(Discussed())
     with pytest.raises(Asked):
         discussion.update_title(Discussed())
-    assert asked == [("gemini-3.1-flash-lite", 0)] * 2
+    assert asked == [("gemini-3.5-flash-lite", 0)] * 2
 
 
 def test_with_no_flag_the_coach_builds_anthropic_with_the_api_key(anthropic_machine):

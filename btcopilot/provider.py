@@ -25,14 +25,18 @@ REGION = "AWS_REGION"
 SIGN_IN = "aws sso login"
 
 # The app's model names, as Anthropic's API takes them, to the Bedrock
-# inference profiles that serve them in us-west-2 (listed 2026-10-01).
+# inference profiles that serve them in us-west-2 (listed 2026-10-01; the
+# Opus 5.6, Sonnet 5.6 and Haiku 5.5 profiles read 2026-12-29).
 BEDROCK_MODELS = {
+    "claude-opus-5-6": "us.anthropic.claude-opus-5-6",
     "claude-opus-5-5": "us.anthropic.claude-opus-5-5",
     "claude-opus-5": "us.anthropic.claude-opus-5",
     "claude-opus-4-8": "us.anthropic.claude-opus-4-8",
     "claude-opus-4-6": "us.anthropic.claude-opus-4-6-v1",
+    "claude-sonnet-5-6": "us.anthropic.claude-sonnet-5-6",
     "claude-sonnet-5-5": "us.anthropic.claude-sonnet-5-5",
     "claude-sonnet-5": "us.anthropic.claude-sonnet-5",
+    "claude-haiku-5-5": "us.anthropic.claude-haiku-5-5",
     "claude-haiku-4-5-20251001": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
 }
 BEDROCK_PREFIXES = ("us.anthropic.", "global.anthropic.", "anthropic.")
