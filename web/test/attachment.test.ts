@@ -538,23 +538,31 @@ describe("a recording on its way to its transcript", () => {
     expect(means.stages).not.toContain(Stage.Failed);
   });
 
-  // R-1022
-  it("still asks who each speaker is when the suggestions fail, with none made", async () => {
+  // R-1035, R-1022
+  it("names every speaker with a stand-in when the suggestions fail or never come, skipping a number a person has", async () => {
     vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
-    vi.stubGlobal("fetch", async () => new Response("broke", { status: 500 }));
     const clip = clipOf(memo());
     clip.utterances = [
       { speaker: "B", text: "Where were you born?" },
       { speaker: "A", text: "Galway." },
       { speaker: "B", text: "When?" },
     ];
-    expect(await voicesOf(clip)).toEqual({
+    const people = [{ id: 4, name: "Person", last_name: "1" }] as Person[];
+    const stand = (name: string) => ({ who: api.SuggestedWho.NewPerson, person_id: null, name, because: null, said_by: null, stand_in: true });
+    const expected = {
       voices: [
-        { label: "B", said: "Where were you born?", suggestion: null },
-        { label: "A", said: "Galway.", suggestion: null },
+        { label: "B", said: "Where were you born?", suggestion: stand("Person 2") },
+        { label: "A", said: "Galway.", suggestion: stand("Person 3") },
       ],
       unnamed: null,
-    });
+    };
+    vi.stubGlobal("fetch", async () => new Response("broke", { status: 500 }));
+    expect(await voicesOf(clip, people)).toEqual(expected);
+    vi.stubGlobal("fetch", async () => Promise.reject(new DOMException("The operation was aborted.", "AbortError")));
+    expect(await voicesOf(clip, people)).toEqual(expected);
+    const draft = drafted(memo(), expected.voices);
+    expect(draft.chosen.get("B")).toEqual({ who: Who.New, name: "Person 2", last: "", stand: true });
+    expect([...draft.suggested]).toEqual(["B", "A"]);
     vi.unstubAllGlobals();
   });
 });

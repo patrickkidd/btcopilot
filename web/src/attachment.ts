@@ -4,7 +4,7 @@ import { closeX, esc } from "./dom";
 import { dragScroll } from "./drag";
 import { type About, KeptRecording } from "./keptrecording";
 import { Recorder, rebuilt } from "./recorder";
-import { bare, type Draft, drafted, respoken, type Saved, spokenDraft, stands } from "./recording";
+import { bare, type Draft, drafted, fullName, respoken, type Saved, spokenDraft, stands } from "./recording";
 import { Sheet } from "./sheet";
 import { sidesOf, threadSheet } from "./spoken";
 import { Part, store } from "./store";
@@ -315,22 +315,38 @@ export async function transcript(clip: Clip, means: Means): Promise<api.Transcri
 }
 
 /** Each speaker with the first thing they said and no one suggested. */
-export const unsuggested = (utterances: Utterance[]): api.Suggested[] =>
-  utterances
+/** Every speaker under a stand-in, "Person 1", "Person 2" in the order they
+ * first talk, skipping a number a person of the diagram already goes by: as
+ * the server's stand-ins are, for when its suggestions fail or never come. */
+export function standIns(utterances: Utterance[], people: Person[]): api.Suggested[] {
+  const taken = new Set(people.map(fullName));
+  let n = 0;
+  const next = () => {
+    do n++;
+    while (taken.has(`Person ${n}`));
+    return `Person ${n}`;
+  };
+  return utterances
     .filter((one, i) => utterances.findIndex((other) => other.speaker === one.speaker) === i)
-    .map((one) => ({ label: one.speaker, said: one.text, suggestion: null }));
+    .map((one) => ({
+      label: one.speaker,
+      said: one.text,
+      suggestion: { who: api.SuggestedWho.NewPerson, person_id: null, name: next(), because: null, said_by: null, stand_in: true },
+    }));
+}
 
 /** Who each speaker seems to be, and who in the diagram has no name; when
- * that fails, no one is suggested, the people without a name are told by the
- * names the page holds, and the person still says who is who (R-1022). */
-export async function voicesOf(clip: Clip): Promise<{ voices: api.Suggested[]; unnamed: number[] | null }> {
+ * that fails or does not answer in time, every speaker is a stand-in, the
+ * people without a name are told by the names the page holds, and the person
+ * still says who is who (R-1022, R-1035). */
+export async function voicesOf(clip: Clip, people: Person[]): Promise<{ voices: api.Suggested[]; unnamed: number[] | null }> {
   try {
     const answer = await api.recordingVoices(clip.diagram, clip.utterances);
     return { voices: answer.voices, unnamed: answer.unnamed_person_ids };
   } catch (error) {
     if (!(error instanceof api.Failed)) throw error;
     console.warn(error.message);
-    return { voices: unsuggested(clip.utterances), unnamed: null };
+    return { voices: standIns(clip.utterances, people), unnamed: null };
   }
 }
 
@@ -350,7 +366,7 @@ export async function heard(
   clip.utterances = answer.utterances ?? [];
   // the ring turns on until the speakers are known
   if (clip.utterances.length && !clip.voices.length) {
-    const { voices, unnamed } = await voicesOf(clip);
+    const { voices, unnamed } = await voicesOf(clip, people);
     clip.voices = voices;
     // the suggestions, the stand-ins among them, are drafted now so a reload keeps them
     clip.draft ??= drafted(clip.file, voices, unnamed);
