@@ -39,9 +39,10 @@ const PLACEHOLDER = "User";
 export const fullName = (person: { name: string; last_name: string | null }) =>
   [person.name, person.last_name].filter(Boolean).join(" ");
 
-/** The diagram's own person, still under the server's placeholder name. */
+/** The diagram's own person with no name of their own yet: the server's
+ * placeholder, or none at all. */
 export const unnamed = (person: Person, own: number | null) =>
-  person.id === own && person.name === PLACEHOLDER && !person.last_name;
+  person.id === own && (!person.name?.trim() || person.name === PLACEHOLDER) && !person.last_name;
 
 const named = (person: Person, own: number | null) => (unnamed(person, own) ? "You" : fullName(person));
 

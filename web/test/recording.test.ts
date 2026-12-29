@@ -14,6 +14,7 @@ import {
   standing,
   stands,
   suggestable,
+  unnamed,
   untick,
   Who,
   type Choice,
@@ -273,4 +274,15 @@ it("puts a drawer over the chat above the folded timeline, which stands on a lay
   expect(drawers).toBeGreaterThan(layer(".folded > .pic"));
   expect(drawers).toBeGreaterThan(layer(".pic.sliding"));
   expect(drawers).toBeGreaterThan(layer(".view .card"));
+});
+
+// R-1008
+it("calls the diagram's own person You, and asks their name, while they have no name at all as well as under the placeholder", () => {
+  const own = { id: 1, name: "", last_name: null } as Person;
+  expect(unnamed(own, 1)).toBe(true);
+  expect(shown({ who: Who.Person, id: 1 }, [own], 1)).toBe("You");
+  expect(pickList(pair[0], undefined, [own, ruth], 1)).toContain(">You</span>");
+  expect(unnamed({ ...own, name: "  " }, 1)).toBe(true);
+  expect(unnamed({ ...own, last_name: "Chen" }, 1)).toBe(false);
+  expect(unnamed(own, 2)).toBe(false);
 });
