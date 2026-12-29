@@ -14,6 +14,9 @@ import {
   standing,
   stands,
   suggestable,
+  nameless,
+  nameFirst,
+  formTitle,
   unnamed,
   untick,
   Who,
@@ -56,7 +59,7 @@ it("calls the diagram's own person You while the server's placeholder name stand
   const own = { id: 1, name: "User", last_name: null } as Person;
   expect(shown({ who: Who.Person, id: 1 }, [own], 1)).toBe("You");
   expect(shown({ who: Who.Person, id: 1 }, [{ ...own, name: "Maya", last_name: "Chen" }], 1)).toBe("Maya Chen");
-  expect(shown({ who: Who.Person, id: 1 }, [own], 2)).toBe("User");
+  expect(shown({ who: Who.Person, id: 1 }, [own], 2)).toBe("Someone");
 });
 
 // R-1008
@@ -285,4 +288,35 @@ it("calls the diagram's own person You, and asks their name, while they have no 
   expect(unnamed({ ...own, name: "  " }, 1)).toBe(true);
   expect(unnamed({ ...own, last_name: "Chen" }, 1)).toBe(false);
   expect(unnamed(own, 2)).toBe(false);
+});
+
+// R-1008
+it("asks a name for every nameless person chosen for a speaker before the save, once each in the speakers' order", () => {
+  const blank = { id: 7, name: "", last_name: null } as Person;
+  const placeholder = { id: 8, name: "User", last_name: null } as Person;
+  const own = { id: 1, name: " ", last_name: null } as Person;
+  expect([blank, placeholder, own].map(nameless)).toEqual([true, true, true]);
+  expect(nameless(ruth)).toBe(false);
+  expect(nameless({ ...blank, last_name: "Min" })).toBe(false);
+  expect(shown({ who: Who.Person, id: 7 }, [blank], 1)).toBe("Someone");
+  expect(shown({ who: Who.Person, id: 1 }, [own], 1)).toBe("You");
+  expect(pickList(pair[0], undefined, [blank, ruth], 1)).toContain(">Someone</span>");
+  const people = [ruth, blank, placeholder, own];
+  const chosen = new Map<string, Choice>([
+    ["C", { who: Who.Person, id: 1 }],
+    ["A", { who: Who.Person, id: 5 }],
+    ["B", { who: Who.Person, id: 7 }],
+    ["D", { who: Who.Clinician, name: "" }],
+  ]);
+  expect(nameFirst(["A", "B", "C", "D"], chosen, people)).toEqual({ label: "B", id: 7 });
+  chosen.set("B", { who: Who.Person, id: 5 });
+  expect(nameFirst(["A", "B", "C", "D"], chosen, people)).toEqual({ label: "C", id: 1 });
+  chosen.set("C", { who: Who.Person, id: 5 });
+  expect(nameFirst(["A", "B", "C", "D"], chosen, people)).toBeNull();
+  expect(formTitle(1, 1)).toBe("Your name");
+  expect(formTitle(7, 1)).toBe("This person's name");
+  expect(formTitle(null, 1)).toBe("New person");
+  const kept = { voices: { A: { person_id: 5 }, B: { person_id: 7 } }, title: "Intake", date: "2026-12-29" };
+  expect(stands(kept, people)).toBe(false);
+  expect(stands(kept, [ruth, { ...blank, name: "Ada" }])).toBe(true);
 });

@@ -39,12 +39,30 @@ const PLACEHOLDER = "User";
 export const fullName = (person: { name: string; last_name: string | null }) =>
   [person.name, person.last_name].filter(Boolean).join(" ");
 
-/** The diagram's own person with no name of their own yet: the server's
- * placeholder, or none at all. */
-export const unnamed = (person: Person, own: number | null) =>
-  person.id === own && (!person.name?.trim() || person.name === PLACEHOLDER) && !person.last_name;
+/** A person with no name of their own yet: none at all, or the server's
+ * placeholder, and no last name. */
+export const nameless = (person: Person) =>
+  (!person.name?.trim() || person.name === PLACEHOLDER) && !person.last_name;
 
-const named = (person: Person, own: number | null) => (unnamed(person, own) ? "You" : fullName(person));
+/** The diagram's own person, still nameless. */
+export const unnamed = (person: Person, own: number | null) => person.id === own && nameless(person);
+
+const named = (person: Person, own: number | null) =>
+  unnamed(person, own) ? "You" : nameless(person) ? "Someone" : fullName(person);
+
+/** The first speaker, in the speakers' order, whose chosen person is nameless:
+ * they are given a name before the save goes through. */
+export function nameFirst(labels: string[], chosen: Map<string, Choice>, people: Person[]): { label: string; id: number } | null {
+  for (const label of labels) {
+    const choice = chosen.get(label);
+    if (choice?.who === Who.Person && nameless(people.find((one) => one.id === choice.id)!)) return { label, id: choice.id };
+  }
+  return null;
+}
+
+/** The name form's heading: a new person, the diagram's own, or another nameless person. */
+export const formTitle = (id: number | null, own: number | null): string =>
+  id === null ? "New person" : id === own ? "Your name" : "This person's name";
 
 export const guessed = (suggestion: api.Suggestion): Choice =>
   suggestion.person_id === null ? { who: Who.Clinician, name: "" } : { who: Who.Person, id: suggestion.person_id };
@@ -157,9 +175,13 @@ export const suggestable = (voices: api.Suggested[], people: Person[]): api.Sugg
     return id === null || among(people, id) ? voice : { ...voice, suggestion: null };
   });
 
-/** Whether everyone saved for a recording is still in the diagram. */
+/** Whether everyone saved for a recording is still in the diagram, each with a name. */
 export const stands = (saved: Saved, people: Person[]): boolean =>
-  Object.values(saved.voices).every((one) => !("person_id" in one) || among(people, one.person_id));
+  Object.values(saved.voices).every((one) => {
+    if (!("person_id" in one)) return true;
+    const person = people.find((other) => other.id === one.person_id);
+    return !!person && !nameless(person);
+  });
 
 const year = (person: Person) => person.birth?.slice(0, 4) ?? "";
 
@@ -382,7 +404,7 @@ export class Recording {
     }
     const you = this.yours();
     if (you) {
-      // the diagram's own person is a speaker with no name yet: their name first, then the save
+      // a speaker is a person with no name yet: their name first, then the save
       this.picking = you.label;
       this.resume = true;
       return this.form(you.id);
@@ -436,7 +458,7 @@ export class Recording {
       return this.redraw(label);
     }
     if (choice) this.unticked.set(label, { choice, suggested: this.draft.suggested.has(label) });
-    const carried = choice && !(choice.who === Who.Person && unnamed(this.people().find((one) => one.id === choice.id)!, this.own()));
+    const carried = choice && !(choice.who === Who.Person && nameless(this.people().find((one) => one.id === choice.id)!));
     this.draft.chosen.set(label, { who: Who.Clinician, name: carried ? shown(choice, this.people()) : "" });
     this.settled(label);
     this.reveal(this.body.querySelector<HTMLElement>(`[data-clin="${CSS.escape(label)}"]`)!);
@@ -522,13 +544,13 @@ export class Recording {
   }
 
   /** The name form, holding what was typed in the search when it found
-   * nobody: its first word the first name, the rest the last. Or, for the
-   * diagram's own person with no name yet, their name, empty. */
+   * nobody: its first word the first name, the rest the last. Or, for a
+   * nameless person in the diagram, their name, empty. */
   private form(own: number | null = null): void {
     this.naming = own;
     const [first = "", ...rest] = own === null ? this.unmatched().split(/\s+/) : [];
     this.list.show(
-      `${closeX()}<div class="cf-t">${own === null ? "New person" : "Your name"}</div>` +
+      `${closeX()}<div class="cf-t">${formTitle(own, this.own())}</div>` +
         field("name", "First name", first) +
         field("last", "Last name", rest.join(" ")) +
         `<div class="cf-btns"><button class="cf-go" type="button" data-act="${own === null ? Act.Add : Act.Own}">` +
@@ -558,7 +580,7 @@ export class Recording {
     const label = this.picking;
     if (picked.dataset.person) {
       const id = Number(picked.dataset.person);
-      if (unnamed(this.people().find((one) => one.id === id)!, this.own())) return this.form(id);
+      if (nameless(this.people().find((one) => one.id === id)!)) return this.form(id);
       return this.set(label, { who: Who.Person, id });
     }
     const act = picked.dataset.act as Act;
@@ -572,7 +594,7 @@ export class Recording {
     this.set(label, { who: Who.New, name: this.typed("name"), last: this.typed("last") });
   }
 
-  /** The diagram's own person takes the name typed; nobody is added. */
+  /** The nameless person takes the name typed; nobody is added. */
   private async rename(label: string): Promise<void> {
     const id = this.naming!;
     await api.savePerson(id, { name: this.typed("name"), last_name: this.typed("last") || null }, store.id()!);
@@ -584,13 +606,8 @@ export class Recording {
     }
   }
 
-  /** A speaker who is the diagram's own person, still with no name. */
   private yours(): { label: string; id: number } | null {
-    const people = this.people();
-    for (const [label, choice] of this.draft.chosen)
-      if (choice.who === Who.Person && unnamed(people.find((one) => one.id === choice.id)!, this.own()))
-        return { label, id: choice.id };
-    return null;
+    return nameFirst(this.voices.map((one) => one.label), this.draft.chosen, this.people());
   }
 
   private set(label: string, choice: Choice): void {
