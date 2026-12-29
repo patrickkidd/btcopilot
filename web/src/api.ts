@@ -162,7 +162,14 @@ async function send<T>(
   patience = PATIENCE_MS,
   signal?: AbortSignal,
 ): Promise<T> {
-  const waited = AbortSignal.timeout(patience);
+  // Held by its timer until the answer is read. A signal nothing holds, as
+  // AbortSignal.any() makes, is discarded by WebKit within seconds, and the
+  // request it was given to then never ends (R-1022).
+  const gate = new AbortController();
+  const stop = () => gate.abort();
+  const limit = setTimeout(stop, patience);
+  signal?.addEventListener("abort", stop);
+  if (signal?.aborted) stop();
   try {
     const response = await fetch(url, {
       method,
@@ -173,7 +180,7 @@ async function send<T>(
         "X-CSRFToken": csrf(),
       },
       body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
-      signal: signal ? AbortSignal.any([signal, waited]) : waited,
+      signal: gate.signal,
     });
     keepToken(response);
     if (!response.ok)
@@ -192,6 +199,9 @@ async function send<T>(
     if (error instanceof Failed) throw error;
     if (!(error instanceof TypeError || error instanceof DOMException)) throw error;
     throw new Failed(0, `${method} ${url}`, error.message);
+  } finally {
+    clearTimeout(limit);
+    signal?.removeEventListener("abort", stop);
   }
 }
 

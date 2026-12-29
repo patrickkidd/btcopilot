@@ -4,6 +4,7 @@ import * as api from "../src/api";
 import { said } from "../src/api";
 import { Kind, ROW, UNNAMED, Wait } from "../src/attachedrow";
 import {
+  ask,
   Attachment,
   type Clip,
   clipOf,
@@ -292,6 +293,7 @@ describe("a recording on its way to its transcript", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -390,6 +392,31 @@ describe("a recording on its way to its transcript", () => {
     expect(again.uploads).toHaveLength(1);
     expect(again.uploads[0]).not.toBe(first);
     expect(again.asks).toEqual(["t2"]);
+  });
+
+  // R-1022
+  it("asks anew at once when the page is shown or the connection returns, though the browser never ends the request before", async () => {
+    const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    const window = new EventTarget();
+    vi.stubGlobal("document", page);
+    vi.stubGlobal("window", window);
+    vi.stubGlobal("navigator", { onLine: true });
+    const hung = new Promise<never>(() => {});
+    const asked = vi.spyOn(api, "transcription").mockReturnValueOnce(hung).mockReturnValueOnce(hung);
+    asked.mockResolvedValue(done());
+    const clip = clipOf(memo(), about({ transcript: "t1" }));
+    const means = Object.assign(new Stand(clip, [done]), { ask });
+    const told = transcript(clip, means);
+    page.visibilityState = "hidden";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1));
+    page.visibilityState = "visible";
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
+    window.dispatchEvent(new Event("online"));
+    expect(await told).toEqual(done());
+    expect(asked.mock.calls.map(([, , over]) => over!.aborted)).toEqual([true, true, true]);
+    expect(means.waits).toEqual([]);
   });
 
   // R-1022

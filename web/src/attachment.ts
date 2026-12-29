@@ -390,12 +390,15 @@ export async function ready(): Promise<void> {
 }
 
 /** Asks how far the transcript has got; a phone back from being locked may
- * hold a request that will never be answered, so coming back drops it. */
+ * hold a request that will never be answered, so coming back drops it, without
+ * waiting for the browser to end it. */
 export async function ask(clip: Clip): Promise<api.Transcription> {
   const over = new AbortController();
-  onReturn(() => over.abort(), over.signal);
   try {
-    return await api.transcription(clip.diagram, clip.id, over.signal);
+    return await new Promise((done, failed) => {
+      onReturn(() => failed(new api.Dropped(`transcript ${clip.id}`)), over.signal);
+      api.transcription(clip.diagram, clip.id, over.signal).then(done, failed);
+    });
   } finally {
     over.abort();
   }
