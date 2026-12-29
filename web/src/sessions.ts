@@ -1,6 +1,7 @@
 import * as api from "./api";
 import { Feature, tap } from "./track";
 import { $, closeX, el, esc, flash, isAdmin } from "./dom";
+import { BarDrag, DragKind, Dragged } from "./bardrag";
 import { dragScroll } from "./drag";
 import { toast } from "./toast";
 import { periodLabel, rowDate } from "./when";
@@ -19,10 +20,6 @@ import { Swipe } from "./swipe";
 
 const TITLE_CAP = 120;
 const DAY_HEADINGS = new Set(["Today", "Yesterday"]);
-/** Drag up from the input bar this far to open; drag the grabber down this far
- * to close. */
-const OPEN_DRAG = 40;
-const CLOSE_DRAG = 90;
 const PRESS_MS = 500;
 /** A finger drifts this far on a press before it counts as a scroll. */
 const PRESS_SLOP_PX = 10;
@@ -75,7 +72,18 @@ export class Sessions {
    * the newest line that does, which stands under its title. */
   private lines = new Map<number, string>();
   private open = false;
-  private drag: { kind: "open" | "close"; y0: number; dy: number } | null = null;
+  private drag = new BarDrag(
+    (kind, dy) => {
+      if (kind === DragKind.Close) this.sheet.style.transform = `translateY(${Math.max(0, dy)}px)`;
+    },
+    (kind, outcome) => {
+      if (outcome === Dragged.Opens) return void this.raise(false);
+      if (kind === DragKind.Open) return;
+      this.sheet.style.transition = "";
+      if (outcome === Dragged.Closes) this.lower();
+      else this.sheet.style.transform = "";
+    },
+  );
   /** Only Patrick sees the family's conversations listed. */
   private admin = isAdmin();
   /** Whether the sheet holds anything for this reader, and so has a door. */
@@ -243,41 +251,20 @@ export class Sessions {
   }
 
   private drags(): void {
-    const at = (e: PointerEvent) =>
-      e.clientY - this.overlay.getBoundingClientRect().top;
     const handle = this.sheet.querySelector<HTMLElement>(".fs-handle")!;
     this.inbar.addEventListener(
       "pointerdown",
       (e) => {
         if (this.open || !this.door) return;
-        this.drag = { kind: "open", y0: at(e as PointerEvent), dy: 0 };
+        this.drag.press(DragKind.Open, e.target as Element, e.clientY);
       },
       true,
     );
     handle.addEventListener("pointerdown", (e) => {
-      this.drag = { kind: "close", y0: at(e as PointerEvent), dy: 0 };
+      this.drag.press(DragKind.Close, e.target as Element, e.clientY);
       this.sheet.style.transition = "none";
     });
-    this.overlay.addEventListener("pointermove", (e) => {
-      if (!this.drag) return;
-      this.drag.dy = at(e as PointerEvent) - this.drag.y0;
-      if (this.drag.kind === "close")
-        this.sheet.style.transform = `translateY(${Math.max(0, this.drag.dy)}px)`;
-    });
-    const settle = () => {
-      const drag = this.drag;
-      this.drag = null;
-      if (!drag) return;
-      if (drag.kind === "open") {
-        if (drag.dy <= -OPEN_DRAG) void this.raise(false);
-        return;
-      }
-      this.sheet.style.transition = "";
-      if (drag.dy >= CLOSE_DRAG) this.lower();
-      else this.sheet.style.transform = "";
-    };
-    this.overlay.addEventListener("pointerup", settle);
-    this.overlay.addEventListener("pointercancel", settle);
+    this.drag.listen(document);
   }
 
   /** Whether the drawer is up. */
@@ -329,7 +316,7 @@ export class Sessions {
     this.open = false;
     this.handlers.onMoved();
     this.swipe.close();
-    this.drag = null;
+    this.drag.drop();
     this.sheet.style.transition = "";
     this.sheet.style.transform = "";
     this.scrim.classList.remove("in");
