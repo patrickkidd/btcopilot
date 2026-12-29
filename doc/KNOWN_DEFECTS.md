@@ -68,3 +68,9 @@ Cause unknown, predates FD-381, no fix attempted.
 | — | At the meeting, on a phone, the one-line row of a decided or agreed item still runs past the screen when a person's name is about 40 characters with no space. | not fixed: every style that wraps it also moves rows with ordinary names |
 | R-0342 | At the meeting the admin read as "you" where their vote counts and as initials where they wrote an entry and have no counted vote: the votes and the entries were named by two different rules. | Fixed on the branch FD-393, not yet on production: initials everywhere. |
 | R-0986 | At the meeting, keeping one coder's three pair-bonds (item 40 of the first cut) is refused with "Those two already had a pair-bond." The coder wrote three different partners; the ballot holds those three people in one item, and the ground truth diagram gives every link to that item the one number of its first entry, so the three bonds become the same couple. | a decision from Patrick: whether people paired in one item stay one person in the ground truth diagram |
+
+## Found 2026-12-29 by the independent check of FD-395
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| — | In phone Chrome a drag up from the message bar does not open the sessions drawer: the browser takes the vertical pan (the page's root rule hands vertical pans to the browser) and cancels the drag. The gesture is ruled in doc/UI_SPEC.md ("Sheet open / close gestures"). It works in phone Safari since FD-395 and never worked on any phone before; the button on the bar opens the drawer in every browser. | a fix; not fixed in FD-395 |
