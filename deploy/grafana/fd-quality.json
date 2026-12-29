@@ -299,6 +299,17 @@
           "rawQuery": true,
           "rawSql": "select $__timeGroupAlias(o.created_at,'1d'), 'Recording not transcribed' as metric, count(*) as value from observations o join diagrams d on d.id = o.diagram_id join users u on u.id = d.user_id where not d.scratch and d.deleted_at is null and u.username not like 'claude-test%' and $__timeFilter(o.created_at) and o.kind::text = 'import' and o.detail->>'outcome' = 'not transcribed' group by 1, 2 order by 1",
           "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "ffz1wy7unkdfke"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "select $__timeGroupAlias(o.created_at,'1d'), 'Transcription model changed' as metric, count(*) as value from observations o join diagrams d on d.id = o.diagram_id join users u on u.id = d.user_id where not d.scratch and d.deleted_at is null and u.username not like 'claude-test%' and $__timeFilter(o.created_at) and o.kind::text = 'import' and o.detail->>'reason' like 'transcribed by %, asked for %' group by 1, 2 order by 1",
+          "refId": "C"
         }
       ],
       "id": 11

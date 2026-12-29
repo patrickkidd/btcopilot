@@ -1,11 +1,11 @@
 /** A recording kept in the device's own storage as it is made, so a reload,
- * a crash or the phone discarding the page never loses it (R-1012). One is
+ * a crash or the phone discarding the page never loses it (R-1012); a picked
+ * file is kept the same way from the moment it is picked (R-1022). One is
  * kept at a time. Its pieces of sound are stored under their order, and what
- * rebuilds it under ABOUT; it goes once the message it is in is sent or the
- * person discards or removes it. A picked file has no pieces here: only its
- * transcript's id, title and date are kept, once the server has its upload.
- * Who each speaker seems to be and what the person has said of them stay with
- * it too (R-1022), and signing out clears it all. */
+ * rebuilds it under ABOUT; it goes once the message it is in is sent, the
+ * person discards or removes it, or another takes its place. Who each speaker
+ * seems to be and what the person has said of them stay with it too, and
+ * signing out clears it all. */
 
 import type { Suggested } from "./api";
 import type { Draft, Saved } from "./recording";
@@ -23,6 +23,9 @@ export interface About {
   name: string;
   /** A picked file's own name. */
   title?: string;
+  /** A picked file's size: a page reloaded before all of it was stored left
+   * only part of it. */
+  size?: number;
   /** The id its upload goes under, from the moment it is in the message box;
    * none while it is still being made. */
   upload?: string;
@@ -40,14 +43,14 @@ export interface About {
 
 export interface Found {
   about: About;
-  pieces: ArrayBuffer[];
+  pieces: Blob[];
 }
 
 /** The small part of a storage the kept recording needs. */
 export interface Shelf {
   put(key: IDBValidKey, value: unknown): Promise<void>;
   /** Everything stored, ordered by key. */
-  entries(): Promise<[IDBValidKey, unknown][]>;
+  entries(): AsyncIterable<[IDBValidKey, unknown]>;
   clear(): Promise<void>;
 }
 
@@ -55,15 +58,17 @@ const ABOUT = "about";
 const DATABASE = "recording";
 const SHELF = "kept";
 
+/** How much of a picked file is stored at once, and how many pieces are read
+ * back at once: a phone need never hold all of a large file in memory. */
+const PIECE_BYTES = 4_000_000;
+const READ_AT_ONCE = 16;
+
 const done = (request: IDBRequest | IDBTransaction) =>
   new Promise<void>((resolve, reject) => {
-    const ok = () => resolve();
-    const failed = () => reject(request.error);
-    if (request instanceof IDBTransaction) {
-      request.addEventListener("complete", ok);
-      request.addEventListener("abort", failed);
-    } else request.addEventListener("success", ok);
-    request.addEventListener("error", failed);
+    // a transaction that failed says why only once it has aborted
+    const [ok, failed] = request instanceof IDBTransaction ? ["complete", "abort"] : ["success", "error"];
+    request.addEventListener(ok, () => resolve());
+    request.addEventListener(failed, () => reject(request.error));
   });
 
 /** The device's IndexedDB. Private browsing or no storage at all refuses it
@@ -82,12 +87,17 @@ export async function deviceShelf(): Promise<Shelf> {
   return {
     put: (key, value) => write((shelf) => shelf.put(value, key)),
     clear: () => write((shelf) => shelf.clear()),
-    entries: async () => {
-      const shelf = db.transaction(SHELF).objectStore(SHELF);
-      const keys = shelf.getAllKeys();
-      const values = shelf.getAll();
-      await done(values);
-      return keys.result.map((key, i) => [key, values.result[i]]);
+    entries: async function* () {
+      let after: IDBKeyRange | undefined;
+      while (true) {
+        const shelf = db.transaction(SHELF).objectStore(SHELF);
+        const keys = shelf.getAllKeys(after, READ_AT_ONCE);
+        const values = shelf.getAll(after, READ_AT_ONCE);
+        await done(values);
+        for (const [i, key] of keys.result.entries()) yield [key, values.result[i]];
+        if (keys.result.length < READ_AT_ONCE) return;
+        after = IDBKeyRange.lowerBound(keys.result.at(-1)!, true);
+      }
     },
   };
 }
@@ -99,59 +109,77 @@ export class KeptRecording {
   /** What is kept; undefined until the device has been asked. */
   private about: About | null | undefined;
   private count = 0;
+  /** Counts the recordings kept and let go: what was still to be stored of an
+   * earlier one no longer is. */
+  private era = 0;
   /** The device would not store it; the recording goes on in memory only. */
   private failed = false;
 
   constructor(private readonly open: () => Promise<Shelf> = deviceShelf) {}
 
-  private then(step: (shelf: Shelf) => Promise<void>): void {
+  /** `anyway`: tried even after the device would not store the sound. */
+  private then(step: (shelf: Shelf) => Promise<void>, anyway = false): void {
+    const era = this.era;
     this.queue = this.queue
       .then(async () => {
-        if (this.failed) return;
+        if (era !== this.era || (this.failed && !anyway)) return;
         this.shelf ??= this.open();
         await step(await this.shelf);
+        this.failed = false;
       })
       .catch((refused) => {
         if (!(refused instanceof DOMException)) throw refused;
+        if (!this.failed) console.warn(`The recording is kept in memory only, not on this device: ${refused.message}`);
         this.failed = true;
         this.shelf = null;
-        console.warn(`The recording is kept in memory only, not on this device: ${refused.message}`);
       });
   }
 
-  /** A new recording, in place of any kept before it. */
-  begin(about: About): void {
+  /** A new recording, in place of any kept before it; `file` is a picked
+   * one's sound, which is all there from the start. */
+  begin(about: About, file: File | null = null): void {
+    this.era += 1;
     this.queue = this.queue.then(() => {
       this.failed = false;
     });
-    this.about = about;
+    this.about = file ? { ...about, size: file.size } : about;
     this.count = 0;
-    this.then(async (shelf) => {
-      await shelf.clear();
-      await shelf.put(ABOUT, about);
-    });
+    this.then((shelf) => shelf.clear());
+    this.mark({});
+    for (let at = 0; at < (file?.size ?? 0); at += PIECE_BYTES) this.store(file!.slice(at, at + PIECE_BYTES));
   }
 
   /** A piece of sound, with the running time once it came in. */
   add(piece: Blob, seconds: number, missed: number, kind: string): void {
-    const about = (this.about = { ...this.about!, seconds, missed, kind });
+    this.store(piece);
+    this.mark({ seconds, missed, kind });
+  }
+
+  private store(piece: Blob): void {
     const at = this.count++;
-    this.then(async (shelf) => {
-      await shelf.put(at, await piece.arrayBuffer());
-      await shelf.put(ABOUT, about);
-    });
+    this.then(async (shelf) => shelf.put(at, await piece.arrayBuffer()));
   }
 
   /** What became of the recording kept: its upload, its transcript, its
-   * message going. */
+   * message going. A transcript is enough to carry on with, so it is kept
+   * even when the device would not store the sound. */
   mark(more: Partial<About>): void {
     const about = (this.about = { ...this.about!, ...more });
-    this.then((shelf) => shelf.put(ABOUT, about));
+    this.then(async (shelf) => {
+      if (this.failed) await shelf.clear();
+      await shelf.put(ABOUT, about);
+    }, !!about.transcript);
   }
 
-  /** Whether the recording kept is the one that goes under this upload. */
+  /** Whether the last recording to be kept is the one that goes under this
+   * upload, whatever the device made of it. */
+  last(upload: string): boolean {
+    return this.about?.upload === upload;
+  }
+
+  /** Whether the device holds the recording that goes under this upload. */
   holds(upload: string): boolean {
-    return !this.failed && this.about?.upload === upload;
+    return !this.failed && this.last(upload);
   }
 
   /** What is kept, as far as this page has asked the device. */
@@ -168,8 +196,9 @@ export class KeptRecording {
   /** Once its message is sent, or the person discarded or removed it, or
    * signed out. */
   forget(): void {
+    this.era += 1;
     this.about = null;
-    this.then((shelf) => shelf.clear());
+    this.then((shelf) => shelf.clear(), true);
   }
 
   /** Every write asked so far has landed or failed. */
@@ -177,18 +206,23 @@ export class KeptRecording {
     return this.queue;
   }
 
-  /** The recording kept, if it holds any sound or has its transcript. */
+  /** The recording kept, if it holds any sound or has its transcript. Part of
+   * a picked file is no sound: the whole of it was never stored. */
   async find(): Promise<Found | null> {
-    let about = null as About | null;
-    const pieces: ArrayBuffer[] = [];
+    let found = null as Found | null;
     this.then(async (shelf) => {
-      for (const [key, value] of await shelf.entries())
+      let about = null as About | null;
+      let pieces: Blob[] = [];
+      for await (const [key, value] of shelf.entries())
         if (key === ABOUT) about = value as About;
-        else pieces.push(value as ArrayBuffer);
+        else pieces.push(new Blob([value as ArrayBuffer]));
+      if (!about) return;
+      if (pieces.reduce((all, one) => all + one.size, 0) < (about.size ?? 0)) pieces = [];
+      if (pieces.length || about.transcript) found = { about, pieces };
+      else await shelf.clear();
     });
     await this.queue;
-    if (!about || !(pieces.length || about.transcript)) return null;
-    if (this.about === undefined) this.about = about;
-    return { about, pieces };
+    if (found && this.about === undefined) this.about = found.about;
+    return found;
   }
 }

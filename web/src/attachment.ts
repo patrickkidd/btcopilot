@@ -99,11 +99,9 @@ export enum Stage {
 /** A recording in the box, from the upload to its speakers named. */
 export interface Clip {
   file: File;
-  /** Whether `file` holds the sound: a picked file's is gone once the page
-   * reloads, and only its name and date come back. */
+  /** Whether `file` holds the sound: when the device would not store it, only
+   * its name and date come back once the page reloads. */
   whole: boolean;
-  /** Recorded in the app, so the device's copy is the only other one. */
-  recorded: boolean;
   /** The id its upload goes under, the same one each time it is sent again. */
   upload: string;
   /** Its message was sent before the page reloaded, and no answer had come. */
@@ -132,8 +130,7 @@ const UNSAID = { voices: undefined, draft: undefined, saved: undefined };
 /** `about` is what the device kept of it, when the page has reloaded since. */
 export const clipOf = (file: File, about: About | null = null): Clip => ({
   file,
-  whole: about?.title === undefined,
-  recorded: !!about && about.title === undefined,
+  whole: file.size > 0,
   upload: about?.upload ?? api.turnId(),
   going: !!about?.going,
   stage: Stage.Uploading,
@@ -208,7 +205,7 @@ export interface Means {
   draw(): void;
   upload(clip: Clip): Promise<string>;
   /** The server took the upload, and `clip.id` is the transcript it started. */
-  accepted(clip: Clip): Promise<void>;
+  accepted(clip: Clip): void;
   ask(clip: Clip): Promise<api.Transcription>;
   /** AssemblyAI refused the file or no longer has its transcript. */
   dead(clip: Clip): void;
@@ -245,7 +242,7 @@ export async function transcript(clip: Clip, means: Means): Promise<api.Transcri
         clip.sent = 0;
         show(Stage.Uploading);
         clip.id = await means.upload(clip);
-        await means.accepted(clip);
+        means.accepted(clip);
         patience.answered();
         continue;
       }
@@ -440,7 +437,7 @@ export class Attachment {
   private sheet: Sheet;
   private menu: Sheet;
   private recorder: Recorder;
-  /** The recording kept on the device (R-1012). */
+  /** The recording kept on the device (R-1012), picked or made in the app. */
   private kept = new KeptRecording();
   /** The recording in the message on its way to the server. */
   private going: Clip | null = null;
@@ -525,33 +522,61 @@ export class Attachment {
   }
 
   pick(file: File): void {
-    if (isAudio(file)) return this.put(clipOf(file));
-    this.displace();
+    if (isAudio(file)) return void this.choose(file);
+    this.clear(true);
     this.picked.pick(file);
     this.slot.innerHTML = `<span class="chip file">${esc(file.name)}</span>${closeX()}`;
     this.slot.hidden = false;
   }
 
+  /** A picked recording, kept on the device from now on as one made in the app
+   * is (R-1022). */
+  private async choose(file: File): Promise<void> {
+    if (!(await this.free())) return;
+    this.supplant();
+    const clip = clipOf(file);
+    this.kept.begin(
+      {
+        kind: file.type,
+        started: file.lastModified,
+        seconds: 0,
+        missed: 0,
+        ...this.place(),
+        title: file.name,
+        upload: clip.upload,
+      },
+      file,
+    );
+    this.put(clip);
+  }
+
   /** A recording into the box, on its way to its transcript. */
   private put(clip: Clip): void {
-    this.displace();
+    this.clear(true);
     clip.diagram = store.id();
     this.clip = clip;
     this.slot.hidden = false;
     void this.transcribe(clip);
   }
 
-  /** What the box held makes way for another: a picked file is gone, and one
-   * recorded in the app stays on the device, which has the only copy. */
-  private displace(): void {
-    this.clear(!this.clip?.recorded);
+  /** Whether another recording may take the device's one place. One made in the
+   * app and left in another diagram's box is offered first: the device has the
+   * only copy of it. */
+  private async free(): Promise<boolean> {
+    return !(await this.restore(true)) && !this.offering && !this.recorder.busy();
+  }
+
+  /** The recording in the box, and the one on the device, make way for another
+   * about to be kept there, and their transcripts go with them (R-1022). */
+  private supplant(): void {
+    unsent(this.clip, this.kept.now());
+    if (this.clip) this.empty();
   }
 
   /** A recording just made, or kept from its offer: the device's copy is
    * from now on the one in this diagram's box. */
   private keep(file: File): void {
     const clip = clipOf(file);
-    clip.recorded = true;
     this.kept.mark({ upload: clip.upload, ...this.place() });
     this.put(clip);
   }
@@ -568,11 +593,11 @@ export class Attachment {
     return !this.has() && !this.kept.elsewhere(store.id()) && this.restore(false);
   }
 
-  /** `anew` when a new recording would take the kept one's place: whatever
-   * holds sound is offered first. */
+  /** `anew` when another recording would take the kept one's place: one made in
+   * the app is offered first. */
   private async restore(anew: boolean): Promise<boolean> {
     const busy = () =>
-      this.recorder.busy() || [this.clip, this.going].some((clip) => clip && this.kept.holds(clip.upload));
+      this.recorder.busy() || [this.clip, this.going].some((clip) => clip && this.kept.last(clip.upload));
     if (this.offering || busy()) return false;
     this.offering = true;
     try {
@@ -585,7 +610,9 @@ export class Attachment {
         this.put(clipOf(rebuilt(found), about));
         return true;
       }
-      const file = pieces.length ? await this.recorder.offer(found, here ? null : about.name) : null;
+      // a picked file is still where it was picked from
+      if (about.title !== undefined || !pieces.length) return false;
+      const file = await this.recorder.offer(found, here ? null : about.name);
       if (!file) {
         if (about.transcript) void api.deleteTranscription(about.diagram, about.transcript);
         return false;
@@ -603,12 +630,10 @@ export class Attachment {
   }
 
   private async record(): Promise<void> {
-    // only one recording is kept: an older one is offered before a new one starts
-    if (await this.restore(true)) return;
-    if (this.offering) return;
+    if (!(await this.free())) return;
     let file;
     try {
-      file = await this.recorder.record(this.place());
+      file = await this.recorder.record(this.place(), () => this.supplant());
     } catch (refused) {
       if (!(refused instanceof DOMException)) throw refused;
       console.warn(refused.message);
@@ -639,7 +664,7 @@ export class Attachment {
       ask,
       dead: () => this.dead(clip),
       sent: () => {
-        if (this.kept.holds(clip.upload)) this.kept.forget();
+        if (this.kept.last(clip.upload)) this.kept.forget();
         this.empty();
       },
       pause,
@@ -660,33 +685,21 @@ export class Attachment {
   /** What became of a recording, on the device's copy when it is the one kept
    * there. */
   private mark(clip: Clip, more: Partial<About>): void {
-    if (this.kept.holds(clip.upload)) this.kept.mark(more);
+    if (this.kept.last(clip.upload)) this.kept.mark(more);
   }
 
   /** The transcript an upload started is kept on the device with the
-   * recording at once, so a reload carries on with it; of a picked file, only
-   * its name and date go with it, and never over a recording kept there. One
-   * taken out of the box meanwhile, and not kept, is deleted. */
-  private async accepted(clip: Clip, live: () => boolean): Promise<void> {
-    if (this.kept.holds(clip.upload)) return this.kept.mark({ transcript: clip.id });
-    if (!live()) return forget(clip);
-    if (clip.recorded || (await this.kept.find()) || !live()) return;
-    this.kept.begin({
-      kind: clip.file.type,
-      started: clip.file.lastModified,
-      seconds: 0,
-      missed: 0,
-      ...this.place(),
-      title: clip.file.name,
-      upload: clip.upload,
-      transcript: clip.id,
-    });
+   * recording at once, so a reload carries on with it. One taken out of the
+   * box meanwhile, and not kept, is deleted. */
+  private accepted(clip: Clip, live: () => boolean): void {
+    if (!live() && !this.kept.last(clip.upload)) return forget(clip);
+    this.mark(clip, { transcript: clip.id });
   }
 
   private dead(clip: Clip): void {
-    const kept = this.kept.holds(clip.upload);
+    const kept = this.kept.last(clip.upload);
     erred(clip);
-    if (kept && clip.recorded) this.kept.mark({ upload: clip.upload, transcript: undefined, going: false, ...UNSAID });
+    if (kept && clip.whole) this.kept.mark({ upload: clip.upload, transcript: undefined, going: false, ...UNSAID });
     else if (kept) this.kept.forget();
   }
 
@@ -705,15 +718,14 @@ export class Attachment {
     this.draw();
   }
 
-  /** The box emptied without sending. Removed by the person, a recording is
-   * deleted at the transcription service, without waiting for it, and from the
-   * device. Emptied for another diagram, one kept on the device stays there
+  /** The box emptied without sending. Removed by the person, or replaced, a
+   * recording is deleted at the transcription service, without waiting for it,
+   * and from the device. Emptied for another diagram, one kept on the device stays there
    * with its transcript, and is back in the box when this diagram opens. */
   clear(removed = false): void {
-    if (this.clip) {
-      const kept = this.kept.holds(this.clip.upload);
-      if (removed || !kept) forget(this.clip);
-      if (removed && kept) this.kept.forget();
+    if (this.clip && (removed || !this.kept.holds(this.clip.upload))) {
+      forget(this.clip);
+      if (this.kept.last(this.clip.upload)) this.kept.forget();
     }
     this.empty();
   }
@@ -785,14 +797,15 @@ export class Attachment {
   /** The message `attached` went with is stored: the device's copy goes. */
   sent(attached: File | api.Heard | null): void {
     const clip = this.landed(attached);
-    if (clip && this.kept.holds(clip.upload)) this.kept.forget();
+    if (clip && this.kept.last(clip.upload)) this.kept.forget();
   }
 
   /** The server would not take the message: a recording kept on the device
-   * goes back into the box. */
+   * goes back into the box; of one no longer there, the transcript goes. */
   refused(attached: File | api.Heard | null): void {
     const clip = this.landed(attached);
-    if (!clip || !this.kept.holds(clip.upload)) return;
+    if (!clip) return;
+    if (!this.kept.holds(clip.upload)) return forget(clip);
     this.kept.mark({ going: false });
     void this.offer();
   }

@@ -97,7 +97,7 @@ export const endedFor = (seconds: number, missed: number, why: Ended, elsewhere:
   `<button class="cf-no" type="button" data-act="discard">Discard</button></div>`;
 
 /** A kept recording made whole again from its pieces, as Stop would have
- * made it, on the day it was made; a picked file's has its name and date only. */
+ * made it, on the day it was made; a picked file under its own name. */
 export const rebuilt = ({ about, pieces }: Found) =>
   new File(pieces, about.title ?? nameFor(new Date(about.started), about.kind), {
     type: about.kind,
@@ -143,8 +143,9 @@ export class Recorder {
 
   /** The microphone asked for, then recording until Stop; answers with the
    * recording, or null when there is none or the person discards it. A
-   * refused microphone is the browser's to say, and is thrown. */
-  async record(place: Place): Promise<File | null> {
+   * refused microphone is the browser's to say, and is thrown. `starting` is
+   * called once it is granted, before anything of the recording is kept. */
+  async record(place: Place, starting: () => void): Promise<File | null> {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
     const media = new MediaRecorder(stream, optionsFor(kind));
@@ -155,6 +156,7 @@ export class Recorder {
     this.arrivals = [];
     const start = new Date();
     this.started = start.getTime();
+    starting();
     this.kept.begin({ kind, started: this.started, seconds: 0, missed: 0, ...place });
     media.addEventListener("dataavailable", (e) => {
       if (!e.data.size) return;

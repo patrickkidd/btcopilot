@@ -207,7 +207,7 @@ class Stand implements Means {
     this.uploads.push(clip.upload);
     return Stand.next<string>(this.takes);
   };
-  accepted = async () => {};
+  accepted = () => {};
   ask = async (clip: Clip) => {
     this.asks.push(clip.id);
     return Stand.next<api.Transcription>(this.answers);
@@ -544,11 +544,170 @@ describe("a transcribed recording after the page reloads", () => {
     await kept.written();
     expect(asked).toHaveLength(1);
     expect(box.has()).toBe(true);
-    expect(await shelf.entries()).toHaveLength(2);
+    expect(shelf.kept.size).toBe(2);
     box.signedOut();
     await kept.written();
-    expect(await shelf.entries()).toEqual([]);
+    expect(shelf.kept.size).toBe(0);
     expect(box.has()).toBe(false);
     expect(drop).toHaveBeenCalled();
+  });
+});
+
+describe("the one recording the box and the device hold", () => {
+  let shelf: MemoryShelf;
+  let uploads: [string, string, string][];
+  let deleted: string[];
+  let taken: ((id: string) => void)[];
+
+  beforeEach(() => {
+    [shelf, uploads, deleted, taken] = [new MemoryShelf(), [], [], []];
+    const deaf = { addEventListener: () => {} };
+    vi.stubGlobal("document", { ...deaf, visibilityState: "visible", querySelector: () => ({ content: "served" }) });
+    vi.stubGlobal("window", { ...deaf, setInterval: () => 0, clearInterval: () => {} });
+    vi.spyOn(api, "startTranscription").mockImplementation(async (_, file, upload) => {
+      uploads.push([upload, file.name, await file.text()]);
+      return new Promise((done) => taken.push(done));
+    });
+    vi.spyOn(api, "transcription").mockImplementation(() => new Promise(() => {}));
+    vi.spyOn(api, "deleteTranscription").mockImplementation(async (_, id) => void deleted.push(id));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** The box of a page just opened, on the same device; its recorder makes
+   * `made`, and answers an offer with `offered`. */
+  function opened(offered: File | null = null) {
+    const kept = new KeptRecording(async () => shelf);
+    const offer = vi.fn(async (_found: unknown, _elsewhere: string | null) => {
+      if (!offered) kept.forget();
+      return offered;
+    });
+    const record = async (_: unknown, starting: () => void) => {
+      starting();
+      kept.begin(about({ upload: undefined, diagram: null }));
+      kept.add(new Blob(["made"]), 1, 0, "audio/mp4");
+      return new File(["made"], "Recording.m4a", { type: "audio/mp4" });
+    };
+    const box = Object.assign(Object.create(Attachment.prototype), {
+      kept, recorder: { offer, record, busy: () => false }, clip: null, going: null, offering: false,
+      picked: new Picked(), slot: {}, run: 0,
+    });
+    return { box, kept, offer };
+  }
+  const settle = async (kept: KeptRecording) => {
+    await new Promise((wait) => setTimeout(wait, 5));
+    await kept.written();
+  };
+  const wav = () => new File(["picked"], "Uncle.wav", { type: "audio/wav", lastModified: 5000 });
+  const kinds: Record<string, (box: { pick(file: File): void; record(): Promise<void> }) => unknown> = {
+    "a picked file": (box) => box.pick(wav()),
+    "a recording made in the app": (box) => box.record(),
+    "a document": (box) => box.pick(pdf()),
+  };
+
+  // R-1022
+  it.each(["a picked file", "a recording made in the app"])(
+    "carries on after a reload during its upload, under the same id with one transcript: %s",
+    async (kind) => {
+      const first = opened();
+      kinds[kind](first.box);
+      await settle(first.kept);
+      const second = opened();
+      expect(await second.box.offer()).toBe(true);
+      await settle(second.kept);
+      expect(uploads).toHaveLength(2);
+      expect(uploads[1][0]).toBe(uploads[0][0]);
+      expect(uploads[1][2]).toBe(uploads[0][2]);
+      expect(second.offer).not.toHaveBeenCalled();
+      taken[1]("t1");
+      await settle(second.kept);
+      const third = opened();
+      expect(await third.box.offer()).toBe(true);
+      await settle(third.kept);
+      expect(uploads).toHaveLength(2);
+      expect(third.box.clip.id).toBe("t1");
+      expect(deleted).toEqual([]);
+    },
+  );
+
+  // R-1022
+  it.each(
+    ["a picked file", "a recording made in the app"].flatMap((earlier) =>
+      Object.keys(kinds).map((later) => [earlier, later]),
+    ),
+  )("lets %s go completely, transcript and all, when its place is taken by %s", async (earlier, later) => {
+    const { box, kept } = opened();
+    kinds[earlier](box);
+    await settle(kept);
+    taken[0]("t1");
+    await settle(kept);
+    const before = uploads[0][0];
+    kinds[later](box);
+    await settle(kept);
+    expect(deleted).toEqual(["t1"]);
+    const again = opened();
+    const back = await again.box.offer();
+    expect(back).toBe(later !== "a document");
+    if (back) expect([again.box.clip.upload, again.box.clip.id]).toEqual([uploads[1][0], ""]);
+    else expect(shelf.kept.size).toBe(0);
+    expect(uploads.slice(1).map(([id]) => id)).not.toContain(before);
+  });
+
+  // R-1022
+  it("lets the unsent one go as soon as a new recording starts, since the device keeps only the new one", async () => {
+    const { box, kept } = opened();
+    box.pick(wav());
+    await settle(kept);
+    taken[0]("t1");
+    await settle(kept);
+    box.recorder.record = (_: unknown, starting: () => void) => {
+      starting();
+      return new Promise(() => {});
+    };
+    void box.record();
+    await settle(kept);
+    expect(deleted).toEqual(["t1"]);
+    expect(box.has()).toBe(false);
+  });
+
+  // R-1022
+  it("deletes the transcript of an upload answered only after its place was taken", async () => {
+    const { box, kept } = opened();
+    box.pick(wav());
+    await settle(kept);
+    box.pick(new File(["other"], "Aunt.wav", { type: "audio/wav" }));
+    await settle(kept);
+    taken[0]("t1");
+    await settle(kept);
+    expect(deleted).toEqual(["t1"]);
+    expect(kept.now()!.title).toBe("Aunt.wav");
+    expect(kept.now()!.transcript).toBeUndefined();
+  });
+
+  // R-1012, R-1022
+  it("offers a recording made in the app for another diagram before a picked file takes its place, but not a picked one", async () => {
+    const elsewhere = async (more: Partial<About>) => {
+      const before = new KeptRecording(async () => shelf);
+      before.begin(about({ transcript: "t9", ...more }));
+      before.add(new Blob(["sound"]), 150, 0, "audio/mp4");
+      await before.written();
+    };
+    await elsewhere({});
+    const { box, kept, offer } = opened();
+    expect(await box.offer()).toBe(false);
+    box.pick(wav());
+    await settle(kept);
+    expect(offer.mock.calls[0][1]).toBe("Hartley family");
+    expect(deleted).toEqual(["t9"]);
+    expect(kept.now()!.title).toBe("Uncle.wav");
+    await elsewhere({ title: "Aunt.wav", transcript: "t10" });
+    const next = opened();
+    next.box.pick(wav());
+    await settle(next.kept);
+    expect(next.offer).not.toHaveBeenCalled();
+    expect(deleted).toEqual(["t9", "t10"]);
+    expect(next.kept.now()!.title).toBe("Uncle.wav");
   });
 });

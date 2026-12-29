@@ -23,13 +23,22 @@ function recorded(memory = new MemoryShelf()) {
   return { kept, memory };
 }
 
-const text = (pieces: ArrayBuffer[]) => pieces.map((one) => new TextDecoder().decode(one)).join("");
+const sound = new Uint8Array(9_000_000).map((_, i) => i % 251);
+
+function picked(memory = new MemoryShelf()) {
+  const kept = new KeptRecording(async () => memory);
+  const file = new File([sound], "Uncle.wav", { type: "audio/mp4", lastModified: about.started });
+  kept.begin({ ...about, title: file.name, upload: "u1" }, file);
+  return { kept, memory };
+}
+
+const text = (pieces: Blob[]) => new Blob(pieces).text();
 
 // R-1012
 it("keeps every piece of sound in order, with the running time of the last", async () => {
   const { kept } = recorded();
   const found = await kept.find();
-  expect(text(found!.pieces)).toBe("one two three four five six seven eight nine ten eleven twelve");
+  expect(await text(found!.pieces)).toBe("one two three four five six seven eight nine ten eleven twelve");
   expect(found!.about).toEqual({ ...about, seconds: 12 });
 });
 
@@ -71,14 +80,52 @@ it("keeps the upload and its transcript with the recording, and finds them after
 });
 
 // R-1022
-it("keeps of a picked file only its transcript, name and date", async () => {
-  const memory = new MemoryShelf();
-  const kept = new KeptRecording(async () => memory);
-  kept.begin({ ...about, title: "Uncle.m4a", upload: "u1", transcript: "t1" });
+it("keeps a picked file as it keeps a recording: its sound in pieces, under its own name and date", async () => {
+  const { kept, memory } = picked();
   await kept.written();
   const file = rebuilt((await new KeptRecording(async () => memory).find())!);
-  expect([file.name, file.size, file.lastModified]).toEqual(["Uncle.m4a", 0, about.started]);
-  expect(memory.kept.size).toBe(1);
+  expect([file.name, file.type, file.lastModified]).toEqual(["Uncle.wav", "audio/mp4", about.started]);
+  expect(Buffer.compare(Buffer.from(await file.arrayBuffer()), Buffer.from(sound))).toBe(0);
+  expect(memory.kept.size).toBe(4);
+});
+
+// R-1022
+it("never brings back part of a picked file, and leaves none of it on the device", async () => {
+  const { kept, memory } = picked();
+  await kept.written();
+  memory.kept.delete(2);
+  expect(await new KeptRecording(async () => memory).find()).toBeNull();
+  expect(memory.kept.size).toBe(0);
+});
+
+// R-1022
+it("carries on with the transcript alone when the device had no room for the sound", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const memory = new MemoryShelf();
+  memory.room = 2;
+  const { kept } = picked(memory);
+  await kept.written();
+  expect([kept.holds("u1"), kept.last("u1")]).toEqual([false, true]);
+  kept.mark({ transcript: "t1" });
+  await kept.written();
+  const found = (await new KeptRecording(async () => memory).find())!;
+  expect([found.about.transcript, found.pieces, memory.kept.size]).toEqual(["t1", [], 1]);
+  expect(warn).toHaveBeenCalledTimes(1);
+  warn.mockRestore();
+});
+
+// R-1022
+it("leaves nothing on the device of one let go, even when only part of it had been stored", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const memory = new MemoryShelf();
+  memory.room = 2;
+  const { kept } = picked(memory);
+  await kept.written();
+  expect(memory.kept.size).toBe(3);
+  kept.forget();
+  await kept.written();
+  expect(memory.kept.size).toBe(0);
+  warn.mockRestore();
 });
 
 // R-1012
@@ -98,7 +145,7 @@ it("keeps one recording at a time: a new one takes the old one's place", async (
   expect(await kept.find()).toBeNull();
   kept.add(piece("again"), 1, 0, "audio/mp4");
   const found = await kept.find();
-  expect(text(found!.pieces)).toBe("again");
+  expect(await text(found!.pieces)).toBe("again");
   expect(found!.about.started).toBe(about.started + 60_000);
 });
 
