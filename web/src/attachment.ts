@@ -24,12 +24,11 @@ export const KINDS =
   [...AUDIO, "audio/*"].join(",");
 
 /** What a file is, by its name. */
-export const kindOf = (file: Pick<File, "name" | "type">): Kind =>
-  file.type.startsWith("audio/") || AUDIO.some((ending) => file.name.toLowerCase().endsWith(ending))
-    ? Kind.Recording
-    : /\.(jpe?g|png|heic|heif)$/i.test(file.name)
-      ? Kind.Photo
-      : Kind.Page;
+export function kindOf(file: Pick<File, "name" | "type">): Kind {
+  if (file.type.startsWith("audio/") || AUDIO.some((ending) => file.name.toLowerCase().endsWith(ending)))
+    return Kind.Recording;
+  return /\.(jpe?g|png|heic|heif)$/i.test(file.name) ? Kind.Photo : Kind.Page;
+}
 
 export const isAudio = (file: File) => kindOf(file) === Kind.Recording;
 
