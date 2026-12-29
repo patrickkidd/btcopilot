@@ -15,9 +15,6 @@ const KINDS = ["audio/mp4", "audio/webm"];
 /** The first kind this browser records, or none, when the browser chooses. */
 export const kindFor = (supported: (kind: string) => boolean): string => KINDS.find(supported) ?? "";
 
-/** The file ending for what was recorded. */
-export const endingFor = (kind: string) => (kind.includes("webm") ? "webm" : "m4a");
-
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** "0:35", "12:40", "1:02:03". */
@@ -61,10 +58,11 @@ export interface Place {
   name: string;
 }
 
-/** The recording's name: the day and time it started, on the person's clock. */
-export const nameFor = (at: Date, kind: string) =>
-  `Recording ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ` +
-  `${two(at.getHours())}.${two(at.getMinutes())}.${endingFor(kind)}`;
+/** The recording's name: the day and time it started, "28 Dec 1:19 PM", on
+ * the person's own calendar and clock; the mark beside it says what it is. */
+export const nameFor = (at: Date) =>
+  `${at.getDate()} ${at.toLocaleDateString(undefined, { month: "short" })} ` +
+  at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }).replace(/\s/g, " ");
 
 const missedFor = (missed: number) => (missed >= 1 ? `<span class="rc-v rc-missed">${esc(missedLine(missed))}</span>` : "");
 
@@ -99,7 +97,7 @@ export const endedFor = (seconds: number, missed: number, why: Ended, elsewhere:
 /** A kept recording made whole again from its pieces, as Stop would have
  * made it, on the day it was made; a picked file under its own name. */
 export const rebuilt = ({ about, pieces }: Found) =>
-  new File(pieces, about.title ?? nameFor(new Date(about.started), about.kind), {
+  new File(pieces, about.title ?? nameFor(new Date(about.started)), {
     type: about.kind,
     lastModified: about.started,
   });
@@ -114,6 +112,7 @@ export class Recorder {
   private ticking = 0;
   private answer: ((file: File | null) => void) | null = null;
   private media: MediaRecorder | null = null;
+  private asking = false;
   private lock: WakeLockSentinel | null = null;
   private ended: Ended | null = null;
   private dropped = false;
@@ -146,7 +145,8 @@ export class Recorder {
    * refused microphone is the browser's to say, and is thrown. `starting` is
    * called once it is granted, before anything of the recording is kept. */
   async record(place: Place, starting: () => void): Promise<File | null> {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    this.asking = true;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => (this.asking = false));
     const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
     const media = new MediaRecorder(stream, optionsFor(kind));
     this.media = media;
@@ -172,7 +172,7 @@ export class Recorder {
       this.lock = null;
       window.clearInterval(this.ticking);
       const type = media.mimeType || kind;
-      this.file = new File(this.chunks, nameFor(start, type), { type });
+      this.file = new File(this.chunks, nameFor(start), { type });
       if (this.ended && !this.dropped) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
       else this.done(!this.dropped);
     });
@@ -184,9 +184,9 @@ export class Recorder {
     return new Promise((answer) => (this.answer = answer));
   }
 
-  /** Recording, or a drawer of its own up. */
+  /** Asking for the microphone, recording, or a drawer of its own up. */
   busy(): boolean {
-    return !!this.media || this.sheet.up;
+    return this.asking || !!this.media || this.sheet.up;
   }
 
   /** A recording kept from before the page reloaded, offered with Keep and

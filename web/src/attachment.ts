@@ -1,5 +1,6 @@
 import * as api from "./api";
-import { closeX, el, esc } from "./dom";
+import { AttachedRow, Kind, kindMark, lengthOf, type Look, UNNAMED, Wait } from "./attachedrow";
+import { closeX, esc } from "./dom";
 import { dragScroll } from "./drag";
 import { type About, KeptRecording } from "./keptrecording";
 import { clock, Recorder, rebuilt } from "./recorder";
@@ -22,8 +23,15 @@ export const KINDS =
   ".pdf,.jpg,.jpeg,.png,.heic,.heif,.txt,.text,.md,.markdown,application/pdf,image/jpeg,image/png,image/heic,image/heif,text/plain,text/markdown," +
   [...AUDIO, "audio/*"].join(",");
 
-export const isAudio = (file: File) =>
-  file.type.startsWith("audio/") || AUDIO.some((ending) => file.name.toLowerCase().endsWith(ending));
+/** What a file is, by its name. */
+export const kindOf = (file: Pick<File, "name" | "type">): Kind =>
+  file.type.startsWith("audio/") || AUDIO.some((ending) => file.name.toLowerCase().endsWith(ending))
+    ? Kind.Recording
+    : /\.(jpe?g|png|heic|heif)$/i.test(file.name)
+      ? Kind.Photo
+      : Kind.Page;
+
+export const isAudio = (file: File) => kindOf(file) === Kind.Recording;
 
 /** A text file the page can count before it is sent; a PDF or a photo is read
  * on the server and is not counted here. */
@@ -48,13 +56,18 @@ const UNREADY_MS = 60_000;
 const GONE = 410;
 const TOO_BIG = 413;
 
-/** The file a message carries: its name as a chip, dimmed while the server
- * reads it, and once read a tap shows what the coach was given. One its turn
- * could not take stays dimmed, no longer said to be reading (R-0830). The file
- * itself is never kept or shown again. */
-export const fileChip = (name: string, text: string | null = null, untaken = false): string =>
+/** The file a message carries: its mark and its name as a chip on one line,
+ * dimmed while the server reads it, and once read a tap shows what the coach
+ * was given. One its turn could not take stays dimmed, no longer said to be
+ * reading (R-0830). The file itself is never kept or shown again. */
+export const fileChip = (
+  name: string,
+  text: string | null = null,
+  untaken = false,
+  kind = kindOf({ name, type: "" }),
+): string =>
   `<div class="file"><button class="chip file${text !== null ? "" : untaken ? " untaken" : " reading"}" type="button"` +
-  `${text === null ? " disabled" : ""}>${esc(name)}</button></div>`;
+  `${text === null ? " disabled" : ""}>${kindMark(kind)}<span>${esc(name)}</span></button></div>`;
 
 /** What the coach read from a document, in the sheet a tap on its chip
  * raises; a sent recording opens as a thread instead (R-1017). */
@@ -70,7 +83,7 @@ export type Opens = { recording: number } | { text: string };
 export const opensTo = (text: string | null, recording: number | null): Opens | null =>
   recording !== null ? { recording } : text !== null ? { text } : null;
 
-/** One file per message: a second pick takes the first one's place. */
+/** The one file the next message carries. */
 export class Picked {
   file: File | null = null;
 
@@ -109,8 +122,11 @@ export interface Clip {
   stage: Stage;
   /** How much of the upload has gone, from 0 to 1. */
   sent: number;
-  /** When transcribing began, in milliseconds. */
-  since: number;
+  /** When it was put in the box, in milliseconds. */
+  attached: number;
+  /** Its last request had no answer, or the server's error: it waits to ask
+   * again, and carries on by itself. */
+  held: boolean;
   id: string;
   /** The diagram open when it was put in, which every call about it names. */
   diagram: number | null;
@@ -119,6 +135,8 @@ export interface Clip {
   price: number | null;
   utterances: Utterance[];
   voices: api.Suggested[];
+  /** The drawer that says who each speaker is went down without Save. */
+  passed: boolean;
   draft: Draft | null;
   saved: Saved | null;
 }
@@ -135,13 +153,15 @@ export const clipOf = (file: File, about: About | null = null): Clip => ({
   going: !!about?.going,
   stage: Stage.Uploading,
   sent: 0,
-  since: 0,
+  attached: about?.attached ?? Date.now(),
+  held: false,
   id: about?.transcript ?? "",
   diagram: null,
   seconds: null,
   price: null,
   utterances: [],
   voices: about?.voices ?? [],
+  passed: false,
   draft: about?.draft ?? null,
   saved: about?.saved ?? null,
 });
@@ -220,14 +240,15 @@ export interface Means {
 /** A recording in the box taken to its finished transcript, or to null when
  * the box says it could not be transcribed or no longer holds it. It asks for
  * the transcript it has, and uploads only when it has none. A failed request
- * is made again, the upload under the same id; the box says Could not
- * transcribe only when AssemblyAI refused the file, when the server refused
- * its size or answered nothing but errors for GIVE_UP_MS, or when there is no
- * transcript and no sound to upload (R-1022). */
+ * is made again, the upload under the same id; the box shows a failure only
+ * when AssemblyAI refused the file, when the server refused its size or
+ * answered nothing but errors for GIVE_UP_MS, or when there is no transcript
+ * and no sound to upload (R-1022). */
 export async function transcript(clip: Clip, means: Means): Promise<api.Transcription | null> {
   const patience = new Patience();
   const show = (stage: Stage) => {
     clip.stage = stage;
+    clip.held = false;
     means.draw();
   };
   const failed = () => {
@@ -239,20 +260,21 @@ export async function transcript(clip: Clip, means: Means): Promise<api.Transcri
     try {
       if (!clip.id) {
         if (!clip.whole) return failed();
-        clip.sent = 0;
-        show(Stage.Uploading);
+        // one that waited keeps its ring until the upload moves again
+        if (!clip.held) {
+          clip.sent = 0;
+          show(Stage.Uploading);
+        }
         clip.id = await means.upload(clip);
         means.accepted(clip);
         patience.answered();
         continue;
       }
-      if (clip.stage !== Stage.Transcribing) {
-        clip.since = Date.now();
-        show(Stage.Transcribing);
-      }
+      if (clip.stage !== Stage.Transcribing) show(Stage.Transcribing);
       const answer = await means.ask(clip);
       if (!means.live()) return null;
       patience.answered();
+      if (clip.held) show(Stage.Transcribing);
       if (answer.status === "completed") return answer;
       if (answer.status === "error") {
         console.warn(`AssemblyAI could not transcribe the recording: ${answer.error}`);
@@ -276,12 +298,15 @@ export async function transcript(clip: Clip, means: Means): Promise<api.Transcri
         // uploaded anew by itself once, never over and over: each one is paid for
         if (lost) return failed();
         lost = true;
+        clip.held = false;
         continue;
       }
       if (error.status === TOO_BIG) return failed();
       // a whole upload is not repeated every half minute at a server that refuses it
       const wait = patience.failed(error, Date.now(), clip.id || error.silent ? LONGEST_MS : Infinity);
       if (wait === null) return failed();
+      clip.held = true;
+      means.draw();
       await means.pause(wait);
       if (!clip.id) await means.ready();
     }
@@ -319,7 +344,7 @@ export async function heard(
   clip.seconds = answer.audio_seconds;
   clip.price = answer.price;
   clip.utterances = answer.utterances ?? [];
-  // the clock runs on under Transcribing until the speakers are known
+  // the ring turns on until the speakers are known
   if (clip.utterances.length && !clip.voices.length) {
     clip.voices = await voicesOf(clip);
     keep(clip.voices);
@@ -381,38 +406,43 @@ export async function ask(clip: Clip): Promise<api.Transcription> {
  * would be lost to a reload (R-1012). */
 export const holding = (recording: boolean, clip: Clip | null): boolean => recording || !!clip;
 
-/** What the recording's chip says beside its name, as values (R-1010). */
-export function values(clip: Clip, now: number): string[] {
-  if (clip.stage === Stage.Uploading) return [`Uploading ${Math.round(clip.sent * 100)}%`];
-  if (clip.stage === Stage.Transcribing) return [`Transcribing ${clock((now - clip.since) / 1000)}`];
-  if (clip.stage === Stage.Failed) return ["Could not transcribe"];
-  if (clip.stage === Stage.Silent) return ["No speech found"];
-  const length = clip.seconds === null ? [] : [`Length ${Math.max(1, Math.round(clip.seconds / 60))} min`];
-  return [...length, `Speakers ${clip.voices.length}`];
+const SAY_WHO = "Say who each speaker is";
+
+/** The recording's row in the box. Going up and being transcribed are one
+ * wait, with one ring and one time. Only what the person can do something
+ * about is amber: speakers not named, and a failure to try again, while there
+ * is a transcript to ask for or sound to upload. */
+export function lookOf(clip: Clip, now: number): Look {
+  const look = { kind: Kind.Recording, name: clip.saved?.title ?? clip.file.name, held: clip.held };
+  const speakers = clip.voices.length;
+  const time = clock((now - clip.attached) / 1000);
+  const say = (words: string) => (clip.held ? "Waiting for a connection" : words);
+  if (clip.stage === Stage.Uploading) return { ...look, sent: clip.sent, time, say: say("Uploading") };
+  if (clip.stage === Stage.Transcribing) return { ...look, sent: 1, time, say: say("Transcribing") };
+  if (clip.stage === Stage.Failed)
+    return { ...look, out: true, again: !!clip.id || clip.whole, say: "Could not be transcribed" };
+  if (clip.stage === Stage.Silent) return { ...look, out: true, instead: "No speech", say: "No speech found" };
+  if (clip.stage === Stage.Naming)
+    return {
+      ...look,
+      values: UNNAMED,
+      opens: `Recording, ${speakers} speakers not named yet. ${SAY_WHO}`,
+      say: clip.passed ? `Transcribed. ${SAY_WHO}` : "",
+    };
+  const minutes = clip.seconds === null ? null : Math.max(1, Math.round(clip.seconds / 60));
+  return {
+    ...look,
+    values: minutes === null ? "" : lengthOf(minutes),
+    opens: `Recording, ${minutes === null ? "" : `${minutes} minutes, `}${speakers} speakers. Change who each speaker is`,
+    say: "Ready to send",
+  };
 }
 
 /** The name a message's attachment goes by in the thread. */
 export const nameOf = (attached: File | api.Heard) => (attached instanceof File ? attached.name : attached.title);
 
-const act = (name: string, words: string) =>
-  `<button class="att-act" type="button" data-act="${name}">${words}</button>`;
-
-/** The recording's chip in the box: a tap once transcribed says who each
- * speaker is; a failed one is tried again, while there is a transcript to ask
- * for or sound to upload, or removed. */
-export function clipChip(clip: Clip, now: number): string {
-  const open = clip.stage === Stage.Naming || clip.stage === Stage.Named;
-  return (
-    `<button class="chip file" type="button" data-act="name"${open ? "" : " disabled"}>` +
-    `${esc(clip.saved?.title ?? clip.file.name)}</button>` +
-    `<span class="att-v">${esc(values(clip, now).join(" · "))}</span>` +
-    (clip.stage === Stage.Failed
-      ? (clip.id || clip.whole ? act("again", "Try again") : "") + act("remove", "Remove")
-      : clip.stage === Stage.Silent
-        ? act("remove", "Remove")
-        : closeX())
-  );
-}
+export const kindSent = (attached: File | api.Heard): Kind =>
+  attached instanceof File ? kindOf(attached) : Kind.Recording;
 
 /** What the paperclip offers: recording in the app first, the fewest steps
  * for a person on their own (R-1015), then a file already made. */
@@ -422,8 +452,31 @@ export const MENU =
   `<button class="sn-row push" type="button" data-act="file"><span class="sn-t">Choose a file</span></button>` +
   `</div>`;
 
+/** A file dropped on the chat on a computer. While the box has no place for
+ * it the chat does not light up and the file is refused, and the browser never
+ * opens it in the page's place. */
+export function dropsOn(screen: HTMLElement, vacant: () => boolean, pick: (file: File) => void): void {
+  const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+  screen.addEventListener("dragover", (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    screen.classList.toggle("dropping", vacant());
+    if (!vacant()) e.dataTransfer!.dropEffect = "none";
+  });
+  screen.addEventListener("dragleave", (e) => {
+    if (!screen.contains(e.relatedTarget as Node | null)) screen.classList.remove("dropping");
+  });
+  screen.addEventListener("drop", (e) => {
+    if (!files(e)) return;
+    e.preventDefault();
+    screen.classList.remove("dropping");
+    const file = e.dataTransfer!.files[0];
+    if (file) pick(file);
+  });
+}
+
 /** The paperclip in the chat bar, a file dropped on the chat on a computer,
- * the picked file's chip in the box, and the sheet of what the coach read. A
+ * the attachment's row in the box, and the sheet of what the coach read. A
  * recording picked, dropped or recorded is transcribed in the box and its
  * speakers named before it goes (R-1010, R-1011). */
 export class Attachment {
@@ -433,7 +486,7 @@ export class Attachment {
   private run = 0;
   private ticking = 0;
   private input = document.createElement("input");
-  private slot = el("div", "attached");
+  private row: AttachedRow;
   private sheet: Sheet;
   private menu: Sheet;
   private recorder: Recorder;
@@ -445,8 +498,8 @@ export class Attachment {
   private opens = new WeakMap<HTMLElement, Opens>();
 
   constructor(
-    button: HTMLElement,
-    field: HTMLElement,
+    private readonly button: HTMLElement,
+    private readonly field: HTMLElement,
     screen: HTMLElement,
     list: HTMLElement,
     private readonly naming: (
@@ -455,6 +508,8 @@ export class Attachment {
       draft: Draft | null,
       changed: (draft: Draft) => void,
     ) => Promise<Saved | null>,
+    /** Told why the box cannot send, or null once it can. */
+    private readonly waits: (why: Wait | null) => void,
   ) {
     this.input.type = "file";
     this.input.accept = KINDS;
@@ -467,42 +522,31 @@ export class Attachment {
     this.menu.panel.addEventListener("click", (e) => {
       const target = e.target as Element;
       const chosen = target.closest<HTMLElement>("[data-act]")?.dataset.act;
-      if (chosen) this.menu.lower();
       if (chosen === "file") {
         this.input.value = "";
         this.input.click();
       }
-      if (chosen === "record") void this.record();
+      if (chosen === "record") {
+        this.menu.lower();
+        void this.record();
+      }
     });
     screen.addEventListener("click", (e) => {
       if ((e.target as Element).closest(".fs-scrim.ap")) this.menu.lower();
     });
-    this.input.addEventListener("change", () => this.input.files?.[0] && this.pick(this.input.files[0]));
-    this.slot.hidden = true;
-    field.prepend(this.slot);
-    this.slot.addEventListener("click", (e) => {
-      const target = e.target as Element;
-      const chosen = target.closest<HTMLElement>("[data-act]")?.dataset.act;
-      if (target.closest(".cardx") || chosen === "remove") this.clear(true);
-      else if (chosen === "again" && this.clip) void this.transcribe(this.clip);
-      else if (chosen === "name" && this.clip) void this.name(this.clip, this.run);
+    // the drawer stays up behind the device's own picker, and goes down over the
+    // box as the file goes into it
+    this.input.addEventListener("change", () => {
+      this.pick(this.input.files![0]);
+      this.menu.lower();
     });
-    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
-    screen.addEventListener("dragover", (e) => {
-      if (!files(e)) return;
-      e.preventDefault();
-      screen.classList.add("dropping");
+    this.input.addEventListener("cancel", () => this.menu.lower());
+    this.row = new AttachedRow(field, {
+      open: () => this.askWho(),
+      again: () => this.again(this.clip!),
+      remove: () => this.clear(true),
     });
-    screen.addEventListener("dragleave", (e) => {
-      if (!screen.contains(e.relatedTarget as Node | null)) screen.classList.remove("dropping");
-    });
-    screen.addEventListener("drop", (e) => {
-      if (!files(e)) return;
-      e.preventDefault();
-      screen.classList.remove("dropping");
-      const file = e.dataTransfer!.files[0];
-      if (file) this.pick(file);
-    });
+    dropsOn(screen, () => this.vacant(), (file) => this.pick(file));
     this.sheet = new Sheet(screen, "fl");
     screen.addEventListener("click", (e) => {
       if ((e.target as Element).closest(".fs-sheet.fl .cardx, .fs-scrim.fl")) this.sheet.lower();
@@ -521,12 +565,17 @@ export class Attachment {
     });
   }
 
+  /** Whether the box takes an attachment. Nothing takes the place of one that
+   * is in it, or of a recording being made: only the cross takes it out. */
+  private vacant(): boolean {
+    return !this.has() && !this.recorder.busy();
+  }
+
   pick(file: File): void {
+    if (!this.vacant()) return;
     if (isAudio(file)) return void this.choose(file);
-    this.clear(true);
     this.picked.pick(file);
-    this.slot.innerHTML = `<span class="chip file">${esc(file.name)}</span>${closeX()}`;
-    this.slot.hidden = false;
+    this.draw();
   }
 
   /** A picked recording, kept on the device from now on as one made in the app
@@ -544,6 +593,7 @@ export class Attachment {
         ...this.place(),
         title: file.name,
         upload: clip.upload,
+        attached: clip.attached,
       },
       file,
     );
@@ -552,10 +602,8 @@ export class Attachment {
 
   /** A recording into the box, on its way to its transcript. */
   private put(clip: Clip): void {
-    this.clear(true);
     clip.diagram = store.id();
     this.clip = clip;
-    this.slot.hidden = false;
     void this.transcribe(clip);
   }
 
@@ -563,21 +611,20 @@ export class Attachment {
    * app and left in another diagram's box is offered first: the device has the
    * only copy of it. */
   private async free(): Promise<boolean> {
-    return !(await this.restore(true)) && !this.offering && !this.recorder.busy();
+    return !(await this.restore(true)) && !this.offering && this.vacant();
   }
 
-  /** The recording in the box, and the one on the device, make way for another
-   * about to be kept there, and their transcripts go with them (R-1022). */
+  /** The recording left on the device makes way for another about to be kept
+   * there, and its transcript goes with it (R-1022). */
   private supplant(): void {
-    unsent(this.clip, this.kept.now());
-    if (this.clip) this.empty();
+    unsent(null, this.kept.now());
   }
 
   /** A recording just made, or kept from its offer: the device's copy is
    * from now on the one in this diagram's box. */
   private keep(file: File): void {
     const clip = clipOf(file);
-    this.kept.mark({ upload: clip.upload, ...this.place() });
+    this.kept.mark({ upload: clip.upload, attached: clip.attached, ...this.place() });
     this.put(clip);
   }
 
@@ -593,8 +640,9 @@ export class Attachment {
     return !this.has() && !this.kept.elsewhere(store.id()) && this.restore(false);
   }
 
-  /** `anew` when another recording would take the kept one's place: one made in
-   * the app is offered first. */
+  /** `anew` when another recording would take the kept one's place: one from
+   * this diagram's box goes back into it instead, and one made in the app in
+   * another diagram is offered first. */
   private async restore(anew: boolean): Promise<boolean> {
     const busy = () =>
       this.recorder.busy() || [this.clip, this.going].some((clip) => clip && this.kept.last(clip.upload));
@@ -602,14 +650,14 @@ export class Attachment {
     this.offering = true;
     try {
       const found = await this.kept.find();
-      if (!found || busy()) return false;
+      if (!found || busy() || this.has()) return false;
       const { about, pieces } = found;
       const here = about.diagram === store.id();
-      if (about.upload && !anew) {
-        if (!here || this.has()) return false;
+      if (about.upload && here) {
         this.put(clipOf(rebuilt(found), about));
         return true;
       }
+      if (about.upload && !anew) return false;
       // a picked file is still where it was picked from
       if (about.title !== undefined || !pieces.length) return false;
       const file = await this.recorder.offer(found, here ? null : about.name);
@@ -619,9 +667,8 @@ export class Attachment {
       }
       if (!about.upload) this.keep(file);
       else {
-        const moved = here ? {} : UNSAID;
-        this.kept.mark({ ...this.place(), ...moved });
-        this.put(clipOf(file, { ...about, ...moved }));
+        this.kept.mark({ ...this.place(), ...UNSAID });
+        this.put(clipOf(file, { ...about, ...UNSAID }));
       }
       return true;
     } finally {
@@ -643,8 +690,29 @@ export class Attachment {
     if (file) this.keep(file);
   }
 
+  /** The box as it stands: the row in the paperclip's place, and the call to
+   * type only while there is something to send. */
   private draw(): void {
-    if (this.clip) this.slot.innerHTML = clipChip(this.clip, Date.now());
+    const file = this.picked.file;
+    if (this.clip) this.row.draw(lookOf(this.clip, Date.now()));
+    else if (file) this.row.draw({ kind: kindOf(file), name: file.name, say: "Attached" });
+    else this.row.clear();
+    this.button.hidden = this.has();
+    this.field.parentElement!.classList.toggle("att", this.has());
+    this.waits(!this.waiting() ? null : this.clip!.stage === Stage.Naming ? Wait.Names : Wait.Work);
+  }
+
+  /** The drawer that says who each speaker is, once the transcript is in. */
+  askWho(): void {
+    const clip = this.clip;
+    if (clip && (clip.stage === Stage.Naming || clip.stage === Stage.Named)) void this.name(clip, this.run);
+  }
+
+  /** Tried again, it is attached anew, and its time starts over. */
+  private again(clip: Clip): void {
+    clip.attached = Date.now();
+    this.mark(clip, { attached: clip.attached });
+    void this.transcribe(clip);
   }
 
   private async transcribe(clip: Clip): Promise<void> {
@@ -658,6 +726,7 @@ export class Attachment {
       upload: ({ diagram, file, upload }) =>
         api.startTranscription(diagram, file, upload, (sent) => {
           clip.sent = sent;
+          clip.held = false;
           if (live()) this.draw();
         }),
       accepted: () => this.accepted(clip, live),
@@ -704,23 +773,25 @@ export class Attachment {
   }
 
   /** Who each speaker is, said in the sheet that opens by itself once the
-   * transcript is in; going down without Save leaves the chip to tap again,
+   * transcript is in; going down without Save leaves the row to tap again,
    * with what was chosen so far. */
   private async name(clip: Clip, run: number): Promise<void> {
     const saved = await this.naming(clip.file, clip.voices, clip.draft, (draft) => {
       clip.draft = draft;
       this.mark(clip, { draft });
     });
-    if (run !== this.run || !saved) return;
-    clip.saved = saved;
-    this.mark(clip, { saved });
-    clip.stage = Stage.Named;
+    if (run !== this.run) return;
+    if (saved) {
+      clip.saved = saved;
+      this.mark(clip, { saved });
+      clip.stage = Stage.Named;
+    } else clip.passed = true;
     this.draw();
   }
 
-  /** The box emptied without sending. Removed by the person, or replaced, a
-   * recording is deleted at the transcription service, without waiting for it,
-   * and from the device. Emptied for another diagram, one kept on the device stays there
+  /** The box emptied without sending. Removed by the person, a recording is
+   * deleted at the transcription service, without waiting for it, and from the
+   * device. Emptied for another diagram, one kept on the device stays there
    * with its transcript, and is back in the box when this diagram opens. */
   clear(removed = false): void {
     if (this.clip && (removed || !this.kept.holds(this.clip.upload))) {
@@ -749,8 +820,7 @@ export class Attachment {
     window.clearInterval(this.ticking);
     this.clip = null;
     this.picked.take();
-    this.slot.hidden = true;
-    this.slot.innerHTML = "";
+    this.draw();
   }
 
   /** A new release waits while this is true. */
@@ -825,11 +895,12 @@ export class Attachment {
     text: string | null = null,
     untaken = false,
     recording: number | null = null,
+    kind = recording === null ? kindOf({ name, type: "" }) : Kind.Recording,
   ): void {
     const opens = opensTo(text, recording);
     bubble.querySelector(":scope > .file")?.remove();
     // a sent recording opens its thread even if no transcript text came with it
-    bubble.insertAdjacentHTML("afterbegin", fileChip(name, opens ? (text ?? "") : null, untaken));
+    bubble.insertAdjacentHTML("afterbegin", fileChip(name, opens ? (text ?? "") : null, untaken, kind));
     if (opens) this.opens.set(bubble.querySelector<HTMLElement>(":scope > .file > .chip")!, opens);
     if (recording !== null) bubble.dataset.recording = String(recording);
   }

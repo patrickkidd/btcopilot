@@ -1,11 +1,13 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as api from "../src/api";
 import { said } from "../src/api";
+import { Kind, ROW, UNNAMED, Wait } from "../src/attachedrow";
 import {
   Attachment,
   type Clip,
-  clipChip,
   clipOf,
+  dropsOn,
   erred,
   forget,
   GIVE_UP_MS,
@@ -15,6 +17,9 @@ import {
   fileChip,
   isAudio,
   KINDS,
+  kindOf,
+  kindSent,
+  lookOf,
   type Means,
   nameOf,
   Patience,
@@ -23,7 +28,6 @@ import {
   Stage,
   transcript,
   unsent,
-  values,
   voicesOf,
 } from "../src/attachment";
 import { type About, KeptRecording } from "../src/keptrecording";
@@ -35,10 +39,9 @@ import { MemoryShelf } from "./shelf";
 const pdf = () => new File(["%PDF"], "Mom's letter.pdf", { type: "application/pdf" });
 
 // R-0828
-it("keeps one file for the next message, a second pick taking the first one's place, and sends it once", () => {
+it("keeps the one file for the next message, and sends it once", () => {
   const box = new Picked();
   expect(box.take()).toBeNull();
-  box.pick(new File(["a"], "notes.md"));
   box.pick(pdf());
   expect(box.file!.name).toBe("Mom's letter.pdf");
   expect(box.take()!.name).toBe("Mom's letter.pdf");
@@ -91,25 +94,69 @@ it("takes a recording through the same picker as any other document", () => {
   expect(isAudio(pdf())).toBe(false);
 });
 
-// R-1010
-it("says where a recording in the box has got as values, not a sentence", () => {
+// R-1010, R-1024
+it("draws where a recording in the box has got: one ring and one time, the speakers to name, then its length", () => {
   const clip = clipOf(memo());
+  const lookAt = (seconds: number) => lookOf(clip, clip.attached + seconds * 1000);
   clip.sent = 0.4;
-  expect(values(clip, 0)).toEqual(["Uploading 40%"]);
-  Object.assign(clip, { stage: Stage.Transcribing, since: 1000 });
-  expect(values(clip, 36_000)).toEqual(["Transcribing 0:35"]);
-  Object.assign(clip, { stage: Stage.Named, seconds: 46 * 60 + 10, voices: [{}, {}] });
-  expect(values(clip, 0)).toEqual(["Length 46 min", "Speakers 2"]);
-  expect(clipChip(clip, 0)).toContain("Length 46 min · Speakers 2");
-  expect(clipChip(clip, 0)).toContain("Talk with Uncle Gerald.m4a");
+  expect(lookAt(6)).toMatchObject({ name: "Talk with Uncle Gerald.m4a", sent: 0.4, time: "0:06", say: "Uploading" });
+  clip.stage = Stage.Transcribing;
+  expect(lookAt(41)).toMatchObject({ sent: 1, time: "0:41", held: false, say: "Transcribing" });
+  clip.held = true;
+  expect(lookAt(95)).toMatchObject({ sent: 1, time: "1:35", held: true, say: "Waiting for a connection" });
+  Object.assign(clip, { stage: Stage.Naming, held: false, seconds: 46 * 60 + 10, voices: [{}, {}] });
+  expect(lookAt(96).values).toBe(UNNAMED);
+  expect(lookAt(96).time).toBeUndefined();
+  expect(lookAt(96).opens).toBe("Recording, 2 speakers not named yet. Say who each speaker is");
+  clip.stage = Stage.Named;
+  expect(lookAt(120).values).toBe('<span class="att-v">46 min</span>');
   clip.stage = Stage.Failed;
-  const failed = clipChip(clip, 0);
-  expect(failed).toContain("Could not transcribe");
-  expect(failed).toContain('data-act="again"');
-  expect(failed).toContain('data-act="remove"');
+  expect(lookAt(120)).toMatchObject({ out: true, again: true });
   clip.stage = Stage.Silent;
-  expect(clipChip(clip, 0)).toContain("No speech found");
-  expect(clipChip(clip, 0)).not.toContain('data-act="again"');
+  expect(lookAt(120)).toMatchObject({ out: true, instead: "No speech", name: "Talk with Uncle Gerald.m4a" });
+  expect(lookAt(120).again).toBeUndefined();
+  expect(lookAt(120).values).toBeUndefined();
+});
+
+// R-1022, R-1024
+it("counts the time from when the recording was attached, not from the reload", () => {
+  const attached = Date.now() - 95_000;
+  const clip = clipOf(memo(), about({ transcript: "t1", attached }));
+  expect(lookOf(clip, attached + 95_000).time).toBe("1:35");
+});
+
+// R-1023, R-1024
+it("draws no word of where a recording has got, and no button in words, in any state", () => {
+  const words = (html: string) => html.replace(/<[^>]*>/g, "").trim();
+  expect(words(ROW)).toBe("×");
+  const clip = Object.assign(clipOf(memo()), { seconds: 720, voices: [{}, {}] });
+  const drawn = Object.values(Stage).flatMap((stage) =>
+    [false, true].map((held) => {
+      const look = lookOf({ ...clip, stage, held }, clip.attached + 41_000);
+      return [look.instead ?? look.name, look.time ?? words(look.values ?? "")];
+    }),
+  );
+  const name = "Talk with Uncle Gerald.m4a";
+  expect(new Set(drawn.map((one) => one.join(" | ")))).toEqual(
+    new Set([`${name} | 0:41`, `${name} | `, "No speech | ", `${name} | ?`, `${name} | 12 min`]),
+  );
+});
+
+// R-1024
+it("puts a mark before the title of what was sent, a recording's whatever its title", () => {
+  const talk: api.Heard = { transcription: "t1", voices: {}, title: "28 Dec 1:19 PM", date: "2026-12-28" };
+  expect([kindSent(talk), kindSent(pdf())]).toEqual([Kind.Recording, Kind.Page]);
+  const [recording, page] = [fileChip(talk.title, null, false, kindSent(talk)), fileChip("Mom's letter.pdf")];
+  const mark = (chip: string) => chip.match(/<svg class="att-kind".*?<\/svg>(?=<span>)/)![0];
+  expect(mark(recording)).not.toBe(mark(page));
+});
+
+// R-0828, R-1011, R-1024
+it("marks a recording, a photo and a document apart by the file's name", () => {
+  const named = (name: string, type = "") => kindOf({ name, type });
+  expect([named("a.M4A"), named("talk", "audio/mp4"), named("b.HEIC"), named("c.pdf"), named("d.txt")]).toEqual([
+    Kind.Recording, Kind.Recording, Kind.Photo, Kind.Page, Kind.Page,
+  ]);
 });
 
 // R-1011
@@ -202,7 +249,9 @@ class Stand implements Means {
   }
 
   live = () => this.open;
-  draw = () => void this.stages.push(this.clip.stage);
+  draw = () => {
+    if (this.stages.at(-1) !== this.clip.stage) this.stages.push(this.clip.stage);
+  };
   upload = async (clip: Clip) => {
     this.uploads.push(clip.upload);
     return Stand.next<string>(this.takes);
@@ -245,6 +294,24 @@ describe("a recording on its way to its transcript", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  // R-1022
+  it("holds the ring where it stood while the upload waits, and lets it go once the upload is taken", async () => {
+    const clip = clipOf(memo());
+    const cut = () => {
+      clip.sent = 0.42;
+      return lost();
+    };
+    const means = new Stand(clip, [done], [cut, () => "t1"]);
+    const looks: ReturnType<typeof lookOf>[] = [];
+    means.draw = () => void looks.push(lookOf(clip, Date.now()));
+    await transcript(clip, means);
+    expect(looks).toMatchObject([
+      { sent: 0, held: false },
+      { sent: 0.42, held: true, say: "Waiting for a connection" },
+      { sent: 1, held: false, say: "Transcribing" },
+    ]);
   });
 
   // R-1022
@@ -390,14 +457,12 @@ describe("a recording on its way to its transcript", () => {
   it("offers Try again only while there is a transcript to ask for or sound to upload", async () => {
     const named = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
     expect(await transcript(named, new Stand(named, [broke]))).toBeNull();
-    expect(clipChip(named, 0)).toContain('data-act="again"');
+    expect(lookOf(named, 0)).toMatchObject({ out: true, again: true });
     expect(await transcript(named, new Stand(named, [gone]))).toBeNull();
-    expect(clipChip(named, 0)).toContain("Could not transcribe");
-    expect(clipChip(named, 0)).not.toContain('data-act="again"');
-    expect(clipChip(named, 0)).toContain('data-act="remove"');
+    expect(lookOf(named, 0)).toMatchObject({ out: true, again: false });
     const whole = clipOf(memo());
     expect(await transcript(whole, new Stand(whole, [refused]))).toBeNull();
-    expect(clipChip(whole, 0)).toContain('data-act="again"');
+    expect(lookOf(whole, 0)).toMatchObject({ out: true, again: true });
   });
 
   // R-1022
@@ -497,7 +562,7 @@ describe("a transcribed recording after the page reloads", () => {
     await heard(named, talk(), [gerald], () => {});
     expect(named.stage).toBe(Stage.Named);
     expect(named.saved).toEqual(saved);
-    expect(clipChip(named, 0)).toContain("Talk with Gerald");
+    expect(lookOf(named, 0).name).toBe("Talk with Gerald");
   });
 
   // R-1022
@@ -538,7 +603,7 @@ describe("a transcribed recording after the page reloads", () => {
     kept.add(new Blob(["sound"]), 150, 0, "audio/mp4");
     const drop = vi.fn();
     const box: Attachment = Object.assign(Object.create(Attachment.prototype), {
-      kept, clip, recorder: { drop, busy: () => false }, picked: new Picked(), slot: {}, run: 0,
+      kept, clip, recorder: { drop, busy: () => false }, picked: new Picked(), run: 0, draw: () => {},
     });
     box.signingOut();
     await kept.written();
@@ -590,17 +655,22 @@ describe("the one recording the box and the device hold", () => {
       kept.add(new Blob(["made"]), 1, 0, "audio/mp4");
       return new File(["made"], "Recording.m4a", { type: "audio/mp4" });
     };
+    const bar = new Set<string>();
+    const classList = { toggle: (name: string, on: boolean) => (on ? bar.add(name) : bar.delete(name)) };
+    const page = { button: { hidden: false }, bar, waits: [] as (Wait | null)[] };
     const box = Object.assign(Object.create(Attachment.prototype), {
       kept, recorder: { offer, record, busy: () => false }, clip: null, going: null, offering: false,
-      picked: new Picked(), slot: {}, run: 0,
+      picked: new Picked(), run: 0, row: { draw: () => {}, clear: () => {} }, button: page.button,
+      field: { parentElement: { classList } }, waits: (why: Wait | null) => page.waits.push(why),
     });
-    return { box, kept, offer };
+    return { box, kept, offer, page };
   }
   const settle = async (kept: KeptRecording) => {
     await new Promise((wait) => setTimeout(wait, 5));
     await kept.written();
   };
   const wav = () => new File(["picked"], "Uncle.wav", { type: "audio/wav", lastModified: 5000 });
+  const RECORDINGS = ["a picked file", "a recording made in the app"];
   const kinds: Record<string, (box: { pick(file: File): void; record(): Promise<void> }) => unknown> = {
     "a picked file": (box) => box.pick(wav()),
     "a recording made in the app": (box) => box.record(),
@@ -608,7 +678,7 @@ describe("the one recording the box and the device hold", () => {
   };
 
   // R-1022
-  it.each(["a picked file", "a recording made in the app"])(
+  it.each(RECORDINGS)(
     "carries on after a reload during its upload, under the same id with one transcript: %s",
     async (kind) => {
       const first = opened();
@@ -620,6 +690,7 @@ describe("the one recording the box and the device hold", () => {
       expect(uploads).toHaveLength(2);
       expect(uploads[1][0]).toBe(uploads[0][0]);
       expect(uploads[1][2]).toBe(uploads[0][2]);
+      expect(second.box.clip.attached).toBe(first.box.clip.attached);
       expect(second.offer).not.toHaveBeenCalled();
       taken[1]("t1");
       await settle(second.kept);
@@ -632,51 +703,84 @@ describe("the one recording the box and the device hold", () => {
     },
   );
 
-  // R-1022
-  it.each(
-    ["a picked file", "a recording made in the app"].flatMap((earlier) =>
-      Object.keys(kinds).map((later) => [earlier, later]),
-    ),
-  )("lets %s go completely, transcript and all, when its place is taken by %s", async (earlier, later) => {
-    const { box, kept } = opened();
-    kinds[earlier](box);
-    await settle(kept);
-    taken[0]("t1");
-    await settle(kept);
-    const before = uploads[0][0];
-    kinds[later](box);
-    await settle(kept);
-    expect(deleted).toEqual(["t1"]);
-    const again = opened();
-    const back = await again.box.offer();
-    expect(back).toBe(later !== "a document");
-    if (back) expect([again.box.clip.upload, again.box.clip.id]).toEqual([uploads[1][0], ""]);
-    else expect(shelf.kept.size).toBe(0);
-    expect(uploads.slice(1).map(([id]) => id)).not.toContain(before);
-  });
+  // R-1022, R-1024
+  it.each(["a document", ...RECORDINGS].flatMap((earlier) => Object.keys(kinds).map((later) => [earlier, later])))(
+    "keeps %s in the box, whole, when %s is to take its place",
+    async (earlier, later) => {
+      const { box, kept } = opened();
+      kinds[earlier](box);
+      await settle(kept);
+      taken[0]?.("t1");
+      await settle(kept);
+      const before = [box.clip, box.picked.file];
+      kinds[later](box);
+      await settle(kept);
+      expect([box.clip, box.picked.file]).toEqual(before);
+      expect(uploads.length).toBe(earlier === "a document" ? 0 : 1);
+      expect(deleted).toEqual([]);
+      if (earlier === "a document") return expect(shelf.kept.size).toBe(0);
+      const again = opened();
+      expect(await again.box.offer()).toBe(true);
+      expect([again.box.clip.upload, again.box.clip.id]).toEqual([uploads[0][0], "t1"]);
+    },
+  );
 
-  // R-1022
-  it("lets the unsent one go as soon as a new recording starts, since the device keeps only the new one", async () => {
+  // R-1022, R-1024
+  it.each(RECORDINGS)(
+    "puts one of this diagram that is only on the device back in the box, instead of %s",
+    async (later) => {
+      const first = opened();
+      first.box.pick(wav());
+      await settle(first.kept);
+      taken[0]("t1");
+      await settle(first.kept);
+      const next = opened();
+      kinds[later](next.box);
+      await settle(next.kept);
+      expect(next.box.clip.id).toBe("t1");
+      expect(deleted).toEqual([]);
+    },
+  );
+
+  // R-1024
+  it("refuses a file dropped on the chat while something is attached or being recorded, and does not light up", async () => {
     const { box, kept } = opened();
-    box.pick(wav());
-    await settle(kept);
-    taken[0]("t1");
-    await settle(kept);
-    box.recorder.record = (_: unknown, starting: () => void) => {
-      starting();
-      return new Promise(() => {});
+    const on: Record<string, (e: unknown) => void> = {};
+    const lit = new Set<string>();
+    const screen = {
+      addEventListener: (kind: string, heard: (e: unknown) => void) => (on[kind] = heard),
+      classList: {
+        toggle: (name: string, is: boolean) => (is ? lit.add(name) : lit.delete(name)),
+        remove: (name: string) => lit.delete(name),
+      },
     };
-    void box.record();
-    await settle(kept);
-    expect(deleted).toEqual(["t1"]);
+    dropsOn(screen as unknown as HTMLElement, () => box.vacant(), (file) => box.pick(file));
+    const drop = (file: File) => {
+      const dataTransfer = { types: ["Files"], files: [file], dropEffect: "copy" };
+      const preventDefault = vi.fn();
+      on.dragover({ dataTransfer, preventDefault });
+      const seen = [lit.has("dropping"), dataTransfer.dropEffect];
+      on.drop({ dataTransfer, preventDefault });
+      expect(preventDefault).toHaveBeenCalledTimes(2);
+      return seen;
+    };
+    box.recorder.busy = () => true;
+    expect(drop(pdf())).toEqual([false, "none"]);
     expect(box.has()).toBe(false);
+    box.recorder.busy = () => false;
+    expect(drop(pdf())).toEqual([true, "copy"]);
+    expect(box.picked.file.name).toBe("Mom's letter.pdf");
+    for (const file of [wav(), new File(["a"], "notes.md")]) expect(drop(file)).toEqual([false, "none"]);
+    await settle(kept);
+    expect([box.picked.file.name, box.clip, uploads]).toEqual(["Mom's letter.pdf", null, []]);
   });
 
   // R-1022
-  it("deletes the transcript of an upload answered only after its place was taken", async () => {
+  it("deletes the transcript of an upload answered only after it was taken out", async () => {
     const { box, kept } = opened();
     box.pick(wav());
     await settle(kept);
+    box.clear(true);
     box.pick(new File(["other"], "Aunt.wav", { type: "audio/wav" }));
     await settle(kept);
     taken[0]("t1");
@@ -684,6 +788,51 @@ describe("the one recording the box and the device hold", () => {
     expect(deleted).toEqual(["t1"]);
     expect(kept.now()!.title).toBe("Aunt.wav");
     expect(kept.now()!.transcript).toBeUndefined();
+  });
+
+  // R-1023, R-1024
+  it("has no paperclip while anything is attached, and asks for words only once it can go", async () => {
+    const { box, kept, page } = opened();
+    const seen = () => ({ paperclip: !page.button.hidden, attached: page.bar.has("att"), waits: page.waits.at(-1) });
+    box.pick(wav());
+    await settle(kept);
+    for (const [stage, waits] of [
+      [Stage.Uploading, Wait.Work],
+      [Stage.Transcribing, Wait.Work],
+      [Stage.Failed, Wait.Work],
+      [Stage.Silent, Wait.Work],
+      [Stage.Naming, Wait.Names],
+      [Stage.Named, null],
+    ] as const) {
+      box.clip.stage = stage;
+      box.draw();
+      expect(seen()).toEqual({ paperclip: false, attached: true, waits });
+    }
+    box.clear(true);
+    expect(seen()).toEqual({ paperclip: true, attached: false, waits: null });
+    box.pick(pdf());
+    expect(seen()).toEqual({ paperclip: false, attached: true, waits: null });
+    const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+    expect(theme).toContain("#inbar.att.wait > .field > [contenteditable]:empty { display: none; }");
+    expect(theme).toContain(".att-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);");
+  });
+
+  // R-1024
+  it("asks who each speaker is only once the transcript is in, though an earlier page kept the suggestions", async () => {
+    const { box, kept } = opened();
+    const asks = vi.fn(async () => null);
+    box.naming = asks;
+    box.pick(wav());
+    await settle(kept);
+    box.clip.voices = [{ label: "A", said: "Where were you born?", suggestion: null }];
+    for (const stage of [Stage.Uploading, Stage.Transcribing, Stage.Failed]) {
+      box.clip.stage = stage;
+      box.askWho();
+    }
+    expect(asks).not.toHaveBeenCalled();
+    box.clip.stage = Stage.Naming;
+    box.askWho();
+    expect(asks).toHaveBeenCalledOnce();
   });
 
   // R-1012, R-1022

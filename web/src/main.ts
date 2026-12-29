@@ -52,7 +52,7 @@ import { among, family, untold } from "./snapshots";
 import { reopen, type Kept } from "./plays";
 import { dragScroll } from "./drag";
 import { toast } from "./toast";
-import { Attachment, nameOf } from "./attachment";
+import { Attachment, kindSent, nameOf } from "./attachment";
 import { Recording } from "./recording";
 import { LongNotes, type Projection } from "./longnotes";
 import { BACK } from "./tokens";
@@ -294,8 +294,13 @@ const chat = new Chat($("chat"), $("composer"), {
 });
 
 const naming = new Recording($("chat-screen"));
-const attachment = new Attachment($("attach"), $("composer").parentElement!, $("chat-screen"), $("chat"), (...asked) =>
-  naming.name(...asked),
+const attachment = new Attachment(
+  $("attach"),
+  $("composer").parentElement!,
+  $("chat-screen"),
+  $("chat"),
+  (...asked) => naming.name(...asked),
+  (why) => chat.waits(why),
 );
 const longNotes = new LongNotes($("chat-screen"), window.BOOTSTRAP.notes);
 
@@ -1167,7 +1172,7 @@ async function send(): Promise<void> {
   if (!(await typing.free())) return;
   const statement = chat.draft();
   if (!statement && !attachment.has()) return;
-  if (attachment.waiting()) return toast("The recording is not ready yet");
+  if (attachment.waiting()) return attachment.askWho();
   // sent while the coach replies, it waits in the box for the reply to end,
   // and never changes the reply under way (R-0636)
   if (inFlight) return chat.keep();
@@ -1208,7 +1213,7 @@ function post(statement: string, file: File | api.Heard | null = null): void {
   if ((!statement && !file) || inFlight || looking()) return;
   track.tap(Feature.SendMessage);
   const bubble = chat.add(Role.User, statement);
-  if (file) attachment.show(bubble, nameOf(file));
+  if (file) attachment.show(bubble, nameOf(file), null, false, null, kindSent(file));
   const lapsed = chat.sent();
   feedback();
   void deliver(api.turnId(), statement, file, bubble, lapsed);

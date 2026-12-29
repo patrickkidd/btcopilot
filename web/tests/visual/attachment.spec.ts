@@ -53,9 +53,11 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
 
   // picked, then taken out again with its cross
   await picker(page).setInputFiles(file("notes.pdf", "application/pdf"));
-  await expect(picked(page).locator(".chip")).toHaveText("notes.pdf");
+  await expect(picked(page).locator(".att-name")).toHaveText("notes.pdf");
+  await expect(page.locator("#attach")).toBeHidden();
   await picked(page).locator(".cardx").click();
   await expect(picked(page)).toBeHidden();
+  await expect(page.locator("#attach")).toBeVisible();
 
   // dropped on the chat on a computer
   await page.locator("#chat").evaluate((chat) => {
@@ -64,7 +66,7 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
     chat.dispatchEvent(new DragEvent("dragover", { dataTransfer: drag, bubbles: true, cancelable: true }));
     chat.dispatchEvent(new DragEvent("drop", { dataTransfer: drag, bubbles: true, cancelable: true }));
   });
-  await expect(picked(page).locator(".chip")).toHaveText("letter.md");
+  await expect(picked(page).locator(".att-name")).toHaveText("letter.md");
 
   // sent: the name is on the message, still, while the server reads it
   await page.locator("#composer").fill("Here is her letter");

@@ -1,4 +1,5 @@
 import { esc, el, flash, shift } from "./dom";
+import { Wait } from "./attachedrow";
 import { askedChip, chipOf, drawn, face, LEAD, Lead, pill, token, tokenize } from "./chips";
 import { hush, say } from "./speech";
 import { INFO, notesView, type Notes } from "./notes";
@@ -176,6 +177,8 @@ export class Chat {
   /** The words in the box were sent while the coach was replying, and go the
    * moment the reply ends. */
   held = false;
+  /** Why what is attached cannot be sent yet, said on the dimmed Send. */
+  private wait: Wait | null = null;
   private bar: HTMLElement;
   private button: HTMLButtonElement;
 
@@ -434,10 +437,18 @@ export class Chat {
     this.mark();
   }
 
+  /** What is attached holds the message back, or, null, no longer does. */
+  waits(why: Wait | null): void {
+    this.wait = why;
+    this.bar.classList.toggle("wait", why !== null);
+    this.mark();
+  }
+
   private mark(): void {
     const stop = this.stops();
     this.bar.classList.toggle("stop", stop);
-    this.button.setAttribute("aria-label", stop ? "Stop" : "Send");
+    this.button.setAttribute("aria-label", stop ? "Stop" : (this.wait ?? "Send"));
+    this.button.setAttribute("aria-disabled", String(!stop && this.wait === Wait.Work));
   }
 
   /** A line the app says rather than either speaker, centred between the

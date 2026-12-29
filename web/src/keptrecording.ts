@@ -29,6 +29,8 @@ export interface About {
   /** The id its upload goes under, from the moment it is in the message box;
    * none while it is still being made. */
   upload?: string;
+  /** When it was put in the message box, in milliseconds. */
+  attached?: number;
   /** The transcript the server started from the upload. */
   transcript?: string;
   /** Its message was sent, and no answer to it has come yet. */

@@ -59,7 +59,7 @@ it("rebuilds on Keep the same bytes, kind and name Stop would have given", async
   const file = rebuilt((await new KeptRecording(async () => memory).find())!);
   expect(await file.text()).toBe("one two three four five six seven eight nine ten eleven twelve");
   expect(file.type).toBe("audio/mp4");
-  expect(file.name).toBe("Recording 2026-11-21 14.05.m4a");
+  expect(file.name).toBe("21 Nov 2:05 PM");
   expect(file.lastModified).toBe(about.started);
 });
 
@@ -68,11 +68,11 @@ it("keeps the upload and its transcript with the recording, and finds them after
   const { kept, memory } = recorded();
   kept.mark({ upload: "u1" });
   expect([kept.holds("u1"), kept.holds("u2")]).toEqual([true, false]);
-  kept.mark({ transcript: "t1" });
+  kept.mark({ transcript: "t1", attached: 5000 });
   await kept.written();
   const page = new KeptRecording(async () => memory);
   const found = (await page.find())!;
-  expect(found.about).toEqual({ ...about, seconds: 12, upload: "u1", transcript: "t1" });
+  expect(found.about).toEqual({ ...about, seconds: 12, upload: "u1", transcript: "t1", attached: 5000 });
   expect(found.pieces).toHaveLength(12);
   expect([page.holds("u1"), page.elsewhere(7), page.elsewhere(8)]).toEqual([true, false, true]);
   page.forget();

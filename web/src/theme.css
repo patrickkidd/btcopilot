@@ -1178,8 +1178,9 @@ button { font-family: inherit; }
 .vt-shadow > .ask { margin-top: 9px; color: var(--faint); font-weight: 500; }
 .vt-said { margin: 10px -12px 0; padding: 8px 12px 0; border-top: 1px solid var(--line); font: 500 13px/1.45 var(--mono); color: var(--faint); }
 .inbar.off .field { opacity: 0.55; }
-.inbar.off .send::before { background: var(--line); }
-.inbar.off .send { color: var(--faint); cursor: default; }
+.inbar:is(.off, .wait:not(.stop)) .send::before { background: var(--line); }
+.inbar:is(.off, .wait:not(.stop)) .send { color: var(--faint); cursor: default; }
+.send[aria-disabled="true"]:active { filter: none; }
 /* the coach's own notes on a turn, for admins and auditors, popped out of the
    bubble they belong to */
 .notes-veil {
@@ -1301,16 +1302,64 @@ button { font-family: inherit; }
 .bub > .file:only-child { margin-bottom: 0; }
 .chip.file:is(.reading, .untaken) { opacity: 0.6; cursor: default; }
 .chip.file.reading::after { content: " · reading"; }
-/* the file picked for the next message, in the box with its cross */
-.field > .attached { grid-area: slot; display: flex; align-items: center; padding-top: 4px; }
-.field > .attached[hidden] { display: none; }
-.field > .attached .chip { max-width: calc(100% - 44px); cursor: default; }
-.field > .attached .cardx { position: static; flex: none; }
-/* a recording in the box: where it has got, as values beside its name */
-.field > .attached { flex-wrap: wrap; gap: 4px 8px; }
-.field > .attached .chip:disabled { opacity: 1; }
-.att-v { font: 400 12px/1.35 var(--mono); color: var(--faint); white-space: nowrap; }
-.att-act { min-height: 44px; padding: 0 4px; background: none; border: none; font: 500 15px var(--sans); color: var(--data); cursor: pointer; }
+/* one line: the name gives way before the mark and " · reading" do */
+.chip.file { display: inline-flex; align-items: center; white-space: pre; }
+.chip.file > span { overflow: hidden; text-overflow: ellipsis; }
+.chip.file .att-kind { flex: none; width: 14px; height: 14px; margin-right: 5px; }
+/* The attachment's row in the message box: mark, name, values, cross. One
+   line, 42px inside the box's hairlines, so the box keeps its 44px. */
+.field > .attached { grid-area: slot; display: flex; align-items: center; height: 42px; }
+.att-open {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 44px;
+  margin: -1px 8px -1px -1px;
+  display: flex;
+  align-items: center;
+  border-radius: 22px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.att-open[role="button"] { cursor: pointer; }
+.att-open[role="button"]:active { background: var(--tint); }
+.att-mark { flex: none; position: relative; width: 44px; height: 44px; display: grid; place-items: center; color: var(--data); }
+.att-kind { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.att-ring { position: absolute; inset: 6px; width: 32px; height: 32px; transform: rotate(-90deg); fill: none; transition: opacity var(--speed-pop); }
+.att-ring.off { opacity: 0; }
+.att-track { stroke: var(--line); stroke-width: 1.5; }
+.att-gone { stroke: var(--data); stroke-width: 2; stroke-linecap: round; transition: stroke-dashoffset var(--speed-pop) linear, stroke var(--speed-pop), opacity var(--speed-pop); }
+/* all of it has gone up: the full ring draws in to an arc that goes round it */
+.att-ring.turns { animation: att-turn var(--speed-ring) linear infinite; }
+.att-ring.turns .att-gone { stroke-dashoffset: 75; animation: att-short 0.4s; }
+@keyframes att-turn { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }
+@keyframes att-short { from { stroke-dashoffset: 0; } }
+.att-name { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 400 15px/1.3 var(--sans); color: var(--ink); }
+.att-vals { flex: none; display: flex; align-items: center; margin-left: 8px; }
+.att-v { font: 400 13px/18px var(--mono); color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.att-vals svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.field > .attached .chip { display: inline-flex; align-items: center; gap: 3px; margin: 0; max-width: none; cursor: inherit; }
+.att-act { flex: none; position: relative; width: 44px; height: 44px; margin: -1px 8px -1px 0; padding: 0; display: grid; place-items: center; background: none; border: none; color: var(--ask-text); cursor: pointer; }
+.att-act::before { content: ""; position: absolute; inset: 7px; border: 1px solid var(--ask); border-radius: 50%; }
+.att-act:active { color: var(--ask-press); }
+.att-act:active::before { background: var(--ask-tint); }
+.att-act svg { position: relative; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.attached > .cardx { position: static; flex: none; margin: -1px -1px -1px 0; }
+/* said to a screen reader, never drawn */
+.att-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* waiting for a connection: the ring stands still and pale */
+.attached.still .att-gone { stroke: var(--faint); opacity: 0.5; }
+:is(.attached.still .att-ring, .att-ring.off) { animation-play-state: paused; }
+/* refused, or no speech in it */
+.attached.out .att-mark { color: var(--faint); }
+/* a part that arrives fades in; the row itself is never built again */
+@keyframes att-in { from { opacity: 0; } }
+.attached :is(.att-kind, .att-name, .att-vals > *, .att-act) { animation: att-in var(--speed-pop); }
+@media (prefers-reduced-motion: reduce) {
+  .att-ring, .att-gone { transition: none; }
+  .att-ring.turns, .att-ring.turns .att-gone, .attached :is(.att-kind, .att-name, .att-vals > *, .att-act) { animation: none; }
+}
 .ap-rows { margin: 0 -16px 8px; }
 .ap-rows .sn-row { width: 100%; border-left: none; border-right: none; border-bottom: none; background: none; color: inherit; font: inherit; text-align: left; }
 /* recording in the app: the running time, and why it stopped early */
@@ -1327,6 +1376,12 @@ button { font-family: inherit; }
 }
 #inbar > .field > [contenteditable] { grid-area: words; padding-left: 0; }
 #inbar > .field > .held { grid-area: held; padding-left: 0; }
+/* The box holds an attachment: the paperclip's column closes and the row takes
+   its line, the words under the name; nothing asks for words, and Send is
+   dimmed, until it can go. */
+#inbar.att > .field { grid-template: "slot" auto "words" auto "held" auto / minmax(0, 1fr); }
+#inbar.att > .field > :is([contenteditable], .held) { padding-left: 43px; }
+#inbar.att.wait > .field > [contenteditable]:empty { display: none; }
 .fs-glyph.clip { grid-area: clip; margin: -1px 0 -1px -1px; border-radius: 22px; }
 .fs-glyph.clip::before { content: none; }
 .fs-glyph.clip:active { background: var(--tint); }
