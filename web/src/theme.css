@@ -1973,6 +1973,9 @@ button { font-family: inherit; }
   transform: translateY(100%);
   transition: transform 0.26s cubic-bezier(0.4, 0, 0.7, 0.5);
 }
+/* a drawer over the chat covers everything on it, the folded timeline
+   included, which stands on its own layer */
+#chat-screen > :is(.fs-scrim, .fs-sheet) { z-index: 7; }
 .fs-sheet.in {
   transform: none;
   transition-timing-function: cubic-bezier(0.3, 1.25, 0.5, 1);

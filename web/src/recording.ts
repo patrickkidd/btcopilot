@@ -131,6 +131,16 @@ export const respoken = (voices: Record<string, api.Named>, ids: Map<string, num
 
 const among = (people: Person[], id: number) => people.some((one) => one.id === id);
 
+/** A Clinician box unticked: the person chosen before it was ticked is back,
+ * suggested only if they were; with nobody before, the speaker is asked again
+ * and nothing stands suggested. */
+export function untick(draft: Draft, label: string, before?: { choice: Choice; suggested: boolean }): void {
+  draft.suggested.delete(label);
+  if (!before) return void draft.chosen.delete(label);
+  draft.chosen.set(label, before.choice);
+  if (before.suggested) draft.suggested.add(label);
+}
+
 /** What was kept may name a person taken out of the diagram since: that
  * speaker is asked again, and that person is no longer suggested. */
 export const standing = (draft: Draft, people: Person[]): Draft => {
@@ -419,13 +429,8 @@ export class Recording {
   private tick(label: string): void {
     const choice = this.draft.chosen.get(label);
     if (choice?.who === Who.Clinician) {
-      const before = this.unticked.get(label);
+      untick(this.draft, label, this.unticked.get(label));
       this.unticked.delete(label);
-      if (!before) this.draft.chosen.delete(label);
-      else {
-        this.draft.chosen.set(label, before.choice);
-        if (before.suggested) this.draft.suggested.add(label);
-      }
       this.changed(this.draft);
       return this.redraw(label);
     }

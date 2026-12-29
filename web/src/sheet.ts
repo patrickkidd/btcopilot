@@ -34,8 +34,10 @@ export class Sheet {
   show(html: string): void {
     this.panel.innerHTML = html;
     if (this.up) return;
-    // the last one raised is over the rest
+    // the last one raised is over the rest, and takes taps though one raised
+    // before it stilled it
     this.host.append(this.scrim, this.panel);
+    this.scrim.inert = this.panel.inert = false;
     window.clearTimeout(this.hiding);
     this.stilled = [...this.host.children].filter(
       (one): one is HTMLElement =>

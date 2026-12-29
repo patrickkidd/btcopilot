@@ -119,6 +119,25 @@ it("draws where a picked recording has got under its own name: one ring, the spe
   expect(lookOf(clip).values).toBeUndefined();
 });
 
+// R-1025
+it("names a recording made in the app only once it is sent: its title then is its day and time, never shown in the box", () => {
+  const made = new File(["audio"], "28 Dec 1:19 PM.m4a", { type: "audio/mp4" });
+  const clip = Object.assign(clipOf(made), { stage: Stage.Named, seconds: 720, voices: [{}, {}] });
+  expect(lookOf(clip).name).toBe("Recording");
+  expect(lookOf(clip).instead).toBe("");
+  expect(drafted(made, []).title).toBe("28 Dec 1:19 PM");
+});
+
+// R-1034
+it("greys the chip's outline with its mark when the recording is refused or has no speech, and draws its mark at 20px", () => {
+  const clip = Object.assign(clipOf(memo()), { seconds: 720, voices: [{}, {}] });
+  for (const stage of [Stage.Failed, Stage.Silent]) expect(lookOf({ ...clip, stage }).out).toBe(true);
+  expect(lookOf({ ...clip, stage: Stage.Named }).out).toBeFalsy();
+  const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  expect(theme).toContain(".field > .attached.out { border-color: var(--line); }");
+  expect(theme).toContain(".att-kind { width: 20px; height: 20px;");
+});
+
 // R-1034
 it("draws a recording in the box as one chip in the sent file chip's look, its mark and its length side by side", () => {
   const clip = Object.assign(clipOf(memo()), { stage: Stage.Named, seconds: 720, voices: [{}, {}] });

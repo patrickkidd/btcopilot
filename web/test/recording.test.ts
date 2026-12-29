@@ -14,9 +14,11 @@ import {
   standing,
   stands,
   suggestable,
+  untick,
   Who,
   type Choice,
 } from "../src/recording";
+import { Sheet } from "../src/sheet";
 import { SpeakerType } from "../src/spoken";
 import type { Person } from "../src/types";
 import { turn } from "./turn";
@@ -199,4 +201,76 @@ it("reopens a sent recording's speakers as the thread names them, lettered by wh
 it("raises a sent recording's thread, and Who is each speaker, to 8px under the app's header row", () => {
   const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
   expect(theme).toContain(".fs-sheet.fl:has(.rc-thread), #recording-sheet { height: calc(100% - 8px); max-height: none; }");
+});
+
+// R-1029
+it("takes suggested away when a suggested Clinician box is unticked with nobody chosen before it", () => {
+  const draft = { chosen: new Map<string, Choice>([["A", { who: Who.Clinician, name: "" }]]), suggested: new Set(["A"]), title: "", date: "" };
+  untick(draft, "A");
+  expect([...draft.chosen.keys()]).toEqual([]);
+  expect([...draft.suggested]).toEqual([]);
+  expect(speakerBlock(pair[0], draft, heard, [ruth, lena], null)).not.toContain("suggested");
+  const back = { chosen: new Map<string, Choice>([["B", { who: Who.Clinician, name: "Ruth Bell" }]]), suggested: new Set<string>(), title: "", date: "" };
+  untick(back, "B", { choice: { who: Who.Person, id: 5 }, suggested: true });
+  expect(back.chosen.get("B")).toEqual({ who: Who.Person, id: 5 });
+  expect([...back.suggested]).toEqual(["B"]);
+});
+
+/** Just enough of an element for a drawer to be raised and lowered over others. */
+class Box {
+  classes = new Set<string>();
+  children: Box[] = [];
+  parent: Box | null = null;
+  hidden = false;
+  inert = false;
+  tabIndex = 0;
+  innerHTML = "";
+  offsetWidth = 0;
+  classList = {
+    add: (...names: string[]) => names.forEach((one) => this.classes.add(one)),
+    remove: (...names: string[]) => names.forEach((one) => this.classes.delete(one)),
+    contains: (name: string) => this.classes.has(name),
+  };
+  set className(value: string) {
+    this.classes = new Set(value.split(" ").filter(Boolean));
+  }
+  setAttribute() {}
+  focus() {}
+  append(...nodes: Box[]) {
+    for (const one of nodes) {
+      if (one.parent) one.parent.children = one.parent.children.filter((other) => other !== one);
+      one.parent = this;
+      this.children.push(one);
+    }
+  }
+}
+
+// R-1030
+it("lets the third drawer raised over two others take taps, and gives each back as the one over it goes down", () => {
+  vi.stubGlobal("document", { createElement: () => new Box() });
+  vi.stubGlobal("HTMLElement", Box);
+  vi.stubGlobal("window", { setTimeout: () => 0, clearTimeout: () => {} });
+  const host = new Box();
+  const [thread, speakers, list] = ["fl", "rs", "rv"].map((kind) => new Sheet(host as unknown as HTMLElement, kind));
+  const inert = () => [thread, speakers, list].map((one) => [one.scrim.inert, one.panel.inert]);
+  thread.show("");
+  speakers.show("");
+  list.show("");
+  expect(inert()).toEqual([[true, true], [true, true], [false, false]]);
+  expect(host.children.slice(-2)).toEqual([list.scrim, list.panel]);
+  list.lower();
+  expect(inert()).toEqual([[true, true], [false, false], [false, false]]);
+  speakers.lower();
+  expect(inert()[0]).toEqual([false, false]);
+  vi.unstubAllGlobals();
+});
+
+// R-1031
+it("puts a drawer over the chat above the folded timeline, which stands on a layer of its own", () => {
+  const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
+  const layer = (rule: string) => Number(theme.slice(theme.indexOf(`\n${rule} {`)).match(/z-index: (\d+)/)![1]);
+  const drawers = layer("#chat-screen > :is(.fs-scrim, .fs-sheet)");
+  expect(drawers).toBeGreaterThan(layer(".folded > .pic"));
+  expect(drawers).toBeGreaterThan(layer(".pic.sliding"));
+  expect(drawers).toBeGreaterThan(layer(".view .card"));
 });
