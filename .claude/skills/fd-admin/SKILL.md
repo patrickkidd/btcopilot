@@ -539,7 +539,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin quality replay <discussion_id> <model> <reference_diagram_id>`
 
-Replay a session's words on MODEL onto a scratch record, score it against the record Patrick corrected, and append one ledger line. It spends on the model and writes scratch records. MODEL is a model alias; the coach's own is opus-5.5.
+Replay a session's words on MODEL onto a scratch record, score it against the record Patrick corrected, and append one ledger line. It spends on the model and writes scratch records. MODEL is a model alias; the coach's own is opus-5.6.
 
 Changes something: needs `--yes`.
 
@@ -556,7 +556,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin quality replay-person <user_id> <model>`
 
-Replay the words of the live coach turns one person took, oldest first, on MODEL onto one scratch record that starts as their record stood before the first, score it against their record as it stood after the last, keep the pass and append one ledger line. A key a kept pass already holds is not run again. MODEL is a model alias; the coach's own is opus-5.5.
+Replay the words of the live coach turns one person took, oldest first, on MODEL onto one scratch record that starts as their record stood before the first, score it against their record as it stood after the last, keep the pass and append one ledger line. A key a kept pass already holds is not run again. MODEL is a model alias; the coach's own is opus-5.6.
 
 Changes something: needs `--yes`.
 
