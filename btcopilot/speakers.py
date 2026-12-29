@@ -11,9 +11,11 @@ import uuid
 from dataclasses import dataclass
 
 from btcopilot import coverage, prompts, profile
+from btcopilot.llmutil import GEMINI_RESPONSE_MODEL
 from btcopilot.metered import Metered
 from btcopilot.models import Diagram, TokenMeter
 from btcopilot.models.modelcall import Purpose
+from btcopilot.schema import DiagramData
 from btcopilot.transcription import full_name
 
 # Each speaker's opening turns the model reads; who someone is is said early.
@@ -169,13 +171,19 @@ def stood_in(voices: list[dict], guesses: dict[str, dict | None], people: list[d
 
 def suggested(utterances: list[dict], diagram: Diagram, user) -> list[dict]:
     """[{label, said, suggestion}] for every voice. One structured call on the
-    response model, charged to the person as a file's read is."""
+    Gemini Flash model, charged to the person as a file's read is."""
     voices = first(utterances)
     if not voices:
         return []
     meter = Metered(user.id, diagram.id, uuid.uuid4().hex, Purpose.Transcribe)
     try:
-        answer = meter.asked(prompt(utterances, diagram, user), Guesses, SCHEMA, TOKENS)
+        answer = meter.structured(
+            prompt(utterances, diagram, user),
+            Guesses,
+            SCHEMA,
+            TOKENS,
+            model=GEMINI_RESPONSE_MODEL,
+        )
     finally:
         TokenMeter.charge(user.id, meter.spent)
     people = diagram.get_diagram_data().people
@@ -185,3 +193,20 @@ def suggested(utterances: list[dict], diagram: Diagram, user) -> list[dict]:
         if guess.speaker not in guesses:
             guesses[guess.speaker] = kept(guess, utterances, found)
     return stood_in(voices, guesses, people)
+
+
+def unnamed(data: DiagramData) -> list[int]:
+    """The people the page must ask a name for: no first or last name, or the
+    diagram's own person still under the placeholder (R-1035)."""
+    own = profile.own(data)
+    return [
+        p["id"]
+        for p in data.people
+        if not full_name(p).strip()
+        or (
+            own is not None
+            and p["id"] == own["id"]
+            and p.get("name") == profile.PLACEHOLDER_NAME
+            and not (p.get("last_name") or "").strip()
+        )
+    ]

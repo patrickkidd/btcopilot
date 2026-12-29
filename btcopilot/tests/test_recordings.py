@@ -20,7 +20,7 @@ from werkzeug.exceptions import Conflict
 import btcopilot
 from btcopilot import diagramjson, transcription
 from btcopilot.extensions import db
-from btcopilot.llmutil import Parsed, Served, Spent, Unreadable
+from btcopilot.llmutil import GEMINI_RESPONSE_MODEL, Parsed, Served, Spent, Unreadable
 from btcopilot.models import (
     Diagram,
     ModelCall,
@@ -680,9 +680,11 @@ def guessed(monkeypatch):
     class Answered:
         guesses: list[Guess] = []
         prompts: list[str] = []
+        models: list[str] = []
 
     def call(prompt, response_format, schema=None, limit=None, model=None):
         Answered.prompts.append(prompt)
+        Answered.models.append(model)
         return Parsed(
             Guesses(speakers=Answered.guesses),
             Spent(input=900, output=80),
@@ -711,7 +713,7 @@ def voices(web, token) -> list[dict]:
         "/app/recordings/voices",
         json={"utterances": UTTERANCES},
         headers={"X-CSRFToken": token},
-    ).get_json()
+    ).get_json()["voices"]
 
 
 def resting(who, person_id, name, because, said_by) -> dict:
@@ -752,6 +754,7 @@ def test_a_suggestion_needs_its_words_in_the_transcript_from_the_speaker_named(
         ("C", "That's not how I remember it, Ada.", stand_in(1)),
     ]
     assert "1: Ada Hale" in guessed.prompts[0]
+    assert guessed.models == [GEMINI_RESPONSE_MODEL]
     row = ModelCall.query.filter_by(purpose=Purpose.Transcribe).one()
     assert (row.user_id, row.diagram_id, row.input_tokens) == (test_user.id, family.id, 900)
     meter = TokenMeter.query.filter_by(user_id=test_user.id).one()
@@ -811,6 +814,28 @@ def test_a_named_person_takes_no_name_and_a_clinician_keeps_the_one_heard(
     ]
 
 
+def test_the_answer_names_the_people_who_have_no_name(web, token, test_user, guessed):
+    # R-1035
+    diagram = test_user.free_diagram
+    data = diagram.get_diagram_data()
+    data.people = [
+        asdict(Person(id=1, name="User")) | {"primary": True},
+        asdict(Person(id=2, name=" ", last_name="")),
+        asdict(Person(id=3, name="Hugh", last_name="Hale")),
+        asdict(Person(id=4, name="User", last_name="Hale")),
+        asdict(Person(id=5, name=None, last_name="Hale")),
+    ]
+    data.lastItemId = 5
+    diagram.set_diagram_data(data)
+    db.session.commit()
+    answered = web.post(
+        "/app/recordings/voices",
+        json={"utterances": UTTERANCES},
+        headers={"X-CSRFToken": token},
+    ).get_json()
+    assert answered["unnamed_person_ids"] == [1, 2]
+
+
 @pytest.mark.parametrize(
     "failure, paid",
     [
@@ -832,7 +857,7 @@ def test_the_speakers_come_under_stand_in_names_when_the_model_fails(
         headers={"X-CSRFToken": token},
     )
     assert answered.status_code == 200
-    assert answered.get_json() == [
+    assert answered.get_json()["voices"] == [
         {"label": "A", "said": "What brings you both in today?", "suggestion": stand_in(1)},
         {"label": "B", "said": "Hugh and I keep fighting about his mother.", "suggestion": stand_in(2)},
         {"label": "C", "said": "That's not how I remember it, Ada.", "suggestion": stand_in(3)},

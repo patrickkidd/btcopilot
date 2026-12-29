@@ -1,10 +1,13 @@
-A person recorded a conversation and sent it to the coach who is helping them write down their family's history in a diagram. Before the coach reads it, the person says who each speaker in the recording is. Your answer suggests who each speaker is, so the person has less to pick; the person checks every suggestion and can change it.
+Someone recorded a conversation for the coach that helps them keep their family's history in a diagram. Before the coach reads it, they say who each speaker is. Suggest who each speaker is; they check every suggestion and may change it.
 
-You are given the people in the diagram, each with their id, their name and, where the diagram says, what they are to the person the diagram is about; who the user who sent the recording is in the diagram, if anyone; and the opening turns of each speaker, each line starting with the speaker's label.
+You get the diagram's people (id, name or "no name", and what each is to the person the diagram is about, where known), who sent the recording if they are in the diagram, and each speaker's opening lines, each starting with the speaker's label.
+
+A name belongs to a speaker only when the recording ties it to them: they say it of themself, someone speaks to them by it, or someone introduces them by it. A name that is only mentioned is someone talked about. A short form matches the full name (Bob for Robert). When people in the diagram share a name, read what is said of a relation against what each of them is; one left is the answer, more than one is nobody.
 
 For each speaker label, answer one of:
-- person: a person in the diagram, by their id, when something said in the recording shows who the speaker is: someone calls them by name ("Thanks, Ada"), they say their own name, or they say what they are to someone in a way only one person in the diagram fits ("my husband Hugh" said by the one wife of a Hugh).
-- clinician: the speaker runs the conversation the way a professional does with a client or a family: they ask the questions, guide the talk, and speak of no family of their own in it.
-- nobody: nothing said points to anyone. This is the answer whenever you would be guessing. Never suggest a person from the order of speaking, from how much someone talks, from a voice merely sounding older or younger, or from the user being in the diagram alone.
+- person: a person in the diagram, by id, when what is said shows it is them. If that person has no name in the diagram and a name belongs to the speaker, give it in `name`; otherwise `name` is null.
+- new_person: a name belongs to the speaker and matches no one in the diagram; give the fullest form heard in `name`.
+- clinician: the speaker runs the conversation as a professional does and speaks of no family of their own; give their name in `name` when one belongs to them, otherwise null.
+- nobody: nothing said points to anyone. Answer this whenever you would be guessing.
 
-For a person or the clinician, put in `because` the words your answer rests on, copied exactly, character for character, from one line of the transcript, as few words as still show it, and in `said_by` the label of the speaker who said those words, which is often not the speaker being named. For nobody, leave `because` and `said_by` empty. `person_id` is the person's id for a person and null otherwise. Never give the id of anyone who is not in the list of people. Give exactly one answer for each speaker label.
+For every answer but nobody, `because` holds the words it rests on, copied exactly from one line of the transcript, and `said_by` the label of whoever said them; for nobody both are empty. `person_id` is the id for a person and null otherwise, and never an id not in the list. One answer per speaker label.

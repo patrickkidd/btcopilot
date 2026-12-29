@@ -11,12 +11,20 @@ spaces), every kept suggestion quotes words said by the speaker it names as
 `said_by`, and no guess, kept or dropped, names an id that is not a person in
 the diagram.
 
-The app makes this call on the response model with Claude's structured output
-option. Here the same prompt and schema go through Claude Code (`claude -p`
-with the schema as its JSON schema) on the subscription, the way the cluster
-cases run (test_clusters.py), so the cases cost nothing; LIVE_SPEAKER_MODEL
-names the model, the app's own by default. Run offline so no key is read:
-`LIVE_REPLAY=only SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt uv run pytest
+The app makes this call on the Gemini Flash model (`GEMINI_RESPONSE_MODEL`,
+R-1035). Here the same prompt and schema go through Claude Code (`claude -p`
+with the schema as its JSON schema) on the subscription, so the cases cost
+nothing but check the wording on Claude only, not on the model the app calls;
+LIVE_SPEAKER_MODEL names the Claude model, the response model by default. Run
+offline so no key is read: `LIVE_REPLAY=only
+SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt uv run pytest
+btcopilot/tests/live/test_speakers.py --e2e`.
+
+The cases on Gemini itself are paid: 9 cases, 3 tries each, 27 calls of about
+900 tokens in and 150 out, about 3.5 cents at Gemini Flash's price. Patrick's
+yes comes first. The command, which runs them through the app's own Gemini
+call with the key the app reads: `LIVE_REPLAY=only LIVE_SPEAKER_GEMINI=1
+SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt uv run pytest
 btcopilot/tests/live/test_speakers.py --e2e`.
 """
 
@@ -28,9 +36,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from btcopilot.llmutil import RESPONSE_MODEL, output_format
+from btcopilot.llmutil import (
+    GEMINI_RESPONSE_MODEL,
+    RESPONSE_MODEL,
+    gemini_structured_sync,
+    output_format,
+)
 from btcopilot.schema import DiagramData, from_dict
-from btcopilot.speakers import SCHEMA, Guesses, first, kept, prompt, stood_in
+from btcopilot.speakers import SCHEMA, TOKENS, Guesses, first, kept, prompt, stood_in
 from btcopilot.tests.live.criterion import passes
 
 MODEL = os.environ.get("LIVE_SPEAKER_MODEL", RESPONSE_MODEL)
@@ -678,6 +691,13 @@ def ask(text: str) -> Guesses:
     return from_dict(Guesses, answer)
 
 
+def gemini(text: str) -> Guesses:
+    """The app's own call on Gemini Flash: paid, run only on Patrick's yes."""
+    return gemini_structured_sync(
+        text, Guesses, schema=SCHEMA, limit=TOKENS, model=GEMINI_RESPONSE_MODEL
+    ).value
+
+
 def norm(name: str | None) -> str:
     return " ".join((name or "").lower().split())
 
@@ -687,7 +707,8 @@ def norm(name: str | None) -> str:
 def test_who_each_speaker_is_rests_on_what_was_said(case):
     # R-1008, R-1009, R-1035
     utterances = case["utterances"]
-    answer = ask(prompt(utterances, Case(case), None))
+    text = prompt(utterances, Case(case), None)
+    answer = gemini(text) if os.environ.get("LIVE_SPEAKER_GEMINI") else ask(text)
     people = {p["id"]: p for p in case["people"]}
     assert all(g.person_id in people for g in answer.speakers if g.person_id is not None)
     guesses = {}

@@ -57,7 +57,8 @@ def transcription_delete(transcript_id: str):
 @bp.route("/recordings/voices", methods=["POST"])
 def recording_voices():
     """What the person is shown when saying who is who: each voice in the
-    transcript with the first thing it said, and who it seems to be. A model
+    transcript with the first thing it said, and who it seems to be, and the
+    people in the diagram with no name, whom the page asks a name for. A model
     call that fails is written down, and every voice goes under a stand-in
     name (R-1022, R-1035). The diagram's own person is there first, so no
     speaker added as someone new becomes the one the diagram is about
@@ -66,8 +67,12 @@ def recording_voices():
     ensure_own_person(diagram)
     db.session.commit()
     utterances = request.get_json()["utterances"]
+    unnamed = speakers.unnamed(diagram.get_diagram_data())
     try:
-        return jsonify(speakers.suggested(utterances, diagram, auth.current_user()))
+        return jsonify(
+            voices=speakers.suggested(utterances, diagram, auth.current_user()),
+            unnamed_person_ids=unnamed,
+        )
     except (Billed, anthropic.AnthropicError, *UNANSWERED) as failed:
         _log.exception("The speakers of a recording go without a suggestion")
         transcription.recorded(
@@ -80,7 +85,8 @@ def recording_voices():
             ObservationKind.TurnFailed,
         )
         return jsonify(
-            speakers.stood_in(
+            voices=speakers.stood_in(
                 speakers.first(utterances), {}, diagram.get_diagram_data().people
-            )
+            ),
+            unnamed_person_ids=unnamed,
         )
