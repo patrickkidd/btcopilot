@@ -520,11 +520,11 @@ def test_the_text_names_a_clinician_and_two_people_and_joins_one_speakers_lines(
     )
 
 
-def test_the_text_of_a_recording_with_no_clinician_and_a_typed_name():
+def test_the_text_of_a_recording_with_no_clinician():
     # R-1009, R-1010
     named = transcription.names(
-        {"A": {"person_id": 1}, "B": {"name": " Uncle Rory "}},
-        [{"id": 1, "name": "Ada", "last_name": None}],
+        {"A": {"person_id": 1}, "B": {"person_id": 2}},
+        [{"id": 1, "name": "Ada", "last_name": None}, {"id": 2, "name": "Rory", "last_name": "Hale"}],
     )
     text = transcription.written(
         transcription.turns(
@@ -537,10 +537,22 @@ def test_the_text_of_a_recording_with_no_clinician_and_a_typed_name():
     assert text.splitlines()[:3] == [
         "Recording: Rory",
         "Recorded on 1 March 2026.",
-        "Speakers: Ada, Uncle Rory.",
+        "Speakers: Ada, Rory Hale.",
     ]
     assert "The clinician" not in text
-    assert text.endswith("Ada\nWhere were you born?\n\nUncle Rory\nGalway.")
+    assert text.endswith("Ada\nWhere were you born?\n\nRory Hale\nGalway.")
+
+
+def test_a_clinician_keeps_the_name_given_and_is_the_clinician_without_one():
+    # R-1029
+    named = transcription.names(
+        {"A": {"clinician": True, "name": " Dr. Lena Ortiz "}, "B": {"clinician": True}},
+        [],
+    )
+    assert named == {
+        "A": {"name": "Dr. Lena Ortiz", "person_id": None},
+        "B": {"name": "The clinician", "person_id": None},
+    }
 
 
 def test_a_speaker_left_unnamed_or_a_person_not_in_the_diagram_is_refused():
@@ -549,6 +561,14 @@ def test_a_speaker_left_unnamed_or_a_person_not_in_the_diagram_is_refused():
         transcription.names({"A": {"person_id": 9}}, [{"id": 1, "name": "Ada"}])
     with pytest.raises(ValueError):
         transcription.names({"A": {"name": "  "}}, [])
+    with pytest.raises(ValueError):
+        transcription.names({"A": {"clinician": True, "name": 3}}, [])
+
+
+def test_a_name_with_no_person_is_no_longer_a_speaker():
+    # R-1028
+    with pytest.raises(ValueError):
+        transcription.names({"A": {"name": "Uncle Rory"}}, [])
     with pytest.raises(ValueError):
         transcription.written(
             transcription.turns(UTTERANCES), {"A": "Ada"}, "x", datetime.date(2026, 1, 1)

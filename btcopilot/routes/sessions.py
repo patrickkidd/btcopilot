@@ -336,31 +336,63 @@ def session_create():
     return jsonify(session_payload(made)), 201
 
 
-@bp.route("/sessions/<int:session_id>")
-def session_get(session_id: int):
-    """A recording's session is read by whoever may read the message it was
-    sent in, each line with its speaker (R-1017)."""
+def recording_session(session_id: int) -> Discussion | None:
+    """A recording's session, read by whoever may read the message it was
+    sent in (R-1017); None for any other session."""
     found = db.session.get(Discussion, session_id)
-    recording = found is not None and found.sent_in is not None
-    if recording:
-        owned_session(found.sent_in.discussion_id)
-    discussion = found if recording else owned_session(session_id)
+    if found is None or found.sent_in is None:
+        return None
+    owned_session(found.sent_in.discussion_id)
+    return found
+
+
+def recording_payload(discussion: Discussion) -> dict:
+    """The recording's session, each line with its speaker (R-1017, R-1030)."""
     payload = session_payload(discussion)
     payload["statements"] = statements_payload(
         discussion.statements, auth.current_user()
     )
+    for line, s in zip(payload["statements"], discussion.statements):
+        line["speaker_id"] = s.speaker_id
+        line["speaker_person_id"] = s.speaker.person_id
+        line["speaker_name"] = s.speaker.name
+        line["speaker_type"] = SpeakerType(s.speaker.type).value
+    return payload
+
+
+@bp.route("/sessions/<int:session_id>")
+def session_get(session_id: int):
+    recording = recording_session(session_id)
     if recording:
-        for line, s in zip(payload["statements"], discussion.statements):
-            line["speaker_name"] = s.speaker.name
-            line["speaker_type"] = SpeakerType(s.speaker.type).value
+        return jsonify(recording_payload(recording))
+    discussion = owned_session(session_id)
+    payload = session_payload(discussion)
+    payload["statements"] = statements_payload(
+        discussion.statements, auth.current_user()
+    )
     return jsonify(payload)
 
 
 @bp.route("/sessions/<int:session_id>", methods=["PATCH"])
-def session_rename(session_id: int):
+def session_update(session_id: int):
+    """A chat session takes a new title; a recording's session takes who its
+    speakers are, and keeps its title (R-1017, R-1030)."""
+    body = request.get_json()
+    recording = recording_session(session_id)
+    if recording:
+        if "title" in body:
+            abort(404)
+        unknown = set(body) - {"speakers"}
+        if unknown:
+            raise ValueError(f"Unknown session field(s): {', '.join(sorted(unknown))}")
+        diagram = require_write_access(recording.diagram)
+        transcription.respoken(
+            recording, body["speakers"], diagram.get_diagram_data().people
+        )
+        db.session.commit()
+        return jsonify(recording_payload(recording))
     discussion = owned_session(session_id)
     require_write_access(discussion.diagram)
-    body = request.get_json()
     unknown = set(body) - {"title"}
     if unknown:
         raise ValueError(f"Unknown session field(s): {', '.join(sorted(unknown))}")

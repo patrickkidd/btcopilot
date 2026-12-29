@@ -311,25 +311,63 @@ def full_name(person: dict) -> str:
     return " ".join(filter(None, (person.get("name"), person.get("last_name"))))
 
 
+def clinician(said: dict) -> bool:
+    return (
+        said.get("clinician") is True
+        and set(said) <= {"clinician", "name"}
+        and isinstance(said.get("name", ""), str)
+    )
+
+
+def voice(label, said: dict, found: dict[int, dict]) -> dict:
+    """{name, person_id} of one speaker from what the person said it is: a
+    person in the diagram, or a clinician under the name given or "The
+    clinician" without one (R-1008, R-1028, R-1029)."""
+    if set(said) == {"person_id"}:
+        person = found.get(said["person_id"])
+        if person is None:
+            raise ValueError(f"No person {said['person_id']} in the diagram")
+        return {"name": full_name(person), "person_id": person["id"]}
+    if clinician(said):
+        return {"name": said.get("name", "").strip() or CLINICIAN, "person_id": None}
+    raise ValueError(f"Who speaker {label} is was not said")
+
+
 def names(voices: dict, people: list[dict]) -> dict[str, dict]:
     """Each speaker label to {name, person_id}, from what the person said
-    each one is: a person in the diagram, the clinician, or a name typed
-    (R-1008, R-1009)."""
+    each one is."""
     found = {p["id"]: p for p in people}
-    out = {}
-    for label, said in voices.items():
-        if set(said) == {"person_id"}:
-            person = found.get(said["person_id"])
-            if person is None:
-                raise ValueError(f"No person {said['person_id']} in the diagram")
-            out[label] = {"name": full_name(person), "person_id": person["id"]}
-        elif said == {"clinician": True}:
-            out[label] = {"name": CLINICIAN, "person_id": None}
-        elif set(said) == {"name"} and said["name"].strip():
-            out[label] = {"name": said["name"].strip(), "person_id": None}
-        else:
-            raise ValueError(f"Who speaker {label} is was not said")
-    return out
+    return {label: voice(label, said, found) for label, said in voices.items()}
+
+
+def side(said: dict) -> SpeakerType:
+    return SpeakerType.Expert if clinician(said) else SpeakerType.Subject
+
+
+def respoken(discussion: Discussion, voices: list[dict], people: list[dict]) -> None:
+    """A recording's speakers said again after it was sent: each one's name,
+    person and side as the send sets them, and the message's transcript
+    written again from the session's own lines; the coach is not run again and
+    the diagram is not touched (R-1030)."""
+    found = {p["id"]: p for p in people}
+    own = {s.id: s for s in discussion.speakers}
+    for said in voices:
+        said = dict(said)
+        speaker = own.get(said.pop("id", None))
+        if speaker is None:
+            raise ValueError("No such speaker in this recording")
+        one = voice(speaker.id, said, found)
+        speaker.name, speaker.person_id, speaker.type = (
+            one["name"],
+            one["person_id"],
+            side(said),
+        )
+    discussion.sent_in.attachment_text = written(
+        [(s.speaker_id, s.text) for s in discussion.statements],
+        {s.id: s.name for s in discussion.speakers},
+        discussion.title,
+        discussion.discussion_date,
+    )
 
 
 def turns(utterances: list[dict]) -> list[tuple[str, str]]:
@@ -346,7 +384,7 @@ def turns(utterances: list[dict]) -> list[tuple[str, str]]:
 
 
 def written(
-    talk: list[tuple[str, str]], named: dict[str, str], title: str, date: datetime.date
+    talk: list[tuple], named: dict, title: str, date: datetime.date
 ) -> str:
     """The recording as the text the coach reads: a heading, then each turn of
     talk under its speaker's name."""
@@ -410,7 +448,7 @@ class Recording:
 
     def session(self, discussion: Discussion, said: Statement) -> Discussion:
         """The recording's own session on the same diagram for the same user,
-        sent in `said`: one speaker per voice, the clinician the expert and
+        sent in `said`: one speaker per voice, each clinician an expert and
         everyone else a subject, and one line per turn of talk, in order. It
         has no chat speakers: it is no conversation with the coach (R-1017,
         R-1008, R-1009)."""
@@ -418,11 +456,7 @@ class Recording:
             label: Speaker(
                 name=one["name"],
                 person_id=one["person_id"],
-                type=(
-                    SpeakerType.Expert
-                    if self.voices[label] == {"clinician": True}
-                    else SpeakerType.Subject
-                ),
+                type=side(self.voices[label]),
             )
             for label, one in self.named.items()
         }

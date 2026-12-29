@@ -107,13 +107,39 @@ def test_a_recording_with_no_clinician_keeps_everyone_a_subject(
     assert [s.speaker.name for s in heard.statements] == ["Hugh Hale", "Ada Hale", "Hugh Hale", "Hugh Hale"]
 
 
-def test_a_typed_name_is_a_speaker_with_no_person(web, token, service, family, monkeypatch):
-    # R-1017, R-1010
+def test_two_clinicians_are_two_experts_each_under_their_name(
+    web, token, service, family, monkeypatch
+):
+    # R-1029, R-1017
     heard = recording(
-        web, token, monkeypatch, '{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"name": "Uncle Rory"}}'
+        web,
+        token,
+        monkeypatch,
+        '{"A": {"clinician": true, "name": "Dr. Lena Ortiz"}, "B": {"clinician": true}, "C": {"person_id": 2}}',
     )
-    rory = next(s for s in heard.speakers if s.name == "Uncle Rory")
-    assert (rory.person_id, rory.type) == (None, SpeakerType.Subject)
+    assert {(s.name, s.person_id, s.type) for s in heard.speakers} == {
+        ("Dr. Lena Ortiz", None, SpeakerType.Expert),
+        ("The clinician", None, SpeakerType.Expert),
+        ("Hugh Hale", 2, SpeakerType.Subject),
+    }
+    assert message().attachment_text.startswith(
+        "Recording: First meeting\nRecorded on 12 October 2026.\n"
+        "Speakers: Dr. Lena Ortiz, The clinician, Hugh Hale."
+    )
+
+
+def test_a_name_with_no_person_is_refused_and_nothing_is_kept(
+    web, token, service, family, monkeypatch
+):
+    # R-1028
+    coach(monkeypatch, Model(said("Thank you.")))
+    sent = send(
+        web,
+        token,
+        form('{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"name": "Uncle Rory"}}', turn_id=TURN),
+    )
+    assert sent.status_code == 400
+    assert Discussion.query.filter_by(kind=DiscussionKind.Recording).count() == 0
 
 
 def test_a_person_made_before_the_send_is_the_speakers_person(
@@ -157,6 +183,80 @@ def test_a_recordings_session_reads_back_its_lines_with_their_speakers(web, hear
     assert [(s["speaker_name"], s["speaker_type"], s["text"]) for s in read["statements"]] == [
         (name, kind.value, text) for name, _, kind, text in lines(heard)
     ]
+
+
+def test_each_line_names_its_speakers_row_and_person(web, heard):
+    # R-1030, R-1017
+    read = web.get(f"/app/sessions/{heard.id}").get_json()
+    assert [(s["speaker_id"], s["speaker_person_id"]) for s in read["statements"]] == [
+        (s.speaker_id, s.speaker.person_id) for s in heard.statements
+    ]
+
+
+def speaker(heard: Discussion, name: str) -> int:
+    return next(s.id for s in heard.speakers if s.name == name)
+
+
+def test_changing_who_the_speakers_are_rewrites_their_lines_and_the_text_only(
+    web, token, heard, family
+):
+    # R-1030, R-1029
+    before = family.get_diagram_data().people
+    replies = Statement.query.count()
+    hugh = speaker(heard, "Hugh Hale")
+    answer = web.patch(
+        f"/app/sessions/{heard.id}",
+        json={
+            "speakers": [
+                {"id": speaker(heard, "The clinician"), "person_id": 2},
+                {"id": hugh, "clinician": True, "name": "Dr. Lena Ortiz"},
+            ]
+        },
+        headers={"X-CSRFToken": token},
+    )
+    assert answer.status_code == 200, answer.get_data(as_text=True)
+    assert [(s["speaker_name"], s["speaker_type"], s["speaker_person_id"]) for s in answer.get_json()["statements"]] == [
+        ("Hugh Hale", "subject", 2),
+        ("Ada Hale", "subject", 1),
+        ("Dr. Lena Ortiz", "expert", None),
+        ("Hugh Hale", "subject", 2),
+    ]
+    db.session.expire_all()
+    assert message().attachment_text == (
+        "Recording: First meeting\n"
+        "Recorded on 12 October 2026.\n"
+        "Speakers: Hugh Hale, Ada Hale, Dr. Lena Ortiz.\n\n"
+        "Hugh Hale\nWhat brings you both in today?\n\n"
+        "Ada Hale\nHugh and I keep fighting about his mother. It started when she moved in.\n\n"
+        "Dr. Lena Ortiz\nThat's not how I remember it, Ada.\n\n"
+        "Hugh Hale\nTell me more."
+    )
+    assert Statement.query.count() == replies
+    assert family.get_diagram_data().people == before
+
+
+def test_a_speaker_of_another_recording_or_a_reader_is_refused(
+    flask_app, web, token, heard, family, test_user_2
+):
+    # R-1030
+    other = web.patch(
+        f"/app/sessions/{heard.id}",
+        json={"speakers": [{"id": heard.speakers[0].id + 100, "person_id": 1}]},
+        headers={"X-CSRFToken": token},
+    )
+    assert other.status_code == 400
+    flask_app.config["WTF_CSRF_METHODS"] = []
+    family.grant_access(test_user_2, btcopilot.ACCESS_READ_ONLY, _commit=True)
+    change = {"speakers": [{"id": heard.speakers[0].id, "person_id": 1}]}
+    reader = other_client(flask_app, test_user_2)
+    shared = reader.patch(f"/app/sessions/{heard.id}", json=change)
+    assert shared.status_code == 404
+    test_user_2.roles = btcopilot.ROLE_ADMIN
+    db.session.commit()
+    viewing = reader.patch(f"/app/sessions/{heard.id}", json=change)
+    assert viewing.status_code == 403
+    db.session.expire_all()
+    assert heard.speakers[0].name == "The clinician"
 
 
 def test_a_user_who_cannot_see_the_message_is_refused_its_recording(
