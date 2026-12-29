@@ -411,7 +411,14 @@ export class Recording {
     }
     // another recording may be in the drawer once the new people are added
     const { draft, changed } = this;
-    const voices = namedFor(draft.chosen, await this.made(draft, changed));
+    let made: Map<string, number>;
+    try {
+      made = await this.made(draft, changed);
+    } catch (error) {
+      // the drawer stays up with what was chosen; anyone already added stays added
+      return toast(api.whatFailed(error), true);
+    }
+    const voices = namedFor(draft.chosen, made);
     const answer = this.saved!;
     this.saved = null;
     this.lower();
@@ -597,7 +604,11 @@ export class Recording {
   /** The nameless person takes the name typed; nobody is added. */
   private async rename(label: string): Promise<void> {
     const id = this.naming!;
-    await api.savePerson(id, { name: this.typed("name"), last_name: this.typed("last") || null }, store.id()!);
+    try {
+      await api.savePerson(id, { name: this.typed("name"), last_name: this.typed("last") || null }, store.id()!);
+    } catch (error) {
+      return toast(api.whatFailed(error), true);
+    }
     await store.refresh(Part.Record);
     this.set(label, { who: Who.Person, id });
     if (this.resume) {

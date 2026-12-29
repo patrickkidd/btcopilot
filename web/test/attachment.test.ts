@@ -33,7 +33,7 @@ import {
 } from "../src/attachment";
 import { type About, KeptRecording } from "../src/keptrecording";
 import { rebuilt } from "../src/recorder";
-import { drafted, Who } from "../src/recording";
+import { drafted, pickList, Who } from "../src/recording";
 import type { Person } from "../src/types";
 import { MemoryShelf } from "./shelf";
 
@@ -620,6 +620,16 @@ describe("a transcribed recording after the page reloads", () => {
     expect(named.saved).toEqual(saved);
     // made in the app, it is named only once it is sent
     expect(lookOf(named).name).toBe("Recording");
+  });
+
+  // R-1008
+  it("reads the diagram again once the speakers are suggested, so the person the server made for it is listed as You", async () => {
+    const clip = clipOf(memo());
+    const own = { id: 1, name: "User", last_name: null } as Person;
+    let people: Person[] = [];
+    await heard(clip, talk(), people, () => {}, async () => (people = [own]));
+    expect(asked).toHaveLength(1);
+    expect(pickList(clip.voices[0], undefined, people, 1)).toContain(">You</span>");
   });
 
   // R-1022

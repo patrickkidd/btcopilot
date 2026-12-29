@@ -7,7 +7,7 @@ import { Recorder, rebuilt } from "./recorder";
 import { bare, type Draft, drafted, respoken, type Saved, spokenDraft, stands } from "./recording";
 import { Sheet } from "./sheet";
 import { sidesOf, threadSheet } from "./spoken";
-import { store } from "./store";
+import { Part, store } from "./store";
 import { toast } from "./toast";
 import type { Person, Utterance } from "./types";
 
@@ -334,12 +334,14 @@ export async function voicesOf(clip: Clip): Promise<api.Suggested[]> {
 
 /** A finished transcript put on its recording. Who each speaker seems to be is
  * asked, and paid for, only when no answer was kept (R-1022); speakers already
- * saved need no asking again, unless one of them has left the diagram. */
+ * saved need no asking again, unless one of them has left the diagram. Asking
+ * may give the diagram its own person, so the diagram is read again after it. */
 export async function heard(
   clip: Clip,
   answer: api.Transcription,
   people: Person[],
   keep: (voices: api.Suggested[]) => void,
+  reread: () => Promise<Person[]> = async () => people,
 ): Promise<void> {
   clip.seconds = answer.audio_seconds;
   clip.price = answer.price;
@@ -348,6 +350,7 @@ export async function heard(
   if (clip.utterances.length && !clip.voices.length) {
     clip.voices = await voicesOf(clip);
     keep(clip.voices);
+    people = await reread();
   }
   if (clip.saved && !stands(clip.saved, people)) clip.saved = null;
   const told = clip.saved ? Stage.Named : Stage.Naming;
@@ -747,7 +750,16 @@ export class Attachment {
       // still at AssemblyAI, so its message was never stored
       if (clip.going) this.mark(clip, { going: false });
       clip.going = false;
-      await heard(clip, answer, store.current().record.people, (voices) => this.mark(clip, { voices }));
+      await heard(
+        clip,
+        answer,
+        store.current().record.people,
+        (voices) => this.mark(clip, { voices }),
+        async () => {
+          await store.refresh(Part.Record);
+          return store.current().record.people;
+        },
+      );
     }
     if (!live()) return;
     this.draw();
