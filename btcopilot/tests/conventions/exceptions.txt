@@ -251,3 +251,4 @@ R-1063 | TEST OWED | his approval of the changed mockup of the message box, whic
 R-1064 | TEST OWED | fixed in cb7ca8b6 and ba4c06af: a refused upload shows at once; no test cites this ruling yet (FD-395)
 R-1065 | TEST OWED | what he saw on his walk, answered by the first guess at a name for each voice (R-1051); no test cites this ruling yet (FD-395)
 R-1066 | TEST OWED | his approval of the three changes in the mockup of the message box; no test cites the approval yet (FD-395)
+R-1068 | TEST OWED | not built: Go on recording in the recording modal after the page or phone dies while recording (FD-395)
