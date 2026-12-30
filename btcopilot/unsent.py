@@ -8,7 +8,9 @@ made (R-1022)."""
 import datetime
 import os
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from celery.schedules import crontab
 from flask import abort, current_app, jsonify, make_response
@@ -41,6 +43,45 @@ def audio(row: UnsentRecording) -> Path:
     return folder() / row.audio_path
 
 
+def stem(audio_path: str) -> str:
+    """What every file of one recording is named after."""
+    return audio_path.split(".")[0]
+
+
+@dataclass
+class Part:
+    """One unbroken run of a recorder, a sound file of its own."""
+
+    number: int
+    path: Path
+    pieces_held: int
+    bytes: int
+
+
+def parts(row: UnsentRecording) -> list[Part]:
+    """The recording's parts, oldest first. A later part's file is named with
+    its number and the pieces held before it, and an earlier part is cut to
+    what was counted when the next one starts, so the files and the row's
+    totals say what each part holds."""
+    if row.state == RecordingState.Expired:
+        return []
+    begun = [(1, 0, audio(row))]
+    for path in folder().glob(f"{stem(row.audio_path)}.*.*.audio"):
+        _, number, before, _ = path.name.split(".")
+        # one begun since this row was read is not in its totals yet
+        if int(before) <= row.pieces_held:
+            begun.append((int(number), int(before), path))
+    begun.sort()
+    found = []
+    for (number, before, path), (_, after, _) in zip(begun, begun[1:]):
+        pieces = after - before
+        size = path.stat().st_size if pieces else 0
+        found.append(Part(number, path, pieces, size))
+    number, before, path = begun[-1]
+    rest = row.bytes - sum(part.bytes for part in found)
+    return [*found, Part(number, path, row.pieces_held - before, rest)]
+
+
 def now() -> datetime.datetime:
     return datetime.datetime.utcnow()
 
@@ -51,6 +92,10 @@ def payload(row: UnsentRecording) -> dict:
         "diagram_id": row.diagram_id,
         "state": RecordingState(row.state).value,
         "file_name": row.file_name,
+        "parts": [
+            {"part": part.number, "pieces_held": part.pieces_held, "bytes": part.bytes}
+            for part in parts(row)
+        ],
         "pieces_held": row.pieces_held,
         "bytes": row.bytes,
         "bytes_left": transcription.MAX_BYTES - row.bytes,
@@ -107,26 +152,53 @@ def writable(row: UnsentRecording) -> None:
         raise Gone(expired(row))
 
 
-def appended(row: UnsentRecording, number: int, data: bytes) -> UnsentRecording:
-    """Piece `number` added to the end; one already held changes nothing,
-    whoever sent it, and one past the next is refused with the count held."""
+def recording(row: UnsentRecording) -> None:
     writable(row)
     if row.state != RecordingState.Recording:
         raise Conflict("That recording is stopped; it takes no more sound.")
-    if number <= row.pieces_held:
+
+
+def counted(part: Part) -> BinaryIO:
+    """The part's file, open at the end of what was counted: a crash before the
+    commit leaves a piece written and not counted."""
+    held = part.path.open("ab")
+    if held.tell() < part.bytes:
+        raise RuntimeError(f"{part} has only {held.tell()} bytes on disk")
+    held.truncate(part.bytes)
+    return held
+
+
+def parted(row: UnsentRecording) -> UnsentRecording:
+    """A new part begun, for a recorder that starts again."""
+    recording(row)
+    newest = parts(row)[-1]
+    counted(newest).close()
+    name = f"{stem(row.audio_path)}.{newest.number + 1}.{row.pieces_held}.audio"
+    (folder() / name).touch(exist_ok=False)
+    row.updated_at = now()
+    db.session.commit()
+    return row
+
+
+def appended(
+    row: UnsentRecording, number: int, piece: int, data: bytes
+) -> UnsentRecording:
+    """A piece added to the end of part `number`; one already held changes
+    nothing, whoever sent it, and one past the next, or for a part that is not
+    the newest, is refused with the row."""
+    recording(row)
+    held = parts(row)
+    part = next((part for part in held if part.number == number), None)
+    if part and piece <= part.pieces_held:
         return row
-    if number > row.pieces_held + 1:
+    if part is not held[-1] or piece > part.pieces_held + 1:
         abort(make_response(jsonify(payload(row)), 409))
     if row.bytes + len(data) > transcription.MAX_BYTES:
         raise RequestEntityTooLarge(transcription.TOO_BIG)
-    with audio(row).open("ab") as held:
-        if held.tell() < row.bytes:
-            raise RuntimeError(f"{row} has only {held.tell()} bytes on disk")
-        # a crash before the commit leaves a piece written and not counted
-        held.truncate(row.bytes)
-        held.write(data)
-        held.flush()
-        os.fsync(held.fileno())
+    with counted(part) as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
     row.pieces_held += 1
     row.bytes += len(data)
     row.updated_at = now()
@@ -171,7 +243,7 @@ def stopped(row: UnsentRecording) -> None:
         return
     if row.state == RecordingState.Stopped and now() - row.updated_at < SENDING:
         return
-    if row.pieces_held == 0:
+    if row.bytes == 0:
         raise ValueError("A recording with no sound cannot be stopped")
     old = row.transcript_id
     claim(row)
@@ -191,29 +263,58 @@ def claim(row: UnsentRecording) -> None:
     row.updated_at = now()
 
 
+def claimed(row_id: int, at: datetime.datetime) -> UnsentRecording | None:
+    """The row, locked, if the claim made on it then still stands; not once it
+    was removed, expired or taken up by another request."""
+    row = UnsentRecording.locked(row_id)
+    if row and row.state == RecordingState.Stopped and row.updated_at == at:
+        return row
+    return None
+
+
 def begin(row: UnsentRecording) -> None:
-    """The claimed row's audio sent to AssemblyAI. A row removed, expired or
-    taken up by another request meanwhile is left as it is, and the transcript
-    made here is deleted there."""
+    """The claimed row's audio sent to AssemblyAI, its parts joined first when
+    more than one holds sound. A row no longer claimed is left as it is, and
+    the transcript made here is deleted there."""
     row_id, diagram_id, claimed_at = row.id, row.diagram_id, row.updated_at
+    name = stem(row.audio_path)
+    joined = folder() / f"{name}.joined.ogg"
     transcript_id = None
     try:
-        transcript_id = transcription.start(audio(row))
+        heard = [part for part in parts(row) if part.bytes]
+        sound = heard[0].path
+        if len(heard) > 1:
+            unread = transcription.join([part.path for part in heard], joined)
+            row = claimed(row_id, claimed_at)
+            if row is None:
+                return
+            # the sending has its own ten minutes
+            row.updated_at = claimed_at = now()
+            db.session.commit()
+            for part in heard:
+                if part.path in unread:
+                    transcription.recorded(
+                        diagram_id,
+                        name,
+                        {
+                            "outcome": transcription.Outcome.Unread,
+                            "recording": row_id,
+                            "part": part.number,
+                        },
+                    )
+            sound = joined
+        transcript_id = transcription.start(sound)
     finally:
-        row = UnsentRecording.locked(row_id)
-        ours = (
-            row is not None
-            and row.state == RecordingState.Stopped
-            and row.updated_at == claimed_at
-        )
-        if ours:
+        joined.unlink(missing_ok=True)
+        row = claimed(row_id, claimed_at)
+        if row:
             row.transcript_id = transcript_id
             row.state = (
                 RecordingState.Transcribing if transcript_id else RecordingState.Failed
             )
             row.updated_at = now()
         db.session.commit()
-        if transcript_id and not ours:
+        if transcript_id and not row:
             transcription.removed(transcript_id, diagram_id, transcript_id)
 
 
@@ -265,10 +366,15 @@ def read(row: UnsentRecording) -> UnsentRecording:
     return row
 
 
+def erased(row: UnsentRecording) -> None:
+    for path in folder().glob(f"{stem(row.audio_path)}.*"):
+        path.unlink(missing_ok=True)
+
+
 def cleared(row: UnsentRecording, turn_id: str) -> None:
     """Its audio off the disk and its transcript off AssemblyAI; a delete that
     fails there is written down, never the person's error."""
-    audio(row).unlink(missing_ok=True)
+    erased(row)
     if row.transcript_id:
         transcription.removed(row.transcript_id, row.diagram_id, turn_id)
 
@@ -297,7 +403,7 @@ def expire() -> int:
             row.utterances = None
             row.voices = None
             row.updated_at = now()
-            audio(row).unlink(missing_ok=True)
+            erased(row)
             if transcript_id:
                 transcription.removed(transcript_id, row.diagram_id, transcript_id)
             gone += 1
@@ -324,9 +430,9 @@ def swept() -> None:
     (R-1058). The folder is read before the rows, so a recording made
     meanwhile keeps its sound."""
     files = [path for path in folder().iterdir() if path.is_file()]
-    named = {path for (path,) in db.session.query(UnsentRecording.audio_path)}
+    named = {stem(path) for (path,) in db.session.query(UnsentRecording.audio_path)}
     for path in files:
-        if path.name not in named:
+        if stem(path.name) not in named:
             path.unlink(missing_ok=True)
 
 

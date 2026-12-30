@@ -52,9 +52,10 @@ def made(web, token, **body) -> dict:
     return answer.get_json()
 
 
-def piece(web, token, row_id: int, number: int, data: bytes):
+def piece(web, token, row_id: int, number: int, data: bytes, part: int | None = None):
     return web.put(
         f"/app/recordings/{row_id}/audio/{number}",
+        query_string={"part": part} if part else None,
         data=data,
         content_type="application/octet-stream",
         headers={"X-CSRFToken": token},
@@ -65,6 +66,15 @@ def patched(web, token, row_id: int, **body):
     return web.patch(
         f"/app/recordings/{row_id}", json=body, headers={"X-CSRFToken": token}
     )
+
+
+def parted(web, token, row_id: int):
+    return web.post(f"/app/recordings/{row_id}/parts", headers={"X-CSRFToken": token})
+
+
+def sounds(row_id: int) -> list[bytes]:
+    row = db.session.get(UnsentRecording, row_id)
+    return [part.path.read_bytes() for part in unsent.parts(row)]
 
 
 def sound(row_id: int) -> pathlib.Path:
@@ -303,7 +313,7 @@ def test_a_piece_is_never_joined_to_sound_the_disk_has_lost(web, token, family):
     row = db.session.get(UnsentRecording, held(web, token)["id"])
     unsent.audio(row).write_bytes(b"so")
     with pytest.raises(RuntimeError):
-        unsent.appended(row, 2, b"more")
+        unsent.appended(row, 1, 2, b"more")
     assert (row.pieces_held, unsent.audio(row).read_bytes()) == (1, b"so")
 
 
@@ -403,6 +413,239 @@ def test_the_rows_times_carry_their_zone_and_its_last_write(
     after = piece(web, token, row["id"], 1, b"sound").get_json()
     assert after["updated_at"] == "2026-12-30T02:50:00+00:00"
     assert [after[at][-6:] for at in ("created_at", "expires_at")] == ["+00:00"] * 2
+
+
+def test_a_recorder_that_starts_again_adds_a_part_with_pieces_of_its_own(
+    web, token, family, monkeypatch
+):
+    # R-1055, R-1057
+    row = made(web, token)["id"]
+    piece(web, token, row, 1, b"one-")
+    piece(web, token, row, 2, b"two")
+    with sound(row).open("ab") as crashed:
+        crashed.write(b"-uncounted")
+    begun = parted(web, token, row)
+    assert begun.status_code == 201
+    assert begun.get_json()["parts"] == [
+        {"part": 1, "pieces_held": 2, "bytes": 7},
+        {"part": 2, "pieces_held": 0, "bytes": 0},
+    ]
+    piece(web, token, row, 1, b"three", part=2)
+    again = piece(web, token, row, 1, b"other", part=2)
+    assert again.status_code == 200
+    held = again.get_json()
+    assert held["parts"][1] == {"part": 2, "pieces_held": 1, "bytes": 5}
+    assert (held["pieces_held"], held["bytes"]) == (3, 12)
+    assert held["bytes_left"] == 500_000_000 - 12
+    assert sounds(row) == [b"one-two", b"three"]
+    assert patched(web, token, row, seconds=61.5).get_json()["seconds"] == 61.5
+
+
+def test_a_piece_past_the_next_or_for_a_part_not_the_newest_is_refused(
+    web, token, family
+):
+    # R-1055
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    answers = [
+        piece(web, token, row, n, b"more", part=part)
+        for part, n in [(1, 1), (1, 2), (2, 2), (3, 1)]
+    ]
+    assert [a.status_code for a in answers] == [200, 409, 409, 409]
+    assert {len(a.get_json()["parts"]) for a in answers} == {2}
+    assert sounds(row) == [b"sound", b""]
+
+
+def test_two_devices_that_go_on_recording_never_share_a_part(
+    web, laptop, token, family
+):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    parted(laptop, token, row)
+    piece(laptop, token, row, 1, b"laptop", part=3)
+    phone = piece(web, token, row, 1, b"phone", part=2)
+    assert phone.status_code == 409
+    assert sounds(row) == [b"sound", b"", b"laptop"]
+
+
+def test_a_new_part_starts_only_while_recording(
+    web, token, family, service, monkeypatch
+):
+    # R-1055, R-1059
+    row = held(web, token)["id"]
+    patched(web, token, row, state="stopped")
+    assert parted(web, token, row).status_code == 409
+    later = datetime.datetime.utcnow() + datetime.timedelta(days=31)
+    monkeypatch.setattr(unsent, "now", lambda: later)
+    unsent.expire()
+    gone = parted(web, token, row)
+    assert gone.status_code == 410
+    assert web.get(f"/app/recordings/{row}").get_json()["parts"] == []
+
+
+def test_the_size_limit_counts_all_parts_together(web, token, family, monkeypatch):
+    # R-1055, R-1061
+    monkeypatch.setattr(transcription, "MAX_BYTES", 8)
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    assert piece(web, token, row, 1, b"four", part=2).status_code == 413
+    assert piece(web, token, row, 1, b"six", part=2).get_json()["bytes_left"] == 0
+
+
+@pytest.fixture
+def ffmpeg(monkeypatch):
+    """Stands in for the join: the parts it was given, one after the other."""
+    joins = []
+
+    def join(paths, into):
+        joins.append([path.read_bytes() for path in paths])
+        into.write_bytes(b"".join(joins[-1]))
+        return [path for path in paths if path.read_bytes() == b"noise"]
+
+    monkeypatch.setattr(transcription, "join", join)
+    return joins
+
+
+def uploaded(service) -> list[bytes]:
+    return [body for _, url, _, body in service.calls if url.endswith("/upload")]
+
+
+def test_one_part_with_sound_is_sent_as_it_came(web, token, family, service, ffmpeg):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    patched(web, token, row, state="stopped")
+    assert (uploaded(service), ffmpeg) == ([b"sound"], [])
+
+
+def test_stop_joins_the_parts_with_sound_and_keeps_them(
+    web, token, family, service, ffmpeg
+):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=3)
+    stopped = patched(web, token, row, state="stopped").get_json()
+    assert stopped["state"] == "transcribing"
+    assert ffmpeg == [[b"sound", b"-more"]]
+    assert uploaded(service) == [b"sound-more"]
+    assert sounds(row) == [b"sound", b"", b"-more"]
+    assert len(list(unsent.folder().iterdir())) == 3
+
+
+def test_a_join_that_fails_keeps_the_parts_and_stop_joins_again(
+    web, token, family, service, ffmpeg, monkeypatch
+):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=2)
+
+    def broken(paths, into):
+        into.write_bytes(b"half")
+        raise transcription.Unjoined("no sound")
+
+    join = transcription.join
+    monkeypatch.setattr(transcription, "join", broken)
+    assert patched(web, token, row, state="stopped").status_code == 500
+    read = web.get(f"/app/recordings/{row}").get_json()
+    assert (read["state"], uploaded(service)) == ("failed", [])
+    assert sounds(row) == [b"sound", b"-more"]
+    assert len(list(unsent.folder().iterdir())) == 2
+    monkeypatch.setattr(transcription, "join", join)
+    again = patched(web, token, row, state="stopped").get_json()
+    assert (again["state"], uploaded(service)) == ("transcribing", [b"sound-more"])
+
+
+def test_a_part_that_gives_no_sound_is_written_down(
+    web, token, family, service, ffmpeg
+):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"noise", part=2)
+    stopped = patched(web, token, row, state="stopped").get_json()
+    assert stopped["state"] == "transcribing"
+    [written] = Observation.query.filter_by(kind=ObservationKind.Import).all()
+    assert written.detail == {
+        "outcome": "part not read",
+        "recording": row,
+        "part": 2,
+    }
+
+
+def test_a_recording_removed_while_its_parts_are_joined_is_not_sent(
+    web, laptop, token, family, service, ffmpeg, monkeypatch
+):
+    # R-1055, R-1058
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=2)
+    join = transcription.join
+
+    def slow(paths, into):
+        silent = join(paths, into)
+        laptop.delete(f"/app/recordings/{row}")
+        return silent
+
+    monkeypatch.setattr(transcription, "join", slow)
+    assert patched(web, token, row, state="stopped").status_code == 404
+    assert uploaded(service) == []
+    assert list(unsent.folder().iterdir()) == []
+
+
+def test_the_ten_minutes_count_from_the_sending_after_a_join(
+    web, token, family, service, ffmpeg, monkeypatch
+):
+    # R-1055
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=2)
+    sent_at = datetime.datetime.utcnow() + datetime.timedelta(minutes=8)
+    join = transcription.join
+
+    def slow(paths, into):
+        silent = join(paths, into)
+        monkeypatch.setattr(unsent, "now", lambda: sent_at)
+        return silent
+
+    monkeypatch.setattr(transcription, "join", slow)
+    seen = []
+    uploading(
+        monkeypatch,
+        service,
+        lambda: seen.append(db.session.get(UnsentRecording, row).updated_at),
+    )
+    patched(web, token, row, state="stopped")
+    assert seen == [sent_at]
+
+
+def test_a_server_without_ffmpeg_says_so_at_the_join(tmp_path, monkeypatch):
+    # R-1055
+    monkeypatch.setenv("PATH", "")
+    with pytest.raises(FileNotFoundError, match="ffmpeg"):
+        transcription.join([tmp_path / "a", tmp_path / "b"], tmp_path / "joined.ogg")
+
+
+@pytest.mark.parametrize("expiring", [True, False])
+def test_every_part_goes_when_the_recording_expires_or_is_removed(
+    web, token, family, service, monkeypatch, expiring
+):
+    # R-1055, R-1057, R-1058, R-1059
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=2)
+    unsent.swept()
+    assert sounds(row) == [b"sound", b"-more"]
+    if expiring:
+        later = datetime.datetime.utcnow() + datetime.timedelta(days=31)
+        monkeypatch.setattr(unsent, "now", lambda: later)
+        unsent.expire()
+    else:
+        web.delete(f"/app/recordings/{row}", headers={"X-CSRFToken": token})
+    assert list(unsent.folder().iterdir()) == []
 
 
 def test_a_stopped_recording_takes_no_more_sound(web, token, family, service):

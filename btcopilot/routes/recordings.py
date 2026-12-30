@@ -54,15 +54,26 @@ def recording_get(row_id: int):
     return jsonify(unsent.payload(unsent.read(unsent.mine(row_id))))
 
 
+@bp.route("/recordings/<int:row_id>/parts", methods=["POST"])
+def recording_part(row_id: int):
+    """A new part, for a recorder that starts again after a crash (R-1057)."""
+    row = unsent.mine(row_id, lock=True)
+    require_write_access(row.diagram)
+    return jsonify(unsent.payload(unsent.parted(row))), 201
+
+
 @bp.route("/recordings/<int:row_id>/audio/<int:number>", methods=["PUT"])
 def recording_piece(row_id: int, number: int):
-    """Piece `number` of the sound, in order; a repeat changes nothing, and
-    one past the next is a 409 with the count held (R-1022)."""
+    """Piece `number` of the part `?part=` names, in order; a repeat changes
+    nothing, and one past the next is a 409 with the row (R-1022)."""
     row = unsent.mine(row_id, lock=True)
     require_write_access(row.diagram)
     if number < 1:
         raise ValueError("Pieces are numbered from 1")
-    return jsonify(unsent.payload(unsent.appended(row, number, request.get_data())))
+    part = int(request.args.get("part", 1))
+    return jsonify(
+        unsent.payload(unsent.appended(row, part, number, request.get_data()))
+    )
 
 
 @bp.route("/recordings/<int:row_id>", methods=["PATCH"])

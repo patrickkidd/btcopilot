@@ -8,6 +8,9 @@ import datetime
 import enum
 import io
 import os
+import re
+import subprocess
+from pathlib import Path
 from time import monotonic
 
 import requests
@@ -53,6 +56,12 @@ WAIT_S = 30
 UPLOAD_S = 8 * 60
 # How long to connect or stall, then how long to wait for the answer.
 ANSWER_S = (WAIT_S, 60)
+# How long joining a recording's parts may take in all.
+JOIN_S = 8 * 60
+# The files a recorder makes; a playlist, which could name other files, is none.
+RECORDED = "matroska,webm,mov,mp4,m4a,ogg,wav,mp3,aac,flac"
+# Every part is decoded to this before they are encoded as one.
+PLAIN = ["-f", "s16le", "-ar", "48000", "-ac", "1"]
 CLINICIAN = "The clinician"
 
 
@@ -64,12 +73,17 @@ class Lost(Exception):
     """AssemblyAI no longer has the transcript."""
 
 
+class Unjoined(Exception):
+    """No part of the recording gives any sound."""
+
+
 class Outcome(enum.StrEnum):
     """How a recording's import ended, in its import record."""
 
     Imported = "imported"
     Untranscribed = "not transcribed"
     Undeleted = "not deleted at AssemblyAI"
+    Unread = "part not read"
 
 
 class Status(enum.StrEnum):
@@ -108,6 +122,43 @@ class Upload(io.FileIO):
     def read(self, size: int = -1) -> bytes:
         self.check()
         return super().read(size)
+
+
+def join(paths: list[Path], into: Path) -> list[Path]:
+    """A recording's parts, each decoded as far as it can be read, encoded one
+    after the other as one Ogg Opus file; returns the parts that gave no
+    sound."""
+    until = monotonic() + JOIN_S
+    ffmpeg = ["ffmpeg", "-nostdin", "-v", "error"]
+    opus = ["-c:a", "libopus", "-b:a", "64k", "-f", "ogg", "-y", f"file:{into}"]
+    unread = []
+    with subprocess.Popen(
+        [*ffmpeg, *PLAIN, "-i", "pipe:0", *opus], stdin=subprocess.PIPE
+    ) as encoder:
+        try:
+            for path in paths:
+                source = ["-format_whitelist", RECORDED, "-i", f"file:{path}"]
+                decoded = subprocess.run(
+                    [*ffmpeg, "-progress", "pipe:2", *source]
+                    + ["-map", "0:a:0", *PLAIN, "pipe:1"],
+                    stdout=encoder.stdin,
+                    stderr=subprocess.PIPE,
+                    timeout=until - monotonic(),
+                )
+                # an error is a part cut off; a signal is ffmpeg itself killed
+                if decoded.returncode < 0:
+                    decoded.check_returncode()
+                written = re.findall(rb"^total_size=(\d+)", decoded.stderr, re.M)
+                if not written or int(written[-1]) == 0:
+                    unread.append(path)
+            if len(unread) == len(paths):
+                raise Unjoined("No part of the recording gives any sound")
+            encoder.stdin.close()
+            if encoder.wait(until - monotonic()):
+                raise subprocess.CalledProcessError(encoder.returncode, encoder.args)
+        finally:
+            encoder.kill()
+    return unread
 
 
 def start(path) -> str:
