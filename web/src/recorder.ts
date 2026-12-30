@@ -39,6 +39,15 @@ export const missedFrom = (arrivals: number[]): number =>
 /** The time the microphone heard nothing. */
 export const missedLine = (seconds: number) => `Missed ${clock(seconds)} while this screen was hidden`;
 
+/** The drawer's buttons, by the mark each carries. */
+enum Act {
+  Stop = "stop",
+  Pause = "pause",
+  Resume = "resume",
+  Keep = "keep",
+  Discard = "discard",
+}
+
 /** Why a recording ended before Stop. */
 export enum Ended {
   Full = "full",
@@ -77,8 +86,8 @@ export const sheetFor = (seconds: number, missed: number, left: number, paused =
   `<div class="rc-time${paused ? " still" : ""}">${clock(seconds)}</div>` +
   `<div class="rc-vals">${leftFor(left)}${missedFor(missed)}</div>` +
   `<p class="cf-p">${paused ? "&nbsp;" : "Recording carries on if the phone locks."}</p>` +
-  `<div class="cf-btns"><button class="cf-go" type="button" data-act="stop">Stop</button>` +
-  `<button class="fs-new" type="button" data-act="${paused ? "resume" : "pause"}">${paused ? "Resume" : "Pause"}</button></div>`;
+  `<div class="cf-btns"><button class="cf-go" type="button" data-act="${Act.Stop}">Stop</button>` +
+  `<button class="fs-new" type="button" data-act="${paused ? Act.Resume : Act.Pause}">${paused ? "Resume" : "Pause"}</button></div>`;
 
 /** Speech needs no more: about 29 MB an hour, where the iPhone's own rate
  * gave about 86 MB. */
@@ -94,8 +103,8 @@ export const endedFor = (seconds: number, missed: number, why: Ended | null) =>
   `<div class="cf-t">Recording</div>` +
   `<div class="rc-vals"><span class="rc-v">Recorded ${clock(seconds)}</span>` +
   `${why === null ? "" : `<span class="rc-v">${esc(ENDED[why])}</span>`}${missedFor(missed)}</div>` +
-  `<div class="cf-btns"><button class="cf-go" type="button" data-act="keep">Keep</button>` +
-  `<button class="cf-no" type="button" data-act="discard">Discard</button></div>`;
+  `<div class="cf-btns"><button class="cf-go" type="button" data-act="${Act.Keep}">Keep</button>` +
+  `<button class="cf-no" type="button" data-act="${Act.Discard}">Discard</button></div>`;
 
 /** A recording, and whether the person keeps it. */
 export interface Made {
@@ -123,11 +132,11 @@ export class Recorder {
     this.sheet = new Sheet(host, "rc");
     this.sheet.panel.addEventListener("click", (e) => {
       const act = (e.target as Element).closest<HTMLElement>("[data-act]")?.dataset.act;
-      if (act === "stop") this.stop();
-      if (act === "pause") this.pause();
-      if (act === "resume") this.resume();
-      if (act === "keep") this.done(true);
-      if (act === "discard") this.done(false);
+      if (act === Act.Stop) this.stop();
+      if (act === Act.Pause) this.pause();
+      if (act === Act.Resume) this.resume();
+      if (act === Act.Keep) this.done(true);
+      if (act === Act.Discard) this.done(false);
     });
     document.addEventListener("visibilitychange", () => {
       if (this.running() && document.visibilityState === "visible") void this.awake();
