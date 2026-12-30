@@ -6,7 +6,9 @@ file's is (R-1011, R-1016), and deleted at AssemblyAI."""
 
 import datetime
 import enum
+import io
 import os
+from time import monotonic
 
 import requests
 from werkzeug.exceptions import Conflict, Gone, NotFound
@@ -46,6 +48,11 @@ UNFINISHED = "That recording is not transcribed yet."
 GONE = "AssemblyAI no longer has that recording's transcript."
 # How long one read of a transcript waits on AssemblyAI; the page asks again.
 WAIT_S = 30
+# How long a recording's upload may take in all; with the waits below, one that
+# fails has failed before its row may be taken up by another Stop.
+UPLOAD_S = 8 * 60
+# How long to connect or stall, then how long to wait for the answer.
+ANSWER_S = (WAIT_S, 60)
 CLINICIAN = "The clinician"
 
 
@@ -87,15 +94,37 @@ def _headers() -> dict:
     return {"authorization": _key()}
 
 
-def start(audio) -> str:
-    """Upload a file-like audio stream and ask for a transcript with the
-    speakers told apart; returns the transcript id to poll."""
+class Upload(io.FileIO):
+    """A recording's file on its way out, which stops when its time is up."""
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.until = monotonic() + UPLOAD_S
+
+    def check(self) -> None:
+        if monotonic() > self.until:
+            raise requests.Timeout(f"The upload took over {UPLOAD_S} seconds")
+
+    def read(self, size: int = -1) -> bytes:
+        self.check()
+        return super().read(size)
+
+
+def start(path) -> str:
+    """Upload the audio file and ask for a transcript with the speakers told
+    apart; returns the transcript id to poll. Out of time, nothing is asked
+    for."""
     headers = _headers()
-    put = requests.post(f"{_service()}/upload", headers=headers, data=audio)
-    put.raise_for_status()
+    with Upload(path) as audio:
+        put = requests.post(
+            f"{_service()}/upload", headers=headers, data=audio, timeout=ANSWER_S
+        )
+        put.raise_for_status()
+        audio.check()
     asked = requests.post(
         f"{_service()}/transcript",
         headers=headers,
+        timeout=ANSWER_S,
         json={
             "audio_url": put.json()["upload_url"],
             "speech_models": [MODEL],
@@ -108,11 +137,8 @@ def start(audio) -> str:
     return asked.json()["id"]
 
 
-def fetched(transcript_id: str, user_id: int, diagram_id: int) -> dict:
-    """AssemblyAI's transcript as it stands. A completed one is charged to
-    `user_id` once, however often it is read back, at the price of the model
-    asked for; one that names another model is handed over all the same, and
-    an import record says so (R-1022). One AssemblyAI no longer has is Lost."""
+def fetched(transcript_id: str) -> dict:
+    """AssemblyAI's transcript as it stands; one it no longer has is Lost."""
     answer = requests.get(
         f"{_service()}/transcript/{transcript_id}", headers=_headers(), timeout=WAIT_S
     )
@@ -120,10 +146,16 @@ def fetched(transcript_id: str, user_id: int, diagram_id: int) -> dict:
         raise Lost(GONE)
     answer.raise_for_status()
     data = answer.json()
-    if data["status"] != Status.Completed:
-        return data
     if data.get("text") == DELETED and not data.get("utterances"):
         raise Lost(GONE)
+    return data
+
+
+def charged(data: dict, transcript_id: str, user_id: int, diagram_id: int) -> None:
+    """A completed transcript charged to `user_id` once, however often it is
+    read back, at the price of the model asked for; one that names another
+    model is taken all the same, and an import record says so (R-1022). The
+    caller holds the recording's row, so two readers never both charge it."""
     if not ModelCall.query.filter_by(
         turn_id=transcript_id, purpose=Purpose.Transcribe
     ).first():
@@ -140,12 +172,11 @@ def fetched(transcript_id: str, user_id: int, diagram_id: int) -> dict:
                     "reason": f"transcribed by {model}, asked for {MODEL}",
                 },
             )
-    return data
 
 
 def delete(transcript_id: str) -> None:
     answer = requests.delete(
-        f"{_service()}/transcript/{transcript_id}", headers=_headers()
+        f"{_service()}/transcript/{transcript_id}", headers=_headers(), timeout=WAIT_S
     )
     answer.raise_for_status()
 

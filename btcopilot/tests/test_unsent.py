@@ -9,6 +9,7 @@ Invented names and words only.
 
 import datetime
 import io
+import os
 import pathlib
 import wave
 
@@ -243,6 +244,47 @@ def test_a_stop_whose_sending_failed_is_failed_and_starts_again(
     assert read["state"] == "failed"
     again = patched(web, token, row["id"], state="stopped")
     assert again.get_json()["state"] == "transcribing"
+
+
+@pytest.mark.parametrize("read_late", [True, False])
+def test_a_sending_out_of_time_is_failed_and_asks_for_no_transcript(
+    web, token, family, service, monkeypatch, read_late
+):
+    # R-1055
+    row = held(web, token)
+    at = [0.0]
+    monkeypatch.setattr(transcription, "monotonic", lambda: at[0])
+    post = service.post
+    waits = []
+
+    def slow(url, **sent):
+        """The upload is slow before the sound is read, or after it."""
+        waits.append(sum(sent["timeout"]))
+        if read_late:
+            at[0] = transcription.UPLOAD_S + 1
+        answer = post(url, **sent)
+        at[0] = transcription.UPLOAD_S + 1
+        return answer
+
+    monkeypatch.setattr(transcription.requests, "post", slow)
+    assert patched(web, token, row["id"], state="stopped").status_code == 500
+    read = web.get(f"/app/recordings/{row['id']}").get_json()
+    assert (read["state"], service.asked()) == ("failed", [])
+    assert transcription.UPLOAD_S + max(waits) < unsent.SENDING.total_seconds()
+
+
+def test_a_piece_is_on_the_disk_before_it_is_counted(web, token, family, monkeypatch):
+    # R-1055
+    row = made(web, token)
+    synced = []
+
+    def fsync(fd):
+        counted = db.session.get(UnsentRecording, row["id"]).pieces_held
+        synced.append((os.fstat(fd).st_size, counted))
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    piece(web, token, row["id"], 1, b"sound")
+    assert synced == [(5, 0)]
 
 
 def test_a_piece_written_before_a_crash_and_not_counted_is_not_doubled(
@@ -546,6 +588,18 @@ def test_an_unsent_recording_expires_after_30_days_and_stays_until_removed(
         ).status_code
         == 204
     )
+
+
+def test_the_daily_job_deletes_sound_no_row_names_and_keeps_the_rest(
+    web, token, family
+):
+    # R-1055, R-1058
+    row = held(web, token)
+    left = unsent.folder() / "left.audio"
+    left.write_bytes(b"sound")
+    unsent.run()
+    assert not left.exists()
+    assert sound(row["id"]).read_bytes() == b"sound"
 
 
 def test_an_unsent_recording_younger_than_30_days_is_kept(web, token, family):

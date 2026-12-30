@@ -75,7 +75,7 @@ class Service:
         self.deletes = deletes
         self.calls = []
 
-    def post(self, url, headers, data=None, json=None):
+    def post(self, url, headers, timeout, data=None, json=None):
         self.calls.append(("post", url, headers["authorization"], data.read() if data else json))
         if url.endswith("/upload"):
             return Answer({"upload_url": "u://1"})
@@ -89,7 +89,7 @@ class Service:
         self.calls.append(("get", url, headers["authorization"], None))
         return Answer(self.body, self.status_code)
 
-    def delete(self, url, headers):
+    def delete(self, url, headers, timeout):
         self.calls.append(("delete", url, headers["authorization"], None))
         if not self.deletes:
             raise requests.ConnectionError("no answer")

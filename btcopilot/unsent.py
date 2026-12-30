@@ -6,6 +6,7 @@ only until the send, and an unsent recording expires 30 days after it was
 made (R-1022)."""
 
 import datetime
+import os
 import uuid
 from pathlib import Path
 
@@ -122,6 +123,8 @@ def appended(row: UnsentRecording, number: int, data: bytes) -> UnsentRecording:
         # a crash before the commit leaves a piece written and not counted
         held.truncate(row.bytes)
         held.write(data)
+        held.flush()
+        os.fsync(held.fileno())
     row.pieces_held += 1
     row.bytes += len(data)
     row.updated_at = now()
@@ -193,8 +196,7 @@ def begin(row: UnsentRecording) -> None:
     row_id, diagram_id, claimed_at = row.id, row.diagram_id, row.updated_at
     transcript_id = None
     try:
-        with audio(row).open("rb") as held:
-            transcript_id = transcription.start(held)
+        transcript_id = transcription.start(audio(row))
     finally:
         row = UnsentRecording.locked(row_id)
         ours = (
@@ -222,7 +224,7 @@ def read(row: UnsentRecording) -> UnsentRecording:
     row_id, transcript_id = row.id, row.transcript_id
     lost = False
     try:
-        data = transcription.fetched(transcript_id, row.user_id, row.diagram_id)
+        data = transcription.fetched(transcript_id)
     except transcription.Lost as error:
         lost = True
         data = {"status": transcription.Status.Error, "error": str(error)}
@@ -234,6 +236,7 @@ def read(row: UnsentRecording) -> UnsentRecording:
         row.seconds = data["audio_duration"]
         row.state = RecordingState.Transcribed
         row.updated_at = now()
+        transcription.charged(data, transcript_id, row.user_id, row.diagram_id)
         db.session.commit()
     elif data["status"] == transcription.Status.Error:
         # a transcript lost is written under the audio's name, which tells a
@@ -276,22 +279,42 @@ def removed(row: UnsentRecording) -> None:
 
 def expire() -> int:
     """Every row past its time loses its audio, its words and its speakers
-    and is marked expired; the row stays until the person removes it."""
+    and is marked expired; the row stays until the person removes it. Each is
+    held while it goes, so one being sent is left to its send."""
     due = UnsentRecording.query.filter(
         UnsentRecording.expires_at < now(),
         UnsentRecording.state != RecordingState.Expired,
-    ).all()
-    for row in due:
-        cleared(row, row.transcript_id or row.audio_path)
-        row.state = RecordingState.Expired
-        row.transcript_id = None
-        row.utterances = None
-        row.voices = None
-        row.updated_at = now()
+    )
+    gone = 0
+    for row_id in [row.id for row in due]:
+        row = UnsentRecording.locked(row_id)
+        if row is not None and row.state != RecordingState.Expired:
+            transcript_id = row.transcript_id
+            row.state = RecordingState.Expired
+            row.transcript_id = None
+            row.utterances = None
+            row.voices = None
+            row.updated_at = now()
+            audio(row).unlink(missing_ok=True)
+            if transcript_id:
+                transcription.removed(transcript_id, row.diagram_id, transcript_id)
+            gone += 1
         db.session.commit()
-    return len(due)
+    return gone
+
+
+def swept() -> None:
+    """Sound no row names, left by a server that died during a send, deleted
+    (R-1058). The folder is read before the rows, so a recording made
+    meanwhile keeps its sound."""
+    files = [path for path in folder().iterdir() if path.is_file()]
+    named = {path for (path,) in db.session.query(UnsentRecording.audio_path)}
+    for path in files:
+        if path.name not in named:
+            path.unlink(missing_ok=True)
 
 
 def run():
     """The Celery beat job, once a day and when beat starts."""
     expire()
+    swept()
