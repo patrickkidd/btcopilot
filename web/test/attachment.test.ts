@@ -1204,6 +1204,26 @@ describe("the recordings the box, the device and the server hold", () => {
     }
   });
 
+  // R-1057, R-1061
+  it("shows the chip as soon as the list is read, on a device that waits for the speaker suggestions of a finished transcript", async () => {
+    empty();
+    server.left(7, spoken);
+    let suggest: (answer: Response) => void = () => {};
+    server.fault = (request) => (request.endsWith("/voices") ? new Promise((done) => (suggest = done)) : null);
+    const { box, page } = opened();
+    const [draw, naming] = [vi.fn(), vi.fn(async () => null)];
+    box.row.draw = draw;
+    box.naming = naming;
+    box.opened();
+    await settle();
+    expect(draw.mock.lastCall![0]).toMatchObject({ doing: "Transcribing\u2026", sent: 1 });
+    expect([page.button.hidden, page.bar.has("att"), page.waits.at(-1), naming.mock.calls.length]).toEqual([true, true, Wait.Work, 0]);
+    suggest(broke());
+    await settle();
+    expect(naming).toHaveBeenCalledOnce();
+    expect(page.waits.at(-1)).toBe(Wait.Names);
+  });
+
   // R-1022, R-1058
   it("sends its id once named, and comes back into the box when the message is refused", async () => {
     server.transcribed = true;

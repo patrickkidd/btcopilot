@@ -308,7 +308,11 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
         continue;
       }
       const { state } = unsent.row!;
-      if (state === api.RecordingState.Transcribed) return unsent.row;
+      if (state === api.RecordingState.Transcribed) {
+        // the ring turns on until the speakers are known
+        if (clip.stage !== Stage.Naming && clip.stage !== Stage.Named) show(Stage.Transcribing);
+        return unsent.row;
+      }
       if (state !== api.RecordingState.Transcribing) {
         unsaid(clip);
         if (state !== api.RecordingState.Expired) return failed();
@@ -739,6 +743,8 @@ export class Attachment {
     this.aside = this.aside.filter((one) => one !== clip);
     this.clip = clip;
     void this.transcribe(clip);
+    // at once, as it stands: its next step may be a minute away
+    this.draw();
   }
 
   /** Into the box when its diagram is open and the box is empty; otherwise it
