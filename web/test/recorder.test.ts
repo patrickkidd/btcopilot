@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clipOf, lookOf } from "../src/attachment";
+import { clipOf, lookOf, sendOn } from "../src/attachment";
 import { KeptRecording } from "../src/keptrecording";
 import { type Made, clock, ENDED, Ended, endedFor, kindFor, missedFrom, missedLine, leftFor, nameFor, optionsFor, Recorder, sheetFor } from "../src/recorder";
 import { drafted } from "../src/recording";
@@ -110,6 +110,13 @@ class Media extends EventTarget {
   state = "inactive";
   start = () => void (this.state = "recording");
   pause = () => void (this.state = "paused");
+  /** The sound since the last piece, handed over a moment after it is asked for. */
+  rest = new Blob([]);
+  requestData = () => {
+    const data = this.rest;
+    this.rest = new Blob([]);
+    setTimeout(() => this.dispatchEvent(Object.assign(new Event("dataavailable"), { data })), 0);
+  };
   resume = () => void (this.state = "recording");
   stop = () => {
     this.state = "inactive";
@@ -169,6 +176,31 @@ describe("a recorder at work", () => {
     recorder.stop();
     expect((await made)!.keep).toBe(true);
     expect(unsent.about.seconds).toBe(15);
+  });
+
+  // R-1055
+  it("hands over the sound since the last piece at Pause, to the server and the device, before the pause is reported", async () => {
+    const server = new MemoryServer();
+    vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+    vi.stubGlobal("fetch", server.fetch);
+    const kept = vi.spyOn(unsent.kept, "add");
+    void sendOn(unsent, async () => {});
+    const settle = () => new Promise((done) => setTimeout(done, 20));
+    talk(2, 1);
+    await settle();
+    recorder.media.rest = new Blob(["last"]);
+    later(0.6);
+    recorder.pause();
+    await settle();
+    expect(server.sound.get(1)).toMatch(/last$/);
+    expect(kept).toHaveBeenCalledTimes(3);
+    expect(unsent.about).toMatchObject({ seconds: 2.6, missed: 0 });
+    expect(server.asked.at(-1)).toMatch(/^PUT/);
+    later(10);
+    unsent.beat();
+    await settle();
+    expect(server.asked.at(-1)).toMatch(/^PATCH/);
+    expect(server.rows.get(1)!.seconds).toBe(2.6);
   });
 
   // R-1053, R-1055

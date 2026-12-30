@@ -251,6 +251,8 @@ export class Recorder {
     if (this.media?.state !== "recording") return;
     this.media.pause();
     this.pausedAt = Date.now();
+    // the sound since the last piece, which would otherwise wait here for Resume
+    this.media.requestData();
     this.draw();
   }
 
