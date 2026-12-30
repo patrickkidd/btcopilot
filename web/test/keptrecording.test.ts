@@ -10,7 +10,7 @@ const ALL = WORDS.join("");
 let memory: MemoryShelf;
 let warn: ReturnType<typeof vi.spyOn>;
 const device = (who = "ann") => new UnsentDevice(who, async () => memory, new MemoryLocks().page());
-const text = (pieces: Blob[]) => new Blob(pieces).text();
+const text = (parts: Blob[][]) => new Blob(parts.flat()).text();
 
 beforeEach(() => {
   memory = new MemoryShelf();
@@ -56,9 +56,9 @@ it("keeps a picked file's sound in pieces, and never brings back part of one", a
   await picked().written();
   expect(memory.pieces()).toBe(3);
   const [found] = await device().all();
-  expect(Buffer.compare(Buffer.from(await new Blob(await found.sound()).arrayBuffer()), Buffer.from(sound))).toBe(0);
-  memory.kept.delete([...memory.kept.keys()].find((key) => key.endsWith(",2]"))!);
-  expect(await found.sound()).toEqual([]);
+  expect(Buffer.compare(Buffer.from(await new Blob((await found.sound()).flat()).arrayBuffer()), Buffer.from(sound))).toBe(0);
+  memory.kept.delete([...memory.kept.keys()].find((key) => key.endsWith(",0,2]"))!);
+  expect(await found.sound()).toEqual([[]]);
 });
 
 // R-1055, R-1058
@@ -69,7 +69,7 @@ it("lets go of the sound alone once the server holds it, and keeps what is known
   kept.add(new Blob(["late"]), 13, 0, "audio/mp4");
   await kept.written();
   const [found] = await device().all();
-  expect([await found.sound(), found.about.row, found.about.seconds]).toEqual([[], 4, 13]);
+  expect([await found.sound(), found.about.row, found.about.seconds]).toEqual([[[]], 4, 13]);
 });
 
 // R-1055
@@ -82,6 +82,24 @@ it("keeps the start of a recording with no gap when the device runs out of room"
   const [found] = await device().all();
   expect(await text(await found.sound())).toBe("one two ");
   expect(warn).toHaveBeenCalledTimes(1);
+});
+
+// R-1055, R-1057
+it("keeps each part a recorder that starts again makes apart from the others, across reloads", async () => {
+  await recorded().written();
+  const [back] = await device().all();
+  expect(back.parts).toEqual([1]);
+  back.goOn();
+  back.mark({ parts: [1, 3] });
+  back.add(new Blob(["then"]), 14, 0, "audio/mp4");
+  await back.written();
+  const [again] = await device().all();
+  again.goOn();
+  again.add(new Blob(["last"]), 15, 0, "audio/mp4");
+  await again.written();
+  const [found] = await device().all();
+  expect(await Promise.all((await found.sound()).map((part) => new Blob(part).text()))).toEqual([ALL, "then", "last"]);
+  expect([found.parts, found.about.seconds]).toEqual([[1, 3, null], 15]);
 });
 
 // R-1012
@@ -118,6 +136,6 @@ it("deletes the storage an earlier build of the page left its recordings in", as
     },
   });
   await expect(deviceShelf()).rejects.toBe(refusal);
-  expect(deleted).toEqual(["recording"]);
+  expect(deleted).toEqual(["recording", "recordings"]);
   vi.unstubAllGlobals();
 });

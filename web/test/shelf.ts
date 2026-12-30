@@ -1,4 +1,4 @@
-import { RecordingState, type UnsentRecording } from "../src/api";
+import { type RecordingPart, RecordingState, type UnsentRecording } from "../src/api";
 import type { Key, Shelf } from "../src/keptrecording";
 
 /** The device's storage, in memory, ordered by key as IndexedDB orders it:
@@ -23,8 +23,8 @@ export class MemoryShelf implements Shelf {
   }
 
   async *entries(path: Key): AsyncGenerator<[Key, unknown]> {
-    const last = ([key]: [Key, unknown]) => key.at(-1)!;
-    yield* this.under(path).sort((a, b) => (last(a) < last(b) ? -1 : 1));
+    const [run, last] = [([key]: [Key, unknown]) => Number(key[3] ?? 0), ([key]: [Key, unknown]) => key.at(-1)!];
+    yield* this.under(path).sort((a, b) => run(a) - run(b) || (last(a) < last(b) ? -1 : 1));
   }
 
   async clear(path: Key): Promise<void> {
@@ -73,6 +73,8 @@ export class MemoryLocks {
 export class MemoryServer {
   rows = new Map<number, UnsentRecording>();
   sound = new Map<number, string>();
+  /** The parts after the first, by row. */
+  private later = new Map<number, RecordingPart[]>();
   /** Every request, as "PUT /recordings/1/audio/2". */
   asked: string[] = [];
   /** The transcripts started, each one paid for. */
@@ -126,7 +128,7 @@ export class MemoryServer {
       return Response.json(
         [...this.rows.values()].filter((row) => row.bytes && row.diagram_id === Number(query.get("diagram_id"))),
       );
-    if (method === "POST") {
+    if (method === "POST" && id === undefined) {
       const row = this.begin(Number(query.get("diagram_id")), (JSON.parse(body as string) as { file_name: string | null }).file_name);
       return Response.json(row, { status: 201 });
     }
@@ -136,7 +138,13 @@ export class MemoryServer {
       this.rows.delete(row.id);
       return new Response(null, { status: 204 });
     }
-    if (method === "PUT") return this.piece(row, Number(n), await (body as Blob).text());
+    if (method === "PUT") return this.piece(row, Number(query.get("part")), Number(n), await (body as Blob).text());
+    if (method === "POST") {
+      if (row.state !== RecordingState.Recording) return new Response("It takes no more sound.", { status: 409 });
+      const later = this.later.get(row.id)!;
+      later.push({ part: later.length + 2, pieces_held: 0, bytes: 0 });
+      return Response.json(row, { status: 201 });
+    }
     if (method === "PATCH") this.change(row, JSON.parse(body as string) as Partial<UnsentRecording>);
     if (method === "GET" && row.state === RecordingState.Transcribing && this.transcribed)
       Object.assign(row, { state: RecordingState.Transcribed, utterances: this.utterances, seconds: 150, price: 0.01 });
@@ -145,13 +153,19 @@ export class MemoryServer {
 
   begin(diagram: number, file_name: string | null): UnsentRecording {
     const at = this.at();
+    const later: RecordingPart[] = [];
     const row: UnsentRecording = {
+      get parts() {
+        const held = (what: "pieces_held" | "bytes") => this[what] - later.reduce((all, one) => all + one[what], 0);
+        return [{ part: 1, pieces_held: held("pieces_held"), bytes: held("bytes") }, ...later];
+      },
       id: ++this.made, diagram_id: diagram, state: RecordingState.Recording, file_name, pieces_held: 0, bytes: 0,
       bytes_left: 500_000_000, seconds: null, price: null, utterances: null, voices: null, title: null,
       recorded_on: null, created_at: at, updated_at: at, expires_at: at,
     };
     this.rows.set(row.id, row);
     this.sound.set(row.id, "");
+    this.later.set(row.id, later);
     return row;
   }
 
@@ -162,10 +176,14 @@ export class MemoryServer {
     return Object.assign(row, { pieces_held: 1, bytes: 4, title: "28 Dec 1:19 PM", recorded_on: "2026-12-28", updated_at: this.at(quiet), ...more });
   }
 
-  private piece(row: UnsentRecording, n: number, sound: string): Response {
+  private piece(row: UnsentRecording, number: number, n: number, sound: string): Response {
     if (row.state !== RecordingState.Recording) return new Response("It takes no more sound.", { status: 409 });
-    if (n > row.pieces_held + 1) return Response.json(row, { status: 409 });
-    if (n === row.pieces_held + 1) {
+    const part = row.parts.find((one) => one.part === number);
+    if (!part || n > part.pieces_held + 1) return Response.json(row, { status: 409 });
+    if (n === part.pieces_held + 1) {
+      if (row.parts.at(-1)!.part !== number) return Response.json(row, { status: 409 });
+      const later = this.later.get(row.id)!.find((one) => one.part === number);
+      if (later) Object.assign(later, { pieces_held: n, bytes: later.bytes + sound.length });
       this.sound.set(row.id, this.sound.get(row.id)! + sound);
       row.pieces_held += 1;
       row.bytes += sound.length;

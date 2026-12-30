@@ -24,6 +24,9 @@ export interface About {
   size?: number;
   /** The server's id for it, once the server has heard of it. */
   row?: number;
+  /** The server's number for each part recorded on this device, null until the
+   * server has given one: a recorder that starts again starts a new part. */
+  parts?: (number | null)[];
   /** Stopped, kept from its offer, or picked: it belongs in the message box. */
   stopped?: boolean;
   /** Discarded or removed by the person, and not yet deleted on the server. */
@@ -39,7 +42,8 @@ export interface About {
 }
 
 /** The part of a storage the kept recordings need. A key is a path: whose it
- * is, which part, which recording, and which piece of its sound. */
+ * is, what is stored, which recording, and which piece of which part of its
+ * sound. */
 export interface Shelf {
   put(key: Key, value: unknown): Promise<void>;
   /** Everything stored under a path, ordered by key. */
@@ -62,8 +66,9 @@ export class KeptRecording {
   private queue: Promise<void> = Promise.resolve();
   private count = 0;
   /** The device had no room for a piece: none after it is stored, so what is
-   * kept is always the start of the recording with no gap in it. */
+   * kept of a part is always its start with no gap in it. */
   private full = false;
+  private short = false;
   /** Its sound is no longer wanted here. */
   private silent = false;
   private gone = false;
@@ -81,7 +86,12 @@ export class KeptRecording {
 
   /** All of its sound so far is on the device, or on its way there. */
   get safe(): boolean {
-    return !this.full;
+    return !this.short;
+  }
+
+  /** The parts recorded on this device. */
+  get parts(): (number | null)[] {
+    return this.known.parts ?? [1];
   }
 
   private key(part: Part): Key {
@@ -102,6 +112,16 @@ export class KeptRecording {
     for (let at = 0; at < sound.size; at += STORED_BYTES) this.store(sound.slice(at, at + STORED_BYTES));
   }
 
+  /** What comes from now on is a new part, stored apart from the others. */
+  goOn(): void {
+    this.count = 0;
+    this.mark({ parts: [...this.parts, null] });
+    this.then(
+      async () => void (this.full = false),
+      (why) => console.warn(why.message),
+    );
+  }
+
   /** A piece of sound, with the running time once it came in. */
   add(piece: Blob, seconds: number, missed: number, kind: string): void {
     this.store(piece);
@@ -109,14 +129,14 @@ export class KeptRecording {
   }
 
   private store(piece: Blob): void {
-    const at = this.count++;
+    const at = [this.parts.length - 1, this.count++];
     this.then(
       async (shelf) => {
         if (this.full || this.silent || this.gone) return;
-        await shelf.put([...this.key(Part.Sound), at], await piece.arrayBuffer());
+        await shelf.put([...this.key(Part.Sound), ...at], await piece.arrayBuffer());
       },
       (why) => {
-        this.full = true;
+        this.full = this.short = true;
         console.warn(`The device does not keep the rest of the recording: ${why.message}`);
       },
     );
@@ -133,7 +153,7 @@ export class KeptRecording {
           await shelf.put(this.key(Part.About), about);
         } catch (why) {
           if (!(why instanceof DOMException) || about.row === undefined) throw why;
-          this.full = true;
+          this.full = this.short = true;
           await shelf.clear(this.key(Part.Sound));
           await shelf.put(this.key(Part.About), about);
         }
@@ -167,13 +187,17 @@ export class KeptRecording {
     return this.queue;
   }
 
-  /** The sound the device holds, from its start. Part of a picked file is no
-   * sound: the whole of it was never stored. */
-  async sound(): Promise<Blob[]> {
+  /** The sound the device holds of each part, from its start. Part of a picked
+   * file is no sound: the whole of it was never stored. */
+  async sound(): Promise<Blob[][]> {
     await this.queue;
-    const pieces: Blob[] = [];
-    for await (const [, value] of (await this.shelf()).entries(this.key(Part.Sound)))
-      pieces.push(new Blob([value as ArrayBuffer]));
-    return pieces.reduce((all, one) => all + one.size, 0) < (this.known.size ?? 0) ? [] : pieces;
+    const parts = this.parts.map((): Blob[] => []);
+    let size = 0;
+    for await (const [key, value] of (await this.shelf()).entries(this.key(Part.Sound))) {
+      const piece = new Blob([value as ArrayBuffer]);
+      parts[key[3] as number].push(piece);
+      size += piece.size;
+    }
+    return size < (this.known.size ?? 0) ? this.parts.map(() => []) : parts;
   }
 }

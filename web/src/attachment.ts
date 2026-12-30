@@ -3,7 +3,7 @@ import { AttachedRow, Kind, kindMark, lengthOf, type Look, UNNAMED, Wait } from 
 import { closeX, esc } from "./dom";
 import { dragScroll } from "./drag";
 import type { KeptRecording } from "./keptrecording";
-import { Recorder } from "./recorder";
+import { NO_MICROPHONE, Recorder } from "./recorder";
 import { bare, type Draft, drafted, fullName, respoken, type Saved, savedDraft, spokenDraft, stands } from "./recording";
 import { Sheet } from "./sheet";
 import { sidesOf, threadSheet } from "./spoken";
@@ -178,6 +178,10 @@ export const clipOf = (unsent: Unsent): Clip => ({
 /** Made or picked on another device and not all on the server: only the
  * person's answer here, or that device, takes it further. */
 const waits = ({ elsewhere, unsent }: Clip) => elsewhere && (!unsent.about.stopped || unsent.missing());
+
+/** Another device goes on with it: a part newer than any of this device's. */
+const goneOn = ({ unsent }: Clip, { parts }: api.UnsentRecording) =>
+  !unsent.about.stopped && unsent.up() && !unsent.kept.parts.includes(parts.at(-1)!.part);
 
 /** The next transcript may tell the speakers apart otherwise, so who they are
  * goes with the one that failed. */
@@ -592,6 +596,8 @@ export class Attachment {
   private recorder: Recorder;
   /** The recording in the message on its way to the server. */
   private going: Clip | null = null;
+  /** The recordings being sent on as they are made, or as they were left. */
+  private followed = new Set<Unsent>();
   /** The recording being made. */
   private making: Unsent | null = null;
   /** The recordings sent or removed from here, by the server's ids: a list
@@ -737,7 +743,7 @@ export class Attachment {
       stopped: true,
     });
     kept.file(file);
-    this.put(clipOf(new Unsent(kept, [file])));
+    this.put(clipOf(new Unsent(kept, [[file]])));
   }
 
   /** A recording into the box, on its way to its transcript. */
@@ -770,7 +776,7 @@ export class Attachment {
   /** What is kept of this diagram's from before the page reloaded or another
    * diagram opened, the oldest first: one that was stopped goes back into the
    * box and carries on (R-1022, R-1057); one still being made is offered with
-   * Keep and Discard (R-1012). True when one is in the box. */
+   * Go on recording, Keep and Discard (R-1012, R-1068). True when one is in the box. */
   offer(): Promise<boolean> {
     return (this.offering ??= this.restore().finally(() => (this.offering = null)));
   }
@@ -781,13 +787,34 @@ export class Attachment {
       const clip = this.aside.find((one) => this.here(one));
       if (!clip) return false;
       if (!clip.unsent.about.stopped) {
-        const made = await this.recorder.offer(clip.unsent, clip.elsewhere);
+        const made = await this.recorder.offer(clip.unsent, clip.elsewhere, () => this.goOn(clip));
+        this.making = null;
         if (!made) continue;
         this.aside = this.aside.filter((one) => one !== clip);
         this.made(clip.unsent, made.keep);
       } else this.put(clip);
     }
     return !!this.clip;
+  }
+
+  /** The person goes on with a recording cut off: from now on it is one being
+   * made here. */
+  private goOn(clip: Clip): void {
+    this.aside = this.aside.filter((one) => one !== clip);
+    this.making = clip.unsent;
+    clip.unsent.goOn();
+    this.follow(clip.unsent);
+  }
+
+  /** Sent on while it is being made, by one loop at a time; past the size the
+   * server takes, it stops. */
+  private follow(unsent: Unsent): void {
+    if (this.followed.has(unsent)) return;
+    this.followed.add(unsent);
+    void sendOn(unsent).then((refused) => {
+      this.followed.delete(unsent);
+      if (refused?.status === TOO_LARGE) this.recorder.full(unsent);
+    });
   }
 
   /** Every recording the device kept, taken up again, but for one another tab
@@ -812,13 +839,15 @@ export class Attachment {
   private async resume(kept: KeptRecording): Promise<void> {
     const sound = await kept.sound();
     const { row, stopped, removed } = kept.about;
-    if (!sound.length && row === undefined) return kept.forget();
+    const silent = sound.every((part) => !part.length);
+    if (silent && row === undefined) return kept.forget();
     const clip = clipOf(new Unsent(kept, sound));
     if (removed) return this.discard(clip.unsent);
     // another tab showed the same recording from the server, and has closed
-    if (!sound.length && this.hand().some((one) => one.about.row === row)) return kept.forget();
+    if (silent && this.hand().some((one) => one.about.row === row)) return kept.forget();
     this.aside.push(clip);
-    void (stopped ? this.transcribe(clip) : sendOn(clip.unsent));
+    if (stopped) void this.transcribe(clip);
+    else this.follow(clip.unsent);
   }
 
   private async record(): Promise<void> {
@@ -828,13 +857,13 @@ export class Attachment {
       made = await this.recorder.record((kind, started) => {
         const unsent = new Unsent(this.device.begin({ kind, started, seconds: 0, missed: 0, diagram: store.id() }));
         this.making = unsent;
-        void sendOn(unsent).then((refused) => refused?.status === TOO_LARGE && this.recorder.full(unsent));
+        this.follow(unsent);
         return unsent;
       });
     } catch (refused) {
       if (!(refused instanceof DOMException)) throw refused;
       console.warn(refused.message);
-      toast("Recording needs the microphone");
+      toast(NO_MICROPHONE);
       return;
     }
     this.making = null;
@@ -896,10 +925,11 @@ export class Attachment {
         unsent.held(row);
         if (this.asking === clip) this.unasked();
         void this.transcribe(clip);
-      } else if (waits(clip) && underWay(row)) {
-        // the device that made it is back, and goes on
+      } else if ((waits(clip) || goneOn(clip, row)) && underWay(row)) {
+        // the device that made it is back and goes on, or another one does
         this.aside = this.aside.filter((one) => one !== clip);
         this.recorder.withdraw(unsent);
+        unsent.leave();
         if (this.clip === clip) this.empty();
       }
     }
@@ -916,6 +946,7 @@ export class Attachment {
         missed: 0,
         diagram: row.diagram_id,
         row: row.id,
+        parts: [],
         // a picked file was never being made: it belongs in the box as it is
         stopped: row.state !== api.RecordingState.Recording || row.file_name !== null,
         ...(row.file_name === null ? {} : { title: row.file_name }),

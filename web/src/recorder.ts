@@ -1,5 +1,6 @@
 import { esc } from "./dom";
 import { Sheet } from "./sheet";
+import { toast } from "./toast";
 import type { Unsent } from "./unsent";
 
 /** Recording a conversation in the app, for a person who does not know the
@@ -24,6 +25,9 @@ export function clock(seconds: number): string {
   return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
+/** Said when the browser or the person refuses the microphone. */
+export const NO_MICROPHONE = "Recording needs the microphone";
+
 /** How long apart pieces of sound arrive; a gap well over it is time the
  * file does not hold. */
 const PIECE_MS = 1000;
@@ -41,6 +45,7 @@ export const missedLine = (seconds: number) => `Missed ${clock(seconds)} while t
 
 /** The drawer's buttons, by the mark each carries. */
 enum Act {
+  GoOn = "go-on",
   Stop = "stop",
   Pause = "pause",
   Resume = "resume",
@@ -98,12 +103,14 @@ export const optionsFor = (kind: string): MediaRecorderOptions => ({
   audioBitsPerSecond: BITS_PER_SECOND,
 });
 
-/** `why` is null where the reason is not known: on another device. */
-export const endedFor = (seconds: number, missed: number, why: Ended | null) =>
+/** `why` is null where the reason is not known: on another device. `goesOn`:
+ * one cut off without Stop can be carried on with. */
+export const endedFor = (seconds: number, missed: number, why: Ended | null, goesOn = false) =>
   `<div class="cf-t">Recording</div>` +
   `<div class="rc-vals"><span class="rc-v">Recorded ${clock(seconds)}</span>` +
   `${why === null ? "" : `<span class="rc-v">${esc(ENDED[why])}</span>`}${missedFor(missed)}</div>` +
-  `<div class="cf-btns"><button class="cf-go" type="button" data-act="${Act.Keep}">Keep</button>` +
+  `<div class="cf-btns">${goesOn ? `<button class="cf-go" type="button" data-act="${Act.GoOn}">Go on recording</button>` : ""}` +
+  `<button class="${goesOn ? "cf-no" : "cf-go"}" type="button" data-act="${Act.Keep}">Keep</button>` +
   `<button class="cf-no" type="button" data-act="${Act.Discard}">Discard</button></div>`;
 
 /** A recording, and whether the person keeps it. */
@@ -116,6 +123,10 @@ export class Recorder {
   private sheet: Sheet;
   private unsent!: Unsent;
   private started = 0;
+  /** The length and the time missed before the page or the phone died. */
+  private before = { seconds: 0, missed: 0 };
+  /** Told that the recording offered goes on. */
+  private goesOn: () => void = () => {};
   /** The time spent paused before now, and when the pause going on began. */
   private held = 0;
   private pausedAt: number | null = null;
@@ -135,6 +146,7 @@ export class Recorder {
       if (act === Act.Stop) this.stop();
       if (act === Act.Pause) this.pause();
       if (act === Act.Resume) this.resume();
+      if (act === Act.GoOn) void this.goOn();
       if (act === Act.Keep) this.done(true);
       if (act === Act.Discard) this.done(false);
     });
@@ -155,17 +167,52 @@ export class Recorder {
    * browser's to say, and is thrown. `begin` is called once it is granted, for
    * what takes the sound as it comes. */
   async record(begin: (kind: string, started: number) => Unsent): Promise<Made | null> {
-    this.asking = true;
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => (this.asking = false));
+    const stream = await this.microphone();
     const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
     const media = new MediaRecorder(stream, optionsFor(kind));
+    const made = new Promise<Made | null>((answer) => (this.answer = answer));
+    this.unsent = begin(kind, Date.now());
+    await this.listen(stream, media, kind);
+    return made;
+  }
+
+  private microphone(): Promise<MediaStream> {
+    this.asking = true;
+    return navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => (this.asking = false));
+  }
+
+  /** The recording offered is carried on with: its time goes on from where it
+   * stopped. With the microphone refused, the drawer stays as it was. */
+  private async goOn(): Promise<void> {
+    if (this.asking) return;
+    const { answer } = this;
+    let stream;
+    try {
+      stream = await this.microphone();
+    } catch (refused) {
+      if (!(refused instanceof DOMException)) throw refused;
+      console.warn(refused.message);
+      return toast(NO_MICROPHONE);
+    }
+    // answered, or the offer withdrawn, while the microphone was asked for
+    if (this.answer !== answer) return stream.getTracks().forEach((track) => track.stop());
+    const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
+    const media = new MediaRecorder(stream, optionsFor(kind));
+    this.goesOn();
+    await this.listen(stream, media, kind);
+  }
+
+  /** What the microphone hears goes to the recording until it ends. */
+  private async listen(stream: MediaStream, media: MediaRecorder, kind: string): Promise<void> {
+    const { unsent } = this;
+    const { seconds, missed } = unsent.about;
     this.media = media;
+    this.before = { seconds, missed };
     this.ended = null;
     this.arrivals = [];
     this.held = 0;
     this.pausedAt = null;
     this.started = Date.now();
-    const unsent = (this.unsent = begin(kind, this.started));
     media.addEventListener("dataavailable", (e) => {
       if (!e.data.size) return;
       this.arrivals.push(this.now());
@@ -183,15 +230,13 @@ export class Recorder {
       if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
       else this.done(true);
     });
-    const made = new Promise<Made | null>((answer) => (this.answer = answer));
     this.arrivals.push(this.now());
     media.start(PIECE_MS);
     await this.awake();
     // the microphone may have been lost meanwhile
-    if (!this.running()) return made;
+    if (!this.running()) return;
     this.draw();
     this.ticking = window.setInterval(() => this.tick(), 1000);
-    return made;
   }
 
   /** Asking for the microphone, recording, or its end not answered yet. */
@@ -205,11 +250,13 @@ export class Recorder {
   }
 
   /** A recording still being made when the page reloaded, or never stopped on
-   * the device `elsewhere` that made it, offered with Keep and Discard; null
-   * when the offer is withdrawn. */
-  offer(unsent: Unsent, elsewhere: boolean): Promise<Made | null> {
+   * the device `elsewhere` that made it, offered with Go on recording, Keep and
+   * Discard; null when the offer is withdrawn. `goesOn` is called before
+   * anything more of it is recorded. */
+  offer(unsent: Unsent, elsewhere: boolean, goesOn: () => void): Promise<Made | null> {
     this.unsent = unsent;
-    this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, elsewhere ? null : Ended.Reloaded));
+    this.goesOn = goesOn;
+    this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, elsewhere ? null : Ended.Reloaded, true));
     return new Promise((answer) => (this.answer = answer));
   }
 
@@ -222,7 +269,7 @@ export class Recorder {
   }
 
   private missed(): number {
-    return missedFrom(this.arrivals);
+    return this.before.missed + missedFrom(this.arrivals);
   }
 
   /** The clock of the recording: the time since Start less the time paused. */
@@ -230,10 +277,10 @@ export class Recorder {
     return (this.pausedAt ?? Date.now()) - this.held;
   }
 
-  /** What the file holds: the time since Start less the time paused and the
-   * time missed. */
+  /** What the recording holds: its length before, and the time since then less
+   * the time paused and the time missed. */
   private seconds(): number {
-    return (this.now() - this.started) / 1000 - this.missed();
+    return this.before.seconds + (this.now() - this.started) / 1000 - missedFrom(this.arrivals);
   }
 
   /** Recording, or paused. */

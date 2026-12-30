@@ -527,6 +527,8 @@ export interface UnsentRecording {
   state: RecordingState;
   /** A picked file's own name; null for one recorded in the app. */
   file_name: string | null;
+  /** The sound files it holds, the oldest first; only the last takes more. */
+  parts: RecordingPart[];
   pieces_held: number;
   bytes: number;
   bytes_left: number;
@@ -542,14 +544,26 @@ export interface UnsentRecording {
   expires_at: string;
 }
 
+/** One unbroken run of a recorder, a sound file of its own; its pieces are
+ * counted from 1. */
+export interface RecordingPart {
+  part: number;
+  pieces_held: number;
+  bytes: number;
+}
+
 /** A recording kept on the server from its first second until it is sent
  * (R-1022); `fileName` is a picked file's own name, null for one made here. */
 export const startRecording = (diagramId: number | null, fileName: string | null) =>
   call<UnsentRecording>("POST", onDiagram("/recordings", diagramId), { file_name: fileName });
 
-/** Piece `n` of its sound, counted from 1: the bytes after those it holds. */
-export const sendPiece = (id: number, n: number, sound: Blob) =>
-  call<UnsentRecording>("PUT", `/recordings/${id}/audio/${n}`, sound);
+/** A new part, for a recorder that starts again; no earlier one takes more
+ * sound from then on. */
+export const startPart = (id: number) => call<UnsentRecording>("POST", `/recordings/${id}/parts`);
+
+/** Piece `n` of a part: the bytes after those the server holds of it. */
+export const sendPiece = (id: number, part: number, n: number, sound: Blob) =>
+  call<UnsentRecording>("PUT", `/recordings/${id}/audio/${n}?part=${part}`, sound);
 
 /** What the page may write on an unsent recording. */
 export interface RecordingChange {

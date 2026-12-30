@@ -23,7 +23,7 @@ afterEach(() => {
 const unsentOf = (more: Partial<About> = {}, sound: Blob[] = []) =>
   new Unsent(
     new KeptRecording(async () => new MemoryShelf(), "ann", "r1", { kind: "audio/mp4", started: 0, seconds: 0, missed: 0, diagram: 7, ...more }),
-    sound,
+    [sound],
   );
 const say = (unsent: Unsent, words: string, seconds = 1) => unsent.add(new Blob([words]), seconds, 0, "audio/mp4");
 const wait = async (ms: number) => {
@@ -250,4 +250,102 @@ it("can still be sent when the server took less than was recorded: the sound pas
   unsent.stop();
   while (!unsent.settled()) await unsent.step();
   expect([server.sound.get(1), server.transcripts]).toEqual(["one two ", 1]);
+});
+
+const partsOf = (id: number) => server.rows.get(id)!.parts.map(({ part, bytes }) => [part, bytes]);
+
+// R-1055, R-1057
+it("goes on after a crash: the rest of the part cut off first, then a new part, then what is recorded into it, joined at Stop", async () => {
+  Object.assign(server.begin(7, null), { title: "Talk", pieces_held: 1, bytes: 4 });
+  server.sound.set(1, "one ");
+  const unsent = unsentOf({ row: 1, seconds: 12 }, [new Blob(["one "]), new Blob(["two "])]);
+  unsent.goOn();
+  void sendOn(unsent, wait);
+  say(unsent, "three ", 13);
+  await settle();
+  say(unsent, "four", 14);
+  await settle();
+  expect(server.asked).toEqual([
+    "GET /recordings/1", "PATCH /recordings/1", "PUT /recordings/1/audio/2", "POST /recordings/1/parts", "PUT /recordings/1/audio/1", "PUT /recordings/1/audio/2",
+  ]);
+  expect([server.sound.get(1), partsOf(1), unsent.kept.parts]).toEqual(["one two three four", [[1, 8], [2, 10]], [1, 2]]);
+  unsent.stop();
+  while (!unsent.settled()) await unsent.step();
+  expect(server.transcripts).toBe(1);
+});
+
+// R-1055, R-1057
+it("goes on with another device's recording, with none of its sound here, and counts the time left from all of it", async () => {
+  const row = server.left(7, { seconds: 20, bytes: 200_000, bytes_left: 100_000 });
+  const unsent = new Unsent(
+    new KeptRecording(async () => new MemoryShelf(), "ann", "r1", { kind: "", started: 0, seconds: 20, missed: 0, diagram: 7, row: 1, parts: [] }),
+  );
+  unsent.row = row;
+  expect(unsent.up()).toBe(true);
+  unsent.goOn();
+  void sendOn(unsent, wait);
+  await settle();
+  expect(partsOf(1)).toEqual([[1, 200_000], [2, 0]]);
+  expect(unsent.left(20)).toBeCloseTo(10);
+  say(unsent, "more", 21);
+  await settle();
+  expect([partsOf(1), server.rows.get(1)!.title]).toEqual([[[1, 200_000], [2, 4]], "28 Dec 1:19 PM"]);
+});
+
+// R-1055, R-1022
+it("asks for a new part again when no answer came, and repairs a gap in it, neither skipping nor repeating sound", async () => {
+  let lost = 1;
+  server.mute = (request) => request.endsWith("/parts") && lost-- > 0;
+  const unsent = unsentOf({ row: 1 });
+  Object.assign(server.begin(7, null), { title: "Talk", pieces_held: 1, bytes: 4 });
+  server.sound.set(1, "one ");
+  unsent.goOn();
+  void sendOn(unsent, wait);
+  say(unsent, "two ");
+  await settle();
+  expect(partsOf(1)).toEqual([[1, 4], [2, 0], [3, 4]]);
+  unsent.row = { ...unsent.row!, parts: [{ part: 3, pieces_held: 5, bytes: 0 }] };
+  say(unsent, "three");
+  await settle();
+  expect(server.sound.get(1)).toBe("one two three");
+});
+
+// R-1055
+it("sends its whole copy as a new recording when another device went on before all of this one's sound was in", async () => {
+  const unsent = unsentOf();
+  void sendOn(unsent, wait);
+  say(unsent, "one ");
+  await settle();
+  await server.fetch("/app/recordings/1/parts", { method: "POST" });
+  say(unsent, "two");
+  await settle();
+  expect([server.sound.get(1), server.sound.get(2), unsent.about.row]).toEqual(["one ", "one two", 2]);
+});
+
+// R-1055
+it("sends its own part as a recording of its own when the one it goes on with was stopped elsewhere", async () => {
+  server.left(7, { state: RecordingState.Transcribing });
+  const unsent = unsentOf({ row: 1, seconds: 4, parts: [] }, []);
+  unsent.goOn();
+  void sendOn(unsent, wait);
+  say(unsent, "more");
+  await settle();
+  expect([server.sound.get(1), server.sound.get(2), partsOf(2)]).toEqual(["made", "more", [[1, 4]]]);
+});
+
+// R-1053, R-1055
+it("goes on telling the server of a paused recording whose newest part is up", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  Object.assign(server.begin(7, null), { title: "Talk", pieces_held: 1, bytes: 4, seconds: 4 });
+  const unsent = unsentOf({ row: 1, seconds: 4 });
+  unsent.goOn();
+  void sendOn(unsent, wait);
+  say(unsent, "two", 5);
+  await settle();
+  const before = server.asked.length;
+  vi.setSystemTime(Date.now() + 11_000);
+  unsent.beat();
+  await settle();
+  expect(server.asked.slice(before)).toEqual(["PATCH /recordings/1"]);
+  vi.useRealTimers();
 });

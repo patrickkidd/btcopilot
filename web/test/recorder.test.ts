@@ -6,6 +6,8 @@ import { drafted } from "../src/recording";
 import { Unsent } from "../src/unsent";
 import { MemoryServer, MemoryShelf } from "./shelf";
 
+vi.mock("../src/toast", () => ({ toast: vi.fn() }));
+
 // R-1012
 it("asks for 64,000 bits per second of audio, the kind unchanged", () => {
   expect(optionsFor("audio/mp4")).toEqual({ mimeType: "audio/mp4", audioBitsPerSecond: 64_000 });
@@ -71,12 +73,23 @@ it("gives no reason on a device that did not make the recording, and leaves the 
   const show = vi.fn();
   const recorder: Recorder = Object.assign(Object.create(Recorder.prototype), { sheet: { show } });
   const unsent = { about: { seconds: 65, missed: 0 } } as Unsent;
-  void recorder.offer(unsent, false);
-  void recorder.offer(unsent, true);
+  void recorder.offer(unsent, false, () => {});
+  void recorder.offer(unsent, true, () => {});
   const [[here], [elsewhere]] = show.mock.calls as [[string], [string]];
   expect(here).toContain("Stopped when the page reloaded");
   expect(elsewhere).toBe(here.replace('<span class="rc-v">Stopped when the page reloaded</span>', ""));
   expect(elsewhere).toContain("Recorded 1:05");
+});
+
+// R-1055, R-1057
+it("offers Go on recording first and filled, above Keep and Discard, for one cut off without Stop alone", () => {
+  const drawer = endedFor(725, 0, Ended.Reloaded, true);
+  expect(drawer).toContain(
+    '<div class="cf-btns"><button class="cf-go" type="button" data-act="go-on">Go on recording</button>' +
+      '<button class="cf-no" type="button" data-act="keep">Keep</button>' +
+      '<button class="cf-no" type="button" data-act="discard">Discard</button></div>',
+  );
+  expect(endedFor(725, 0, Ended.Lost)).not.toContain("Go on recording");
 });
 
 // R-1012
@@ -126,7 +139,7 @@ class Media extends EventTarget {
 
 describe("a recorder at work", () => {
   let shown: string[];
-  let recorder: Pick<Recorder, "record" | "stop" | "finish"> & { pause(): void; resume(): void; media: Media };
+  let recorder: Pick<Recorder, "record" | "stop" | "finish" | "offer" | "withdraw"> & { goOn(): Promise<void>; pause(): void; resume(): void; media: Media };
   let unsent: Unsent;
   let made: Promise<Made | null>;
 
@@ -209,6 +222,50 @@ describe("a recorder at work", () => {
     recorder.pause();
     expect(recorder.finish()).toBe(true);
     expect(await made).toEqual({ unsent, keep: true });
+  });
+
+  // R-1055, R-1057
+  it("goes on with one cut off: its time from where it stopped, the time away neither recorded nor missed, and Stop as ever", async () => {
+    talk(12);
+    recorder.stop();
+    await made;
+    later(3600);
+    const goesOn = vi.fn(() => unsent.goOn());
+    const offered = recorder.offer(unsent, false, goesOn);
+    expect(shown.at(-1)).toBe(endedFor(12, 0, Ended.Reloaded, true));
+    await recorder.goOn();
+    expect(goesOn).toHaveBeenCalledOnce();
+    expect(shown.at(-1)).toContain('<div class="cf-t">Recording</div><div class="rc-time">0:12</div>');
+    talk(3);
+    recorder.pause();
+    later(60);
+    recorder.resume();
+    talk(1);
+    expect(unsent.about).toMatchObject({ seconds: 16, missed: 0 });
+    recorder.stop();
+    expect(await offered).toEqual({ unsent, keep: true });
+  });
+
+  // R-1055, R-1057
+  it("leaves the offer as it was when the microphone is refused, and lets the microphone go when the offer went meanwhile", async () => {
+    recorder.stop();
+    await made;
+    const goesOn = vi.fn();
+    const offered = recorder.offer(unsent, true, goesOn);
+    const before = shown.length;
+    const track = Object.assign(new EventTarget(), { stop: vi.fn() });
+    let grant: (stream: unknown) => void = () => {};
+    const getUserMedia = vi.fn(() => new Promise((done) => (grant = done)));
+    getUserMedia.mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    await recorder.goOn();
+    expect([shown.length, goesOn.mock.calls.length]).toEqual([before, 0]);
+    const asked = recorder.goOn();
+    recorder.withdraw(unsent);
+    expect(await offered).toBeNull();
+    grant({ getTracks: () => [track] });
+    await asked;
+    expect([track.stop.mock.calls.length, goesOn.mock.calls.length]).toEqual([1, 0]);
   });
 
   // R-1061

@@ -84,7 +84,7 @@ const about = (more: Partial<About> = {}): About => ({
 /** A stopped recording with this sound, made in the app unless `file` is one picked. */
 const clipFor = (file: File | null, more: Partial<About> = {}, sound: Blob[] = [file ?? new Blob(["audio"])]) => {
   const picked = file ? { title: file.name, size: file.size, started: file.lastModified } : {};
-  return clipOf(new Unsent(new KeptRecording(async () => new MemoryShelf(), "ann", "r1", about({ ...picked, ...more })), sound));
+  return clipOf(new Unsent(new KeptRecording(async () => new MemoryShelf(), "ann", "r1", about({ ...picked, ...more })), [sound]));
 };
 
 const rowOf = (more: Partial<api.UnsentRecording> = {}) =>
@@ -676,7 +676,7 @@ describe("the recordings the box, the device and the server hold", () => {
       making: () => media,
       full: vi.fn(),
       finish: () => media && (stop(), true),
-      offer: vi.fn(async (unsent: Unsent, _elsewhere: boolean): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
+      offer: vi.fn(async (unsent: Unsent, _elsewhere: boolean, _goesOn: () => void): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
       withdraw: vi.fn(),
       record: (begin: (kind: string, started: number) => Unsent) => {
         media = true;
@@ -687,7 +687,7 @@ describe("the recordings the box, the device and the server hold", () => {
     };
     const box = Object.assign(Object.create(Attachment.prototype), {
       device: new UnsentDevice(who, async () => shelf, tab), recorder, clip: null, aside: [], going: null, gathered: null, offering: null,
-      recording: null, making: null, asking: null, open: false, looks: 0, past: new Set(), unasked: vi.fn(), leaving: new Set(), picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
+      recording: null, making: null, followed: new Set(), asking: null, open: false, looks: 0, past: new Set(), unasked: vi.fn(), leaving: new Set(), picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
       field: { parentElement: { classList } }, waits: (why: Wait | null) => page.waits.push(why),
       naming: async () => null,
     });
@@ -1032,7 +1032,7 @@ describe("the recordings the box, the device and the server hold", () => {
     page.recorder.withdraw.mockImplementation(() => answer(null));
     page.box.opened();
     await settle();
-    expect(page.recorder.offer.mock.calls[0]).toMatchObject([{ about: { seconds: 65 } }, true]);
+    expect(page.recorder.offer.mock.calls[0]).toMatchObject([{ about: { seconds: 65 } }, true, expect.any(Function)]);
     row.updated_at = new Date(server.now()).toISOString();
     await page.box.look();
     await settle();
@@ -1223,6 +1223,83 @@ describe("the recordings the box, the device and the server hold", () => {
     await settle();
     expect(naming).toHaveBeenCalledOnce();
     expect(page.waits.at(-1)).toBe(Wait.Names);
+  });
+
+  /** The offer is taken up with Go on recording: its recorder hears `words`,
+   * until the page is closed or `stop`. */
+  const goingOn = (page: ReturnType<typeof opened>, words: string) => {
+    let stop = () => {};
+    page.recorder.offer.mockImplementation((unsent, _elsewhere, goesOn) => {
+      goesOn();
+      unsent.add(new Blob([words]), unsent.about.seconds + 1, 0, "audio/mp4");
+      return new Promise((done) => (stop = () => done({ unsent, keep: true })));
+    });
+    return { stop: async () => (stop(), settle()) };
+  };
+
+  // R-1055, R-1057
+  it("goes on with one cut off by a reload, again after a second one, and Stop sends one recording", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    await opened().record();
+    server.fault = () => null;
+    const second = opened();
+    goingOn(second, " then");
+    void second.box.offer();
+    await settle();
+    expect(server.sound.get(1)).toBe("made then");
+    const third = opened();
+    const last = goingOn(third, " last");
+    void third.box.offer();
+    await settle();
+    expect(third.box.has()).toBe(false);
+    await last.stop();
+    expect([server.sound.get(1), server.rows.get(1)!.parts.length, server.transcripts, server.rows.size]).toEqual(["made then last", 3, 1, 1]);
+    expect([third.box.clip.stage, shelf.pieces()]).toEqual([Stage.Transcribing, 0]);
+  });
+
+  // R-1055, R-1061
+  it("goes on with one another device left, whose own offer goes down and whose new sound is not lost", async () => {
+    const first = opened();
+    await first.record();
+    server.rows.get(1)!.updated_at = new Date(server.now() - 125_000).toISOString();
+    shelf = new MemoryShelf();
+    const other = opened("ann", true, true);
+    const { stop } = goingOn(other, " more");
+    other.box.opened();
+    await settle();
+    expect(other.recorder.offer.mock.calls[0][1]).toBe(true);
+    expect(server.rows.get(1)!.parts.length).toBe(2);
+    first.box.making.add(new Blob([" mine"]), 2, 0, "audio/mp4");
+    await settle();
+    await stop();
+    expect([server.sound.get(1), server.sound.get(2)]).toEqual(["made more", "made mine"]);
+  });
+
+  // R-1061
+  it("takes the offer down on the device that made it while another one goes on with it", async () => {
+    await opened().record();
+    const back = opened();
+    let answer: (made: null) => void = () => {};
+    back.recorder.offer.mockImplementation(() => new Promise((done) => (answer = done)));
+    back.recorder.withdraw.mockImplementation(() => answer(null));
+    void back.box.offer();
+    await settle();
+    await server.fetch("/app/recordings/1/parts", { method: "POST" });
+    await back.box.look();
+    await settle();
+    expect([back.recorder.withdraw.mock.calls.length, back.box.has(), server.rows.size]).toEqual([1, false, 1]);
+  });
+
+  // R-1055
+  it("is kept with all its parts when signing out while it goes on", async () => {
+    await opened().record();
+    const back = opened();
+    const { stop } = goingOn(back, " then");
+    back.recorder.finish = () => (void stop(), true);
+    void back.box.offer();
+    await settle();
+    await back.box.signingOut();
+    expect([server.sound.get(1), server.transcripts]).toEqual(["made then", 1]);
   });
 
   // R-1061

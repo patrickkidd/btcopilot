@@ -38,9 +38,19 @@ export function cut(parts: Blob[], from: number, most: number): Blob {
   return new Blob(taken);
 }
 
+const sizeOf = (sound: Blob[]) => sound.reduce((all, one) => all + one.size, 0);
+
+/** One part recorded on this device: its number on the server, null until the
+ * server has given one, and what this page holds of its sound, from its start. */
+interface Run {
+  part: number | null;
+  sound: Blob[];
+  size: number;
+}
+
 /** A recording not sent yet, on its way to the server from its first second:
- * its sound goes up one request at a time, in order, from the bytes the server
- * says it holds, so a request made again or a page opened again neither skips
+ * its sound goes up one request at a time, in order, part by part, from the bytes
+ * the server says it holds, so a request made again or a page opened again neither skips
  * nor repeats any (R-1022, R-1055). */
 export class Unsent {
   /** The server's last word on it; null until it is asked. */
@@ -49,7 +59,7 @@ export class Unsent {
   removed = false;
   /** The server refused its sound for good, until it is tried again. */
   refused = false;
-  private size: number;
+  private runs: Run[];
   /** The one request under way. */
   private going: Promise<void> | null = null;
   private wake: () => void = () => {};
@@ -65,12 +75,35 @@ export class Unsent {
   /** Stop got no answer: how the sending went is known only from the row. */
   private unanswered = false;
 
-  /** `sound` is what this page holds of it, from its start. */
+  /** `sound` is what this page holds of each part recorded on this device. */
   constructor(
     readonly kept: KeptRecording,
-    private sound: Blob[] = [],
+    sound: Blob[][] = [],
   ) {
-    this.size = sound.reduce((all, one) => all + one.size, 0);
+    this.runs = kept.parts.map((part, i) => ({ part, sound: sound[i] ?? [], size: sizeOf(sound[i] ?? []) }));
+  }
+
+  private get size(): number {
+    return this.runs.reduce((all, run) => all + run.size, 0);
+  }
+
+  /** The recorder starts again after the page or the phone died: what comes is
+   * a new part, sent once all before it is up. */
+  goOn(): void {
+    this.kept.goOn();
+    this.runs.push({ part: null, sound: [], size: 0 });
+    this.ends = Infinity;
+    this.wake();
+  }
+
+  /** What the server holds of a part. */
+  private there(run: Run): number {
+    return this.row?.parts.find((one) => one.part === run.part)?.bytes ?? 0;
+  }
+
+  /** The first part the server is still to have more of, or to give a number. */
+  private owed(): Run | undefined {
+    return this.runs.find((run) => (run.part === null && !this.about.stopped) || this.there(run) < run.size);
   }
 
   get about() {
@@ -85,8 +118,9 @@ export class Unsent {
   add(piece: Blob, seconds: number, missed: number, kind: string): void {
     this.full ||= piece.size > this.room();
     if (this.full) return;
-    this.sound.push(piece);
-    this.size += piece.size;
+    const run = this.runs.at(-1)!;
+    run.sound.push(piece);
+    run.size += piece.size;
     this.kept.add(piece, seconds, missed, kind);
     this.wake();
   }
@@ -94,7 +128,13 @@ export class Unsent {
   /** The bytes it may still take: what the server says, less what is here and
    * not there yet. */
   private room(): number {
-    return (this.row ? this.row.bytes + this.row.bytes_left : MAX_BYTES) - this.size;
+    if (!this.row) return MAX_BYTES - this.size;
+    return this.row.bytes_left - this.runs.reduce((all, run) => all + Math.max(0, run.size - this.there(run)), 0);
+  }
+
+  /** All of its bytes, those another device recorded too. */
+  private bytes(): number {
+    return (this.row ? this.row.bytes + this.row.bytes_left : MAX_BYTES) - this.room();
   }
 
   /** The recording time left at this running time, at the rate this device
@@ -102,7 +142,7 @@ export class Unsent {
   left(seconds: number): number {
     if (this.full) return 0;
     const { about } = this;
-    const rate = about.seconds >= MEASURED_S ? this.size / about.seconds : BITS_PER_SECOND / 8;
+    const rate = about.seconds >= MEASURED_S ? this.bytes() / about.seconds : BITS_PER_SECOND / 8;
     const ends = about.seconds + this.room() / rate;
     if (Math.abs(ends - this.ends) > OFF * (ends - seconds)) this.ends = ends;
     return Math.max(0, this.ends - seconds);
@@ -129,13 +169,13 @@ export class Unsent {
 
   /** The server holds all the sound there is. */
   up(): boolean {
-    return this.row ? this.row.bytes >= this.size : this.about.row !== undefined && !this.size;
+    return (this.row !== null || (this.about.row !== undefined && !this.size)) && !this.owed();
   }
 
   /** How much of the sound the server holds, from 0 to 1. */
   share(): number {
     if (this.up()) return 1;
-    return this.row ? this.row.bytes / this.size : 0;
+    return this.size ? this.runs.reduce((all, run) => all + Math.min(this.there(run), run.size), 0) / this.size : 0;
   }
 
   /** Whether this page could give the server all of it again. */
@@ -157,7 +197,9 @@ export class Unsent {
 
   /** Nothing to tell the server until more sound comes. */
   idle(): boolean {
-    return !this.size || (!!this.row && this.up() && !this.untold(this.row));
+    // before its first sound the server need not hear of it
+    if (!this.size && this.runs.every((run) => run.part !== null)) return true;
+    return !!this.row && this.up() && !this.untold(this.row);
   }
 
   private untold(row: api.UnsentRecording): boolean {
@@ -177,13 +219,32 @@ export class Unsent {
     try {
       if (!row) await this.read(about.row);
       else if (this.untold(row))
-        this.held(await api.changeRecording(row.id, { title: bare(this.name), recorded_on: dayOf({ lastModified: about.started }), ...this.length() }));
-      else if (!this.up()) await this.piece(row);
-      else await this.end(row);
+        this.held(await api.changeRecording(row.id, { ...(row.title === null ? this.label() : {}), ...this.length() }));
+      else await this.onward(row, this.owed());
     } catch (error) {
       // gone from the server while its sound is still here: it goes up as a new one
-      if (error instanceof api.Failed && (error.status === 404 || error.status === 410) && this.whole()) this.anew();
+      if (error instanceof api.Failed && (error.status === 404 || error.status === 410) && (this.whole() || !this.up())) this.anew();
       throw error;
+    }
+  }
+
+  private onward(row: api.UnsentRecording, run: Run | undefined): Promise<void> {
+    if (!run) return this.end(row);
+    return run.part === null ? this.number(row, run) : this.piece(row, run, run.part);
+  }
+
+  /** A new part's number: from then on the server takes no more of the parts
+   * before it, all of which are up. */
+  private async number(row: api.UnsentRecording, run: Run): Promise<void> {
+    try {
+      const now = await api.startPart(row.id);
+      run.part = now.parts.at(-1)!.part;
+      this.kept.mark({ parts: this.runs.map((one) => one.part) });
+      this.held(now);
+    } catch (error) {
+      // stopped from another device: what is recorded here is a recording of its own
+      if (!(error instanceof api.Failed) || error.status !== 409) throw error;
+      this.anew();
     }
   }
 
@@ -204,23 +265,32 @@ export class Unsent {
     return api.startRecording(diagram, title);
   }
 
+  /** The name and the day it goes by, given by the device that began it. */
+  private label(): { title: string; recorded_on: string } {
+    return { title: bare(this.name), recorded_on: dayOf({ lastModified: this.about.started }) };
+  }
+
   /** The running time, which a picked file does not have. */
   private length(): { seconds?: number } {
     return this.about.title === undefined ? { seconds: this.about.seconds } : {};
   }
 
-  private async piece(row: api.UnsentRecording): Promise<void> {
+  private async piece(row: api.UnsentRecording, run: Run, part: number): Promise<void> {
+    const { pieces_held: pieces, bytes } = row.parts.find((one) => one.part === part)!;
     try {
-      this.held(await api.sendPiece(row.id, row.pieces_held + 1, cut(this.sound, row.bytes, this.most)));
+      this.held(await api.sendPiece(row.id, part, pieces + 1, cut(run.sound, bytes, this.most)));
       this.most = Math.min(this.most * 2, PIECE_BYTES);
     } catch (error) {
       // it takes no more than its row says, which is read again
       if (error instanceof api.Failed && error.status === TOO_LARGE) this.reread();
       if (error instanceof api.Failed && error.silent) this.most = Math.max(this.most / 2, LEAST_BYTES);
       if (!(error instanceof api.Failed) || error.status !== 409) throw error;
-      // a gap, or stopped from another device before all of this one's sound was in
+      // a gap, or stopped or gone on with from another device before all of this
+      // one's sound was in
       const now = await api.unsentRecording(row.id);
-      if (now.state === api.RecordingState.Recording || now.bytes >= this.size) this.held(now);
+      const held = now.parts.find((one) => one.part === part)?.bytes ?? 0;
+      const open = now.state === api.RecordingState.Recording && now.parts.at(-1)!.part === part;
+      if (open || held >= run.size) this.held(now);
       else this.anew();
     }
   }
@@ -251,8 +321,7 @@ export class Unsent {
     if (this.about.title === undefined) this.fit();
     if (this.about.row !== row.id) this.kept.mark({ row: row.id, diagram: row.diagram_id });
     if (!this.about.stopped || !this.size || !this.up()) return;
-    this.sound = [];
-    this.size = 0;
+    this.empty();
     this.kept.silence();
   }
 
@@ -292,8 +361,7 @@ export class Unsent {
    * That it is to go from the server too stays on the device until it has. */
   drop(): void {
     this.removed = true;
-    this.sound = [];
-    this.size = 0;
+    this.empty();
     this.kept.silence();
     this.kept.mark({ removed: true });
     this.wake();
@@ -316,14 +384,22 @@ export class Unsent {
    * that all before it can still be sent. */
   private fit(): void {
     while (this.size && this.room() < 0) {
-      this.size -= this.sound.pop()!.size;
+      const last = [...this.runs].reverse().find((run) => run.size)!;
+      last.size -= last.sound.pop()!.size;
       this.full = true;
     }
   }
 
+  private empty(): void {
+    for (const run of this.runs) Object.assign(run, { sound: [], size: 0 });
+  }
+
+  /** All that was recorded here goes up as a new recording, its first part the
+   * one every recording starts with. */
   private anew(): void {
     this.row = null;
-    this.kept.mark({ row: undefined });
+    for (const [i, run] of this.runs.entries()) run.part = i ? null : 1;
+    this.kept.mark({ row: undefined, parts: this.runs.map((run) => run.part) });
   }
 
   /** Its row is read again before anything else is asked of it. */

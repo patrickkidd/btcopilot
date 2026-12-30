@@ -1,8 +1,8 @@
 import { type About, type Key, KeptRecording, Part, type Shelf } from "./keptrecording";
 
-const DATABASE = "recordings";
-/** Where a build of the page that was never released kept them. */
-const EARLIER = "recording";
+const DATABASE = "unsent";
+/** Where builds of the page that were never released kept them. */
+const EARLIER = ["recording", "recordings"];
 const SHELF = "kept";
 
 /** How many pieces are read back at once: a phone need never hold all of a
@@ -29,7 +29,7 @@ function noStorage(why: unknown): void {
  * with a DOMException. */
 export async function deviceShelf(): Promise<Shelf> {
   if (typeof indexedDB === "undefined") throw new DOMException("No storage on this device", "NotSupportedError");
-  indexedDB.deleteDatabase(EARLIER);
+  for (const name of EARLIER) indexedDB.deleteDatabase(name);
   const opening = indexedDB.open(DATABASE, 1);
   opening.addEventListener("upgradeneeded", () => opening.result.createObjectStore(SHELF));
   await done(opening);
