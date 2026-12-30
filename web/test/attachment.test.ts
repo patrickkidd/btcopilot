@@ -36,6 +36,8 @@ import { Unsent } from "../src/unsent";
 import { UnsentDevice } from "../src/unsentdevice";
 import { MemoryLocks, MemoryServer, MemoryShelf } from "./shelf";
 
+vi.mock("../src/toast", () => ({ toast: vi.fn() }));
+
 const pdf = () => new File(["%PDF"], "Mom's letter.pdf", { type: "application/pdf" });
 
 // R-0828
@@ -875,7 +877,6 @@ describe("the recordings the box, the device and the server hold", () => {
 
   // R-1055
   it("does not sign out over a recording the server refused for good", async () => {
-    vi.stubGlobal("document", Object.assign(document, { querySelector: () => null, createElement: () => ({ classList: { add() {}, remove() {} }, append() {} }) }));
     server.fault = (request) => (request.startsWith("PUT") ? new Response("over 500 MB", { status: 413 }) : null);
     const page = opened();
     await page.record();
@@ -896,7 +897,6 @@ describe("the recordings the box, the device and the server hold", () => {
 
   // R-1055
   it("does not sign out while sound is only on the phone and cannot be sent", async () => {
-    vi.stubGlobal("document", Object.assign(document, { querySelector: () => null, createElement: () => ({ classList: { add() {}, remove() {} }, append() {} }) }));
     server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
     const page = opened();
     await page.record();
@@ -1139,6 +1139,44 @@ describe("the recordings the box, the device and the server hold", () => {
     other.box.opened();
     await settle();
     expect(other.box.clip.stage).toBe(Stage.Expired);
+  });
+
+  // R-1055, R-1057
+  it.each(["stopped", "still being made"])("is back in the box at the next sign-in when signed out with one %s", async (how) => {
+    const page = opened();
+    await page.record();
+    if (how === "stopped") await page.stop();
+    await page.box.signingOut();
+    page.box.signedOut();
+    await settle();
+    expect(shelf.kept.size).toBe(0);
+    const { box, recorder } = opened();
+    box.opened();
+    await settle();
+    expect([box.clip.stage, box.clip.unsent.about.row, server.transcripts]).toEqual([Stage.Transcribing, 1, 1]);
+    expect(recorder.offer).not.toHaveBeenCalled();
+    const other = opened("bob");
+    expect(await other.box.offer()).toBe(false);
+  });
+
+  // R-1055
+  it("is back in its own diagram's box when its message failed after another diagram was opened", async () => {
+    empty();
+    server.left(7, { ...spoken, voices: { A: { clinician: true }, B: { clinician: true } } });
+    const { box } = opened();
+    box.opened();
+    await settle();
+    const attached = box.take();
+    box.clear();
+    diagram = 8;
+    box.refused(attached);
+    await settle();
+    expect(box.has()).toBe(false);
+    box.clear();
+    diagram = 7;
+    box.opened();
+    await settle();
+    expect(box.clip.stage).toBe(Stage.Named);
   });
 
   // R-1022, R-1058
