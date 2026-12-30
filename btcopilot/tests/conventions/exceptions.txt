@@ -254,3 +254,8 @@ R-1066 | TEST OWED | his approval of the three changes in the mockup of the mess
 R-1070 | WAIVED | a process ruling on when work on the meeting view resumes; no product behaviour to test (FD-393)
 R-1071 | WAIVED | a process ruling on the stage the reliability study is at; no product behaviour to test (FD-393)
 R-1072 | WAIVED | a process ruling on how answers about study features are reasoned; no product behaviour to test (FD-393)
+R-1075 | TEST OWED | a recording is kept on the device since cba2197a; no test cites this ruling yet (FD-395)
+R-1077 | WAIVED | speaker detection is the transcription service's own; nothing in the app was changed for it (FD-395)
+R-1078 | TEST OWED | fixed in c999a036; no test cites this ruling yet (FD-395)
+R-1079 | TEST OWED | what clearing a name does to its label; no test cites this ruling yet (FD-395)
+R-1087 | WAIVED | questions answered by R-1058, which carries the behaviour (FD-395)
