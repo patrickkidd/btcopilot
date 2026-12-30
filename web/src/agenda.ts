@@ -74,6 +74,12 @@ const CROSS = "&#10005;";
 /** A coder who has submitted a coding of a cut, whether or not they voted. */
 const SUBMITTED = [CoderState.Done, CoderState.Voted];
 
+/** A cut as it stood when the server refused something of it, and why. */
+interface Refused {
+  cut: Cut;
+  said: string;
+}
+
 export class Agenda {
   private cuts: Cut[] = [];
   private ratified: Cut[] = [];
@@ -88,9 +94,9 @@ export class Agenda {
   /** The cut the question is about while it is up. */
   private asking: number | null = null;
   private again = 0;
-  /** Why the server refused the last build or opening, over the coders' button
-   * until the agenda is next asked for anything. */
-  private refused = "";
+  /** The last build or opening the server refused, said over the coders'
+   * button while its cut's ballot stands as it did. */
+  private refused: Refused | null = null;
 
   constructor(
     private body: HTMLElement,
@@ -114,7 +120,7 @@ export class Agenda {
     this.body.addEventListener("change", (e) => void this.onDate(e));
   }
 
-  async load(refused = ""): Promise<void> {
+  async load(refused: Refused | null = null): Promise<void> {
     this.refused = refused;
     // read before the agenda is, which takes seconds
     if (refused) this.render();
@@ -125,6 +131,9 @@ export class Agenda {
       api.allCuts(),
     ]);
     this.cuts = cuts;
+    const was = this.refused?.cut;
+    const now = cuts.find((cut) => cut.id === was?.id);
+    if (now?.ballot !== was?.ballot || now?.vote_open_failed !== was?.vote_open_failed) this.refused = null;
     this.coders = coders;
     this.next = next;
     this.ratified = every.filter((cut) => cut.ratified_at !== null);
@@ -316,10 +325,16 @@ export class Agenda {
   /** Opening is two steps: the pairings are built by a model call and checked
    * on the ballot, then the vote opens on them (R-0963, R-0980). */
   private async build(): Promise<void> {
-    const refused = await this.refusal(async () => {
-      for (const cut of this.toBuild()) await api.buildPairings(cut.id);
-    }, "The ballot did not build.");
-    await this.load(refused);
+    await this.load(await this.each(this.toBuild(), api.buildPairings, "The ballot did not build."));
+  }
+
+  /** Asks the same of each cut in turn, up to the first the server refuses. */
+  private async each(cuts: Cut[], ask: (cutId: number) => Promise<unknown>, words: string): Promise<Refused | null> {
+    for (const cut of cuts) {
+      const said = await this.refusal(() => ask(cut.id), words);
+      if (said) return { cut, said };
+    }
+    return null;
   }
 
   private toBuild(): Cut[] {
@@ -329,11 +344,8 @@ export class Agenda {
   }
 
   private async openVote(): Promise<void> {
-    const refused = await this.refusal(async () => {
-      for (const cut of this.cuts)
-        if (cut.ballot === BallotState.Built) await api.openVote(cut.id);
-    }, NOT_OPENED);
-    await this.load(refused);
+    const built = this.cuts.filter((cut) => cut.ballot === BallotState.Built);
+    await this.load(await this.each(built, api.openVote, NOT_OPENED));
   }
 
   /** The one button under the coders: build the ballots, then once every one
@@ -379,7 +391,7 @@ export class Agenda {
         ? `<button class="nudge tb-nudge" type="button">nudge the ${behind} ` +
           `who ${behind === 1 ? "is" : "are"} not done</button>`
         : "") +
-      (this.refused ? `<div class="plnote">${esc(this.refused)}</div>` : "") +
+      (this.refused ? `<div class="plnote">${esc(this.refused.said)}</div>` : "") +
       (this.cuts.length ? this.step() : "") +
       this.agendaBox();
   }
