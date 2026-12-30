@@ -75,6 +75,25 @@ Cause unknown, predates FD-381, no fix attempted.
 |---|---|---|
 | — | In phone Chrome a drag up from the message bar does not open the sessions drawer: the browser takes the vertical pan (the page's root rule hands vertical pans to the browser) and cancels the drag. The gesture is ruled in doc/UI_SPEC.md ("Sheet open / close gestures"). It works in phone Safari since FD-395 and never worked on any phone before; the button on the bar opens the drawer in every browser. | a fix; not fixed in FD-395 |
 
+## Found 2026-12-30 by the checks of FD-395
+
+None is fixed in FD-395. The last two rows belong to another unit: the usage counts in web/src/track.ts.
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-1022 | When AssemblyAI accepts a recording but its answer never reaches the server, the recording's row reads failed, and the next Stop pays for a second transcript. | |
+| — | When a recording is removed or expires while its finished transcript is being read, the cost of that transcript is not recorded. | |
+| R-1056 | When the server dies during a Send, AssemblyAI's copy of the sound is not deleted. | |
+| R-1059 | A phone that comes back after 30 days with sound it never sent sends it as a new recording, and the old one still shows as an Expired chip until its cross is tapped. | |
+| R-1057 | When the page closes before Stop is answered and sending the sound on then fails, the chip shows the round arrow at the next opening instead of trying again by itself. No sound is lost. | |
+| R-1068 | A recording in parts fails at Stop when joining the parts takes the server longer than eight minutes. Two one-hour parts joined in 21 seconds on a laptop. | a measurement on the box |
+| R-1068 | When the drawer offering Go on recording waits more than two minutes for an answer, another of the person's devices can offer the same recording, and going on in both makes two recordings. | |
+| R-1057 | The drawer on a second device can show a length up to ten seconds short, because the page tells the server the running time every ten seconds. The sound is complete. | |
+| R-1055 | Not a known fault, but unproven: a recording cut off in iPhone Safari without Stop has not been transcribed on a real iPhone. | a try on a real iPhone |
+| R-1035 | In the live eval of the speaker suggestions, the case of a father and a son with the same first name fails on Claude. The Gemini model the app uses has not run that eval; it got the same case right once in the trial. | the eval run on the Gemini model |
+| — | While the server cannot be reached, the page logs an uncaught error each time it sends its usage counts: "no answer: POST /app/product-events". The counts of that moment are lost. | track.ts to handle a failed send |
+| — | At sign-out the page sends its last usage counts after the session has ended. The server refuses them with 400, a CSRF mismatch, and the page logs an uncaught error. It happens to a person who never recorded, too. | the last counts to go before the sign-out |
+
 ## Found 2026-12-29 by the review of pull request 168
 
 | Ruling | What is wrong today | What it needs |

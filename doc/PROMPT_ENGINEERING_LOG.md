@@ -2,9 +2,16 @@
 
 **Purpose**: Dated record of prompt engineering decisions, experiments, and lessons learned, from the extraction pipeline era through the coach. Entries are never rewritten; the newest entry wins.
 
-**Last Updated**: 2026-12-29 (every call moves to the newest model of its class)
+**Last Updated**: 2026-12-30 (the speaker suggestions name every speaker, on Gemini 3.8 Flash)
 
 ---
+
+## FD-395 — the speaker suggestions name every speaker, on Gemini 3.8 Flash (2026-12-29)
+
+R-1035, R-1038, R-1048, R-1051. This replaces, for the speaker call, the model named in the entry below and the rule against guessing in the entry of November 2026.
+- Change: the call may also answer a new person under the name heard, a name for a person who has none in the diagram, and the clinician's name. When two people in the diagram share a name, a relation said in the recording decides between them. A name said for someone present that is tied to no voice goes to the likeliest voice, once each, and the answer lists every such name. Person 1, Person 2 come from the server, never from the model. The private and the open copy ask for the same answers.
+- Trial: eight invented cases, 17 speakers, one try each on the second wording. Opus 5.6 17 of 17, Sonnet 5.6 16, Gemini 3.8 Flash 16, Gemini 3.5 Flash-Lite 15. Claude ran on the subscription; the 16 Gemini calls cost $0.0347. The trial came before the rule about names tied to no voice.
+- Eval: `btcopilot/tests/live/test_speakers.py` carries the trial's cases. The father and son with one first name fail on Claude; the Gemini model has not run the eval.
 
 ## FD-395 — every call moves to the newest model of its class (2026-12-29)
 

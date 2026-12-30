@@ -380,6 +380,17 @@ recording on the same diagram for the same user, with no chat speakers: one
 row per turn of talk, in order, with no turn id. Deleting the session that holds
 the message deletes the recording's session with it [Oracle: R-1017, R-1018].
 
+### Unsent Recording Model
+
+`btcopilot/models/unsentrecording.py`, table `unsent_recordings`. One row per recording
+a person has not sent yet: whose it is, the diagram it is for, its state
+(`RecordingState`), how much sound the server holds, the transcript once it is in, and
+the names, title and day chosen so far. The sound itself is in files in the recordings
+folder, never in the database. The send stores the message and deletes the row in one
+commit; a row not sent expires 30 days after it was made [Oracle: R-1055, R-1058,
+R-1059, R-1061]. Fields and states: the `unsent_recordings` row of
+[API.md](../API.md).
+
 ### Statement Model
 
 `btcopilot/models/statement.py`

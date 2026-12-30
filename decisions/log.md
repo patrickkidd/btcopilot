@@ -8,6 +8,61 @@ Running record of major decisions. See root CLAUDE.md for logging criteria.
 
 ## 2026-12
 
+### 2026-12-30: FD-395: Go on recording after the page or the phone dies
+
+**Decisions and reasons:**
+- A recording never stopped can be gone on with, and stays one recording. Patrick chose this over Keep and Discard alone. [Oracle: R-1068]
+- A recorder that starts again adds a new part to the same recording, with no new column. At Stop the server joins the parts with ffmpeg, now in the server image, into one Ogg Opus file; a recording with one part is sent untouched.
+- The same three buttons are offered when the microphone is lost, and on the person's other devices after two minutes without sound. Rejected: only after a reload.
+- Go on recording is not offered after Stop, an error or the size limit. A refused microphone leaves the drawer open.
+- A part no sound can be read from is left out and counted in the observations table; the recording fails only when no part gives sound. Rejected: failing the whole recording.
+- A recording that reaches the size limit drops the last piece that does not fit, up to about a second. Rejected: keeping a piece the server would refuse forever.
+
+### 2026-12-30: FD-395: Pause, the time left, and the clinician's name field
+
+**Decisions and reasons:**
+- Patrick approved all three on the mockup before they were built. [Oracle: R-1053, R-1054, R-1061, R-1066]
+- Pause sits under Stop. Rejected: beside it.
+- The time left follows the bytes the server can still take, at the rate the phone really records: about 17 hours for 500 MB. It stands still while paused and changes colour for the last five minutes. Rejected: a fixed rate.
+- The list of people opens for every speaker ticked as Clinician. Rejected: only for a suggested one.
+- A clinician's name is typed in a form behind a button in that list. Rejected: a second text field in the list.
+
+### 2026-12-30: FD-395: a recording is kept on the server until it is sent
+
+**Decisions and reasons:**
+- The sound lives on the server from its first second until Send and is then deleted; the transcript and the speakers stay. Rejected, both proposed by the coordinator: keeping the audio for good, and keeping it 30 days after Send with a backup on a laptop. [Oracle: R-1055, R-1056, R-1057, R-1058]
+- One new table, unsent_recordings, one row per unsent recording. Patrick approved it with its answers: the folder stays out of the box's disk backups, the 30 days count from when the recording was made, it shows on all the person's devices, and it holds at most 500 MB. [Oracle: R-1059, R-1061]
+- This replaces the transcription routes and their one-day map in Redis, decided on 2026-12-28.
+
+What the page does in each case was decided by the coordinator, not by Patrick:
+- Another device shows nothing of a recording under way, and offers it after two minutes without sound. Rejected: a "Recording…" chip there, and a line saying when the last sound came.
+- A connection lost while recording shows nothing; the phone sends the sound later. Rejected: a status line. [Oracle: R-1023]
+- Sign-out keeps the server's recording and deletes the device's copy. Rejected: deleting both. [Oracle: R-1055]
+- One tap on the chip's cross removes the recording everywhere. Rejected: asking first.
+- An expired recording looks like the "No speech" chip with the word Expired. Rejected: sending a message beside it, and a drawer showing its day.
+- The message box shows one recording chip at a time, the oldest next. Rejected: two chips.
+- Speakers chosen but not saved stay on the device that chose them. Rejected: another column.
+- A picked file cut off on its way keeps its chip, and the chip's arrow opens the file picker. Rejected: showing nothing and deleting the part.
+- A recording waiting in another diagram stays in that diagram's message box. Rejected: offering it first, which no longer protects anything.
+- When the server refuses the sound for good, the recording goes on, kept on the phone, and the refusal shows at Stop. [Oracle: R-1064]
+
+### 2026-12-29: FD-395: every speaker arrives with a name, suggested by Gemini 3.8 Flash
+
+**Decisions and reasons:**
+- Every speaker has a suggested name: a person in the diagram, a name heard for someone new, the clinician, or Person 1, Person 2, which the server fills in when the model names nobody, misquotes or fails. [Oracle: R-1035, R-1047]
+- A name said but tied to no voice goes to the likeliest voice, marked suggested. Rejected: leaving Person 1 and Person 2 with the names only in the list. [Oracle: R-1051]
+- The call runs on Gemini 3.8 Flash. In the trial it got 16 of 17 speakers right against 17 of 17 for Opus 5.6, at about a tenth of the cost. The trial was eight invented cases, one try each, with one prompt rule added after the first try. [Oracle: R-1038, R-1048]
+- The model reads each speaker's first six statements only.
+- Every other call moved to the newest model of its class without being measured. [Oracle: R-1039, R-1043, R-1049]
+
+### 2026-12-29: FD-395: the message box and the speakers' drawer, second round
+
+**Decisions and reasons:**
+- The message box holds a recording as one chip that says what the app is doing now, with no buttons of prose. [Oracle: R-1023, R-1024, R-1025, R-1034, R-1062, R-1063]
+- In Who is each speaker, Clinician is a tick box, New person is a button, and "Someone not in the diagram" is gone. Each speaker's words show as a chat bubble that opens the thread at that speaker. [Oracle: R-1026, R-1027, R-1028, R-1029, R-1033]
+- Speakers can be changed after sending, through the existing session route, and the coach does not run again. Rejected: a separate route and a speaker-letter column. [Oracle: R-1030]
+- A refused upload shows the server's words at once. Neither these words nor the chip's "Waiting…" was drawn for Patrick first. [Oracle: R-1064]
+
 ### 2026-12-28: FD-395: a recording's transcription survives a failed request, a locked phone and a changed default at AssemblyAI
 
 **Decisions and reasons:**
