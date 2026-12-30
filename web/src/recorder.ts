@@ -162,9 +162,14 @@ export class Recorder {
     return made;
   }
 
-  /** Asking for the microphone, recording, or a drawer of its own up. */
+  /** Asking for the microphone, recording, or its end not answered yet. */
+  making(): boolean {
+    return this.asking || !!this.media;
+  }
+
+  /** The same, or a drawer of its own up. */
   busy(): boolean {
-    return this.asking || !!this.media || this.sheet.up;
+    return this.making() || this.sheet.up;
   }
 
   /** A recording still being made when the page reloaded, offered with Keep

@@ -11,7 +11,6 @@ import {
   dropsOn,
   GIVE_UP_MS,
   heard,
-  holding,
   MENU,
   fileChip,
   isAudio,
@@ -228,14 +227,6 @@ it("sends a recording as its id, in the form a file goes in", () => {
 it("offers recording in the app first, then a file already made", () => {
   expect(MENU.indexOf("Record a conversation")).toBeGreaterThan(-1);
   expect(MENU.indexOf("Record a conversation")).toBeLessThan(MENU.indexOf("Choose a file"));
-});
-
-// R-1012
-it("holds a new release back while a recording is made or sits unsent in the box, in any state", () => {
-  const clip = clipFor(null);
-  expect(holding(true, null)).toBe(true);
-  expect(holding(false, null)).toBe(false);
-  for (const stage of Object.values(Stage)) expect(holding(false, { ...clip, stage })).toBe(true);
 });
 
 const silent = (): never => {
@@ -682,6 +673,7 @@ describe("the recordings the box, the device and the server hold", () => {
     let media = false;
     const recorder = {
       busy: () => media,
+      making: () => media,
       finish: () => media && (stop(), true),
       offer: vi.fn(async (unsent: Unsent): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
       withdraw: vi.fn(),
@@ -1177,6 +1169,38 @@ describe("the recordings the box, the device and the server hold", () => {
     box.opened();
     await settle();
     expect(box.clip.stage).toBe(Stage.Named);
+  });
+
+  // R-1055
+  it("holds a new release back only while a recording is made or its sound is only on the device", async () => {
+    const page = opened();
+    expect(page.box.holding()).toBe(false);
+    await page.record();
+    expect(page.box.holding()).toBe(true);
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    page.box.making.add(new Blob([" more"]), 2, 0, "audio/mp4");
+    await page.stop();
+    expect(page.box.holding()).toBe(true);
+    server.fault = () => null;
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    expect([page.box.clip.stage, page.box.holding()]).toEqual([Stage.Transcribing, false]);
+  });
+
+  // R-1055, R-1064
+  it("holds no release back for one refused in another diagram, unless this page alone has its sound", async () => {
+    for (const room of [Infinity, 0]) {
+      diagram = 7;
+      shelf = new MemoryShelf();
+      shelf.room = room;
+      server.fault = (request) => (request.startsWith("PUT") ? new Response("over 500 MB", { status: 413 }) : null);
+      const page = opened();
+      await kinds["a picked file"](page);
+      expect(page.box.holding()).toBe(true);
+      page.box.clear();
+      diagram = 8;
+      expect(page.box.holding()).toBe(room === 0);
+    }
   });
 
   // R-1022, R-1058

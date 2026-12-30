@@ -38,6 +38,8 @@ export class Unsent {
   row: api.UnsentRecording | null = null;
   /** Discarded, removed, or its person signed out. */
   removed = false;
+  /** The server refused its sound for good, until it is tried again. */
+  refused = false;
   private size: number;
   /** The one request under way. */
   private going: Promise<void> | null = null;
@@ -121,6 +123,7 @@ export class Unsent {
 
   /** The next request, or the one under way: there is never a second. */
   step(): Promise<void> {
+    this.refused = false;
     return (this.going ??= this.next().finally(() => (this.going = null)));
   }
 

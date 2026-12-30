@@ -79,6 +79,11 @@ export class KeptRecording {
     return this.known;
   }
 
+  /** All of its sound so far is on the device, or on its way there. */
+  get safe(): boolean {
+    return !this.full;
+  }
+
   private key(part: Part): Key {
     return [this.who, part, this.id];
   }

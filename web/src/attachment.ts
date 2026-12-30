@@ -221,7 +221,10 @@ export async function sendOn(unsent: Unsent, wait: (ms: number) => Promise<void>
     } catch (error) {
       if (!(error instanceof api.Failed)) throw error;
       console.warn(error.message);
-      if (final(error) && error.status !== SIGNED_OUT) return;
+      if (final(error) && error.status !== SIGNED_OUT) {
+        unsent.refused = true;
+        return;
+      }
       await wait(patience.failed(error, Date.now()) ?? LONGEST_MS);
     }
   }
@@ -326,6 +329,7 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
       }
       // refused for good, its size or a server not set up for it: said at once, never asked again
       if (final(error)) {
+        unsent.refused = true;
         means.refused(error);
         return failed();
       }
@@ -473,10 +477,6 @@ export async function ask({ unsent }: Clip): Promise<api.UnsentRecording> {
     over.abort();
   }
 }
-
-/** A recording being made, or one in the box not yet sent, in any state,
- * would be lost to a reload (R-1012). */
-export const holding = (recording: boolean, clip: Clip | null): boolean => recording || !!clip;
 
 const SAY_WHO = "Say who each speaker is";
 
@@ -1062,9 +1062,14 @@ export class Attachment {
     void this.offer();
   }
 
-  /** A new release waits while this is true. */
+  /** A new release waits while this is true: a recording is being made, or
+   * sound is not on the server yet. One the server refused in another diagram
+   * holds nothing back, since the device keeps it across the reload. */
   holding(): boolean {
-    return holding(this.recorder.busy(), this.clip ?? this.aside.find(({ unsent }) => !unsent.up()) ?? null);
+    return (
+      this.recorder.making() ||
+      this.hand().some((one) => one.whole() && !one.up() && !(one.refused && one.kept.safe && one !== this.clip?.unsent))
+    );
   }
 
   /** Whether the box holds something to send with the message. */
