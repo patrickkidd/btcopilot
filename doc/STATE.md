@@ -22,11 +22,16 @@ Jira FD-395, branch FD-395, draft PR 170. **Built, pushed and checked by agents;
 - **Not yet proven:** Patrick's walk; a recording cut off without Stop, and one in parts, on a real iPhone; an hour-long recording on a locked phone; the time the box needs to join long parts.
 - **Before a deploy:** the recordings folder on the box moves out of the disk backups ([PLATFORM_BUILD.md](PLATFORM_BUILD.md)) [Oracle: R-1061]; the server image is built and `ffmpeg -version` answers in it; the pre-deploy bar. Cluster detection moves to Gemini 3.5 Flash-Lite with this branch [Oracle: R-1039, R-1043], and its catch-up, `flask admin diagrams regroup --every`, runs after the deploy.
 
-## Production now (revised 2026-10-27, after FD-389 and FD-390)
+## Production now (revised 2026-12-30, after FD-393 merged)
 
-Production runs FD-390's tip fd41ff7c, deployed 01:33 UTC 2026-10-28; PRs 166 (FD-389) and 167
-(FD-390) are merged. The deploy lock still names FD-390 until Patrick names the session that
-takes it. What changed in these two tickets, per topic in [TOPICS.md](TOPICS.md):
+Production runs FD-393's ninth release: commit 990ea51a, dispatched 2026-12-22 03:32 UTC, image tag
+fd-393-g990ea51, alembic version 1b00000000c8. That is what the release's own check found on
+2026-12-22, and the production dump of 2026-12-26 was taken from the same image; it has not been
+read since. Pull request 168 (FD-393) was merged
+to master on 2026-12-30 as squash commit 160a45f6. The deploy lock names FD-393. A merge deploys
+nothing: **what is on master and not on production is listed under FD-393 below.**
+
+What FD-389 and FD-390 changed (PRs 166 and 167, both merged), per topic in [TOPICS.md](TOPICS.md):
 
 - **Coding a cut (T-3).** The coding guide's concept pages open inside the app with back
   [Oracle: R-0265, R-0541, R-0567], confidential entries shown, maintainers' lines cut [R-0939];
@@ -47,42 +52,67 @@ takes it. What changed in these two tickets, per topic in [TOPICS.md](TOPICS.md)
   thread per open page). **Deferred:** FD-392, the baseline pattern between two people
   (T-21; R-0948 is on hold as drawn).
 
-## FD-393 — released to production twice from the branch (2026-12-01)
+## FD-393 — merged to master on 2026-12-30; the ninth release is on production
 
-On 2026-12-01 at 02:01 UTC the release workflow (run 46557919537) released FD-393 at commit beea6886 to production, from the ticket branch. The branch's one migration ran (alembic version 1b00000000c7, adds diagrams.ground_truth_diagram_id). Backup before the release: /root/backups/prod-2026-12-01-pre-beea688.dump.
+The fast-follow after FD-390: the ballot built by pairing and its vote screen, event dates without
+stand-in years, the read-only view of another person's diagram, coding diagrams kept out of lists,
+timeline fixes, and the meeting screen. The work is topic T-3 in [TOPICS.md](TOPICS.md); what each
+release changed, checked and counted is in [HISTORY.md](HISTORY.md).
 
-A second release followed at 06:19 UTC (run 46589563948) at commit 74cb5373, after a backup (/root/backups/prod-2026-12-01-pre-74cb537.dump). Production runs image tag fd-393-g74cb537 on the app, worker, shadow and beat containers, healthy. No migration ran; row counts unchanged. PR 168 is open, a draft, not merged. The deploy lock names FD-393.
+**Merged and not on production** (every commit after 990ea51a):
 
-- **The fourth release, 2026-12-01.** At 12:03 UTC the branch FD-393 at commit 0024aabf was released to production by the release workflow (run 46642456144), after a backup (/root/backups/prod-2026-12-01-pre-0024aab.dump). Production runs image tag fd-393-g0024aab on the app, worker, shadow and beat containers, healthy; no migration ran. PR 168 is open, a draft, not merged.
-- **The fifth release, 2026-12-01.** Dispatched at 14:14 UTC from FD-393 at commit 68e4b638 (run 46665115313, finished 14:17 UTC), after a backup (/root/backups/prod-2026-12-01-pre-68e4b63.dump, 4383707 bytes). Production runs image tag fd-393-g68e4b63 on the app, worker, shadow and beat containers, healthy; alembic version 1b00000000c8; review_items.choices_description exists and is empty on all 111 rows; the purpose enum holds `choices`; user, diagram, statement and review_votes counts equal before and after; no Traceback or ERROR lines in the app and worker logs since the dispatch. Built: the ballot's boxes carry letters (R-0996); the text on the choices is stored in review_items.choices_description (R-0993), written by one model call each time the vote opens (R-0994, R-0992) on claude-sonnet-5-5 with purpose `choices` (R-0997), one repair call for texts that fail the fixed check, and the vote stays shut when one still fails; one rule for agreed (R-0995) with the catch-up `flask admin review statuses plan/apply/undo`; migration 1b00000000c8. Checked first on a sandbox copy of production: the vote opened in about 85 s, 96 of 96 disputed items stored a text and 0 of 15 agreed ones, every text's letters equal its item's box letters, the coder's walk through all 96 items in Chromium and WebKit at phone size showed the text and round letter marks with 0 console errors and 0 failed requests, close and reopen worked, all model calls cost 0. The ballot browser spec (web/tests/visual/ballotpairs.spec.ts) was brought in line with the open button's return to Next meeting (8 of 8, twice). Catch-up on production: `review statuses plan --new` listed 4 items on cut 2 (234, 249, 256, 279), disputed to agreed, 0 votes; apply ran once: "4 items changed on 1 cut (4 agreed, 0 disputed); 0 votes removed; 0 left as they were". Afterwards review_items holds 15 agreed and 96 disputed, review_votes 0. Not yet done on production: Patrick opens the vote, which will be the first real `choices` call on production. PR 168 is open, a draft, not merged.
-- **The sixth release, 2026-12-01.** Dispatched at 22:55 UTC from FD-393 at commit 8cbf8f92 (run 46764687829, finished 22:58 UTC), after a backup (/root/backups/prod-2026-12-01-pre-8cbf8f9.dump, 4598192 bytes). Production runs image tag fd-393-g8cbf8f9 on the app, worker, shadow and beat containers, healthy; alembic version 1b00000000c8; no migration; user, diagram, statement, review_items and review_votes counts equal before and after (review_votes 0); no Traceback or ERROR lines in the app and worker logs since the dispatch. Built, page code only: the Next meeting screen shows the words for the opening vote in both places with moving dots (R-0998), and once the vote is open it draws the same vote button as the coding task screen (R-0999). Checked first in a real browser on a copy of production by an agent that did not build it: PASS. State on production: the vote open since 2026-12-01 19:03 UTC, review_votes 0, 96 texts stored, the meeting not yet used. PR 168 is open, a draft, not merged.
-- **The seventh release, 2026-12-03.** Released at 08:18 UTC from commit 0f31ae9a (run 47065340305, finished about 08:22 UTC), image tag fd-393-g0f31ae9, backup /root/backups/prod-2026-12-03-pre-0f31ae9.dump (4968139 bytes), no migration. Fault: whenever the server replaced its one worker process while an app page was open, the site stopped answering for about two and a half minutes; the server's error log counted 235 replacements, 84 of them ended by a kill. Cause: the start command carried the request-count replacement (max-requests 1000 with jitter 50); the replaced worker waits 30 seconds for requests in flight, and an open app page holds an endless event stream that never ends, so the master killed it at the 120 second timeout. Fix (commit 0f31ae9a, R-1002): both flags removed from the start command, nothing else changed. Local proof against the sandbox database, a stream held open on each server: the old command (replacement forced at exactly 1,000 requests) printed the replacement notice at 23:14:18, the worker exited at 23:14:48, the kill at 23:16:18 and a new worker at once; the health route did not answer for 120 seconds (24 of 1,050 requests timed out at 5 seconds, 1,026 answered). The new command answered all 3,000 of 3,000 health requests with 200, slowest 0.052 seconds, no replacement notice, no kill, one worker boot, the stream still delivering at the end, worker memory 210516 KB at the start and 211088 KB at the end. The box's memory record showed no growth within a worker's life before the change. On production after the release: all four containers on the new tag, healthy, none restarting; the app's start command holds no max-requests; alembic version 1b00000000c8; user, diagram, statement, review_items and review_votes counts equal before and after (review_votes 28, largest id 225); no Traceback or ERROR lines in the app and worker logs since the dispatch; no replacement notice in the server's error log since the dispatch.
-- **The eighth release, 2026-12-03.** Dispatched at 08:52 UTC from FD-393 at commit 8d1e5e57 (run 47070573431, finished 08:56 UTC), after a backup (/root/backups/prod-2026-12-03-pre-8d1e5e5.dump, 4968269 bytes). Production runs image tag fd-393-g8d1e5e5 on the app, worker, shadow and beat containers, healthy; the app's health route reports 3.2026.12.3.581+g8d1e5e5; alembic version 1b00000000c8, no migration; user, diagram, statement, review_items and review_votes counts equal before and after (review_votes 28, largest id 225); no Traceback or ERROR lines in the app and worker logs since the dispatch. Built (R-1003): the first sentence of the text under the choices says what the options have in common, and the model is given the stored reason each item was put together; only that call's instruction and input changed. Checked first on a sandbox copy of production (new code, claude-sonnet-5-5, cost 0): three votes cast, the vote closed (vote_opened_at empty, the same three review_votes rows kept, 0 texts stored), the vote opened again in 80 seconds (vote_opened_at set, 96 of 96 disputed items with a text, 0 texts containing the word "statement", the same three review_votes rows kept with the same ids and choices, the ballot still showing the picks, one new `choices` model_calls row at cost 0), then the votes were taken back to the starting count of 0. Not yet done on production: the stored texts are the old ones until Patrick next closes the vote and opens it again, which rewrites them. PR 168 is open, a draft, not merged.
-- **The ninth release, 2026-12-22 UTC.** Dispatched at 03:32 UTC on 2026-12-22 from FD-393 at commit 990ea51a (run 50964006764), after a backup (/root/backups/prod-2026-12-21-pre-990ea51.dump, 6273844 bytes), image tag fd-393-g990ea51 on the app, worker, shadow and beat containers, healthy; the app's health route reports 3.2026.12.15.583+g990ea51; alembic version 1b00000000c8, no migration, no change to stored data. Changes (commits 9e87f0f4 and 990ea51a): "change…" comes off the ballot (R-1004); the server refuses a new vote with choice change; votes already made with change stay stored and count as open again for that voter until they pick an option (R-1005); the meeting screen keeps its own "change…" (R-1006); and the meeting's "left this event out" line now names the people who voted drop (a defect fix, R-0252). Checked on 2026-12-15 in a real browser on a copy of production by an agent that did not build it: PASS; all 96 items walked in two browser engines; 383 of 384 voter placements at the meeting right, the one other being a coder whose own coding holds the same person twice. On production after it: the vote is open; 270 votes from 4 voters (173 opinion, 72 drop, 25 change), the same rows before and after the release; the 25 votes made with change… are still stored and now count as open for their voters until they pick an option; 96 disputed and 15 agreed items, 96 texts stored; no Traceback or ERROR lines in the app and worker logs since the dispatch. PR 168 is open, not merged.
-- **Ruling R-0991 (Patrick, 2026-12-01, approved on a mockup).** In his own check of the ballot before he opens the vote, each item's description (the model's one line, stored in review_items.pairing_reason) is shown under the cited chat statement with no tap and no label, on every item. The certainty chip stays in the header and its tap opens nothing; the small card it used to open is removed. Built in commit d2d3b2b4; commit 0024aabf makes an unbroken long word wrap inside the description.
-- **Ruling R-0992 (Patrick, 2026-12-01), not built.** Once the vote is open, the text under the cited chat statement must be different wording, about the choices a voter can choose from, not about whether the entries are the same thing. Its test is recorded as owed. It waits on Patrick's yes on four things put to him on a page with his real ballot: the wording; a new column review_items.choices_description; writing it by one model call each time the vote is opened; and what to do with items that show nothing to choose.
-- **Checked before the fourth release** by an agent that did not build it, in a real browser on a sandbox copy of production taken the same day: all 100 ballot items and 3 agreed items at phone size in WebKit and Chromium and at desktop size; 103 of 103 descriptions in place and equal to the stored text; the chip's tap opens nothing; a 220-character unbroken word and a 700-character sentence wrap; the list, its filters, join, split, Next, Back and picking work; no description reaches a coder; 0 console errors and 0 failed requests; the ballot's browser spec passes 8 of 8 on the new code. Against the approved frame: no difference except that the chip is no longer a button.
-- **State on production at 12:08 UTC on 2026-12-01.** review_items 111 (100 on the ballot, 11 agreed), review_votes 0, review_cuts.vote_opened_at empty: the vote is not open to the coders. The meeting has not been used on production.
-- **The third release, 2026-12-01.** At 07:14 UTC the branch FD-393 at commit 34d73259 was released to production by the release workflow (run 46596694730), after a backup (/root/backups/prod-2026-12-01-pre-34d7325.dump). Production runs image tag fd-393-g34d7325 on the app, worker, shadow and beat containers, healthy; no migration ran; no vote was lost (review_votes 1 before and after). PR 168 is open, a draft, not merged.
-- **Ruling R-0990 (Patrick, 2026-11-30).** On the ballot, each opinion's own words wrap onto as many lines as they need and show whole; they are never cut to one line. It replaces the one-line clause of R-0965. Built in commit 523d1c5a (the page's code and styles, one unit test, the ruling), completed by 34d73259 (a second citing test, the ruling's fingerprint line, the regenerated index).
-- **Checked before the release** by an agent that did not build it, in a real browser on a sandbox copy of production: all 96 open ballot items at phone size in WebKit and Chromium and at desktop size; 0 own-words lines cut or hidden; no box wider than the screen and no sideways scroll; a 220-character unbroken word and a 700-character sentence wrap inside the box; readable in dark mode; picking, un-picking, Next, Back and the numbered list work; 0 console errors and 0 failed requests.
-- **State on production at 07:17 UTC on 2026-12-01.** review_items 111 (109 when the ballot was built at 06:38 UTC), review_votes 1, review_cuts.vote_opened_at empty: the vote is not open to the coders yet. The meeting has not been used on production.
-- **A fault on production, fixed.** On 2026-12-01 between 06:04 and 06:05 UTC, three taps of "build the ballot" for the first cut failed in under a second each. The worker's pairing job (task review_pairings) died with a KeyError: the app's structured call for Claude built its client from the setting ANTHROPIC_EXTRACTION_API_KEY, which the box does not have. No model call was made and nothing was charged. It was missed because the rehearsal's model calls went through the subscription, which reads no key, and because the box-settings guard (btcopilot/tests/test_boxsecrets.py) exempted that setting. Commit 74cb5373 fixes it: the structured call for Claude reads ANTHROPIC_API_KEY, the same setting as the coach's client, read once with no fallback; the guard's exemption is removed; a new unit test covers it (cites R-0961). Checked by an agent that did not build it. Commit 16b6047f, before it, repaired one unit test that cff2a3f7 had left failing (the live-spend cap wrapper's new third argument).
-- **Done on production, the ballot is built.** Patrick tapped "build the ballot" at 06:32 UTC; the job succeeded at 06:38 UTC after 335 seconds. One model call: claude-fable-5-2, purpose pairing, $1.45, 41,532 input and 28,062 output tokens. It was the first real call of this kind on production. The 184 old ballot items were replaced by 109 pairings: 97 on the ballot and 12 agreed. By confidence: 64 sure, 36 likely, 9 unsure. By kind: 69 events, 28 people, 12 pair-bonds.
-- **Done on production, 2026-12-01.** The date catch-up ran, 03:32 to 03:44 UTC, after a second backup (/root/backups/prod-2026-12-01-pre-redate.dump). The plan covered 58 events on 7 diagrams of 4 users, 55 of them on coding diagrams: 31 held a stand-in date, 23 were the scribe's own estimate, 4 were dated before the birth of their person. One apply wrote 55 events, cleared 1 after a refused estimate and left 3 as they were; one plan more covered the 3 and its apply wrote 1 event. End state: 56 events written, 1 cleared, 2 left as they were; no event the catch-up covers holds a stand-in date. 59 model calls on claude-opus-5-5 under purpose backfill, $3.04. The five re-dates Patrick approved on 2026-11-30 are stored as approved. Undo: `flask admin run -- diagrams redate undo <plan path> --yes`; the plans are in the instance folder under redate-plans.
-- **Done on production, the old votes.** The first cut (review cut id 2) had 182 votes from one coder, cast on 2026-10-29 after its vote was opened on 2026-10-28. Patrick called that a mistake and said to delete them. On 2026-12-01 at 03:42 UTC `review votes delete 2 --yes` deleted them and emptied review_cuts.vote_opened_at, so the vote is not open. review_votes holds 0 rows. The 184 old ballot items were replaced when the ballot was built (below).
-- **Scribe eval cases.** One run on 2026-12-01: 9 of 9 cases passed on gemini-3.8-flash, 22 calls, $0.11.
+- The meeting screen: voters' reasons under the option they chose [Oracle: R-1019]; the ballot's
+  own merged options, in its order and wording [R-1020]; no choice asked on an item every voter
+  picked the same option on, which ratify writes in as agreed [R-1021]; a coder's several entries
+  as one option [R-0252, R-0970]; the admin named by initials [R-0342]; long names wrapped.
+- The fixes from the GitHub review of pull request 168: a real date in 1900 counts as a date; a
+  decided item reopened and decided again leaves nothing of the first decision in the ground truth
+  diagram; a vote for a version no longer on the item is refused; a join keeps the coach's
+  versions; the date catch-up records an event it cannot place as failed and goes on; a date in
+  1970 is kept when the person's words place it there; Next meeting and the ballot show the
+  server's sentence when it refuses; the cluster page leaves Cmd, Alt and Ctrl with an arrow key to
+  the browser [R-0956, R-0957, R-0960, R-0963, R-0979, R-0980, R-0986].
+- One migration, `1b00000000c8`, in place of the branch's two [R-0622]. Production is already at
+  that revision, so the next release migrates nothing. A database stopped at the removed revision
+  `1b00000000c7` cannot upgrade; make it again from a dump.
 
-- **Date catch-up** (`flask admin diagrams redate`). In coding copies that are not deleted it also
-  re-dates events dated before the birth of the person they are about and the scribe's own date
-  estimates marked unknown or approximate. A year a coder or the person said is never selected; an
-  estimate is rewritten only when the reread finds a time in words [R-0979].
-- **The ballot.** A couple event's opinion card names both people, written as a couple [R-0965].
-- **Checked** on a copy of production taken 2026-11-21: the catch-up wrote 56 events (31 stand-in
-  years, 25 in the four finished coding copies of the first cut); an independent comparison of every
-  diagram before and after found only those events changed, and only in their date fields; the
-  first cut's ballot built from that copy has 109 pairings.
-- **Open (as of 06:40 UTC on 2026-12-01).** Patrick checks the ballot, votes, and opens the vote to the coders: review_cuts.vote_opened_at is empty and review_votes holds 0 rows. The meeting, which writes kept opinions into the ground truth diagram, has not been used on production. The open questions about the ballot screens.
+**Checked** by agents that did not build it, on sandboxes restored from the production dump of
+2026-12-26: the meeting changes on all 111 items of the first cut in WebKit and Chromium at phone
+and desktop size, light and dark; the review fixes with the ballot unchanged for voters on 96 of 96
+items. At 510726e7 the suites passed: Python 2335, page unit tests 740, conventions guards 12. The
+page unit tests passed again at the merged head 59467e2e.
+
+**The first cut's vote** is open since 2026-12-01 19:03 UTC and is not finished. The ballot has 96
+disputed and 15 agreed items. The dump of 2026-12-26 held 270 votes, 25 of them made with
+"change…", which count as open for their voters until they pick an option [R-1005]. The 96 texts
+under the quoted chat line keep their first wording; the wording of R-1003 comes at the next
+opening of a vote. The meeting has never been used on production.
+
+**The meeting view is parked** until the first round of voting is in and Patrick looks at it with
+the real votes [R-1070]. The faults known on it are rows in [KNOWN_DEFECTS.md](KNOWN_DEFECTS.md).
+
+**The nine releases,** each dispatched from the ticket branch after a backup on the box under
+/root/backups:
+
+| Release | UTC | Commit | Run | Backup | What it carried |
+|---|---|---|---|---|---|
+| 1 | 2026-12-01 02:01 | beea6886 | 46557919537 | prod-2026-12-01-pre-beea688.dump | the branch as built; migration 1b00000000c7 |
+| 2 | 2026-12-01 06:19 | 74cb5373 | 46589563948 | prod-2026-12-01-pre-74cb537.dump | the ballot build reads the key setting the box has |
+| 3 | 2026-12-01 07:14 | 34d73259 | 46596694730 | prod-2026-12-01-pre-34d7325.dump | a coder's own words in full on the ballot [R-0990] |
+| 4 | 2026-12-01 12:03 | 0024aabf | 46642456144 | prod-2026-12-01-pre-0024aab.dump | the description on Patrick's check of the ballot [R-0991] |
+| 5 | 2026-12-01 14:14 | 68e4b638 | 46665115313 | prod-2026-12-01-pre-68e4b63.dump | letters on the boxes, the text on the choices [R-0992 to R-0997]; migration 1b00000000c8 |
+| 6 | 2026-12-01 22:55 | 8cbf8f92 | 46764687829 | prod-2026-12-01-pre-8cbf8f9.dump | the opening vote's words and the vote button on Next meeting [R-0998, R-0999] |
+| 7 | 2026-12-03 08:18 | 0f31ae9a | 47065340305 | prod-2026-12-03-pre-0f31ae9.dump | the server no longer replaces its worker [R-1002] |
+| 8 | 2026-12-03 08:52 | 8d1e5e57 | 47070573431 | prod-2026-12-03-pre-8d1e5e5.dump | the first sentence of the text on the choices [R-1003] |
+| 9 | 2026-12-22 03:32 | 990ea51a | 50964006764 | prod-2026-12-21-pre-990ea51.dump | "change…" off the ballot [R-1004 to R-1006] |
+
+**Data work done on production, 2026-12-01.** The date catch-up (`flask admin diagrams redate`) ran
+from 03:32 to 03:44 UTC after a second backup (prod-2026-12-01-pre-redate.dump): 58 events on 7
+diagrams planned, 56 written, 1 cleared, 2 left as they were, 59 model calls, $3.04. Undo:
+`flask admin run -- diagrams redate undo <plan path> --yes`; the plans are in the instance folder
+under redate-plans. At 03:42 UTC the 182 votes cast on the old ballot by mistake were deleted
+[R-0988]. After the fifth release `review statuses apply` moved 4 items of the first cut from
+disputed to agreed [R-0995].
 
 ## FD-381 — hand-over of 2026-10-15 (merged as PR 161; kept for reference)
 

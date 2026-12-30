@@ -148,6 +148,12 @@ the record (Havstad's Client L partial rather than traceable; the death-reaction
 usable rather than partial), and the third records his agreement on six eval items, so a re-run
 does not apply to it — the stale re-run items stay for his judgment; (16) [build] the theory
 checker's 237 older quote problems.
+**2026-10-28 to 12-30 (FD-393 PR 168, merged):** the coach always keeps an event and never gives it a
+made-up date: an estimate from a time the person gave, a place in an order they gave, or no date for a
+standing pattern, with the person's own words about when stored beside it, and it adjusts an uncertain
+date as they say more [R-0956 to R-0959]. The catch-up `flask admin diagrams redate` re-dated 56 stored
+events on production on 2026-12-01 [R-0960, R-0979]. Merged and not released: a date in 1970 is kept when
+the person's words place it there.
 **Lives in:** btcopilot/{record.py,toolbox.py,recordtext.py,timeline.py}; the prompts under
 private/prompts/; btcopilot/tests/live (the paid suite and its waiting list in README.md);
 doc/PROMPT_ENGINEERING_LOG.md; doc/HOW_THIS_PROJECT_WORKS.md (spend and eval rules); the frame
@@ -155,16 +161,17 @@ draft doc/FRAME_OF_REFERENCE.md in the FD-363 worktree (uncommitted) and its cop
 corpus's session-b147ab7f/.
 **Next action:** his word on the frame draft, then the separate Fable session builds the frame;
 his judgment on the three re-run case cards.
-**Updated:** 2026-10-02.
+**Updated:** 2026-12-30.
 
 ## T-3 · One app: Pro and Training as thin layers on the chat
 
-**Status:** the whole loop is built, including people and family structure, and stands on the
-chat app's own database on the beta3 sandbox. Patrick walked sections one to six himself on
-14 and 15 September and ruled ten times as he went; every one of those rulings is built except
-the last, R-0346, which was in flight when the session stopped. Sections seven, eight and nine
-of doc/archive/2026-09-TEST_2026-09-14.md were driven step by step in a browser and corrected to the
-screen, but he has not walked them.
+**Status:** the loop of coding, ballot, vote and meeting is built. FD-393 (pull request 168) was
+merged to master on 2026-12-30. On production since its ninth release (2026-12-22): the ballot built by
+one model call that pairs the coders' entries, the vote screen, Patrick's check of the ballot before
+he opens the vote, and the ground truth diagram the meeting writes into. Merged and not released: three
+changes to the meeting screen, the fixes of the pull request's review, and the single migration. The
+first cut's vote is open and not finished. The meeting has never been run on production, and work on its
+screen is parked until the vote is in [R-1070].
 **Decided:** one Vite app, features by licence, role and view; coding is documenting a case,
 Pro on desktop; training is auditor/admin features on top [R-0237]; the rule stays: an
 existing surface can carry the addition [R-0243]; Pro adds cases, sessions with a recording
@@ -175,6 +182,20 @@ without names, then a meeting with names and tallies that ratifies [R-0250, R-02
 the unit is a conversation up to a cut Patrick selects [R-0267]; the coder's screen is one card
 for the one task [R-0258, R-0265]; the agenda screen is his administration [R-0259]; the review
 front end is isolated so it can never break Personal or Pro [R-0245].
+**Ruled 2026-10-28 to 12-28 on FD-393, and built:** one model call builds the ballot and a fixed check
+requires every coder's entry in exactly one item [R-0961 to R-0964]; one item per screen, values in
+fields, the accent only on what differs, a name never a difference [R-0965 to R-0970]; the conversation
+behind a code opens from an (i), and coders see it as stored [R-0977, R-0978]; the scribe gives siblings
+one unnamed other parent and deletes only what the coder named [R-0971]; Patrick checks, joins and
+splits on the ballot itself, then opens the vote, and can close it again [R-0980, R-0963, R-0987]; a
+numbered, searchable list, and How to vote behind a "?" [R-0981, R-0983]; boxes carry letters, and "left
+out" is one of them [R-0996, R-0982]; on the open vote a short text says what the options share and how
+they differ [R-0992 to R-0995, R-1003]; "change…" is off the ballot and stays at the meeting [R-1004 to
+R-1006]; the meeting writes into one ground truth diagram per original diagram [R-0986]; it shows
+voters' reasons [R-1019], never more versions than the ballot did [R-1020], and asks for no choice where
+every voter picked the same option [R-1021]. **On the study:** it is exploratory, and the method
+literature's rules for conclusions are a direction, not requirements on the first cuts [R-1071]; an
+answer about a study feature gives its reason in the study's method first [R-1072].
 **Ruled walking it, 2026-09-12/13, and built:** the word is "on the agenda", never "on the
 table" [R-0308]; the meeting's choice is a "decision", never a "settle", and only resolved
 events feed the guidelines [R-0309]; the screen says "coding guidelines", not codebook
@@ -229,29 +250,57 @@ turns on for everybody once the window is wide enough, a phone sideways counts t
 [R-0367]. The first of his three complaints about the inherited event shape is answered: a move
 is no longer a kind of its own, ordinary notable events carry a "noted" kind, and the change
 was made before the beta rather than after [R-0363, R-0364, R-0365].
-**Open:** (1) [verify] Patrick has walked sections one to six; seven, eight and nine are driven
-and corrected but he has not walked them; (2) [build] only an admin may flag a ratified guideline
-or control the agenda, the vote and the meeting, and the account button shows its icon [R-0346] —
-this was being built when the session stopped and nothing has landed; (3) [ruling] the event
-model: the first complaint is answered by the noted kind, and the rest of the normalised shape
-and the remaining questions on that page are still unanswered (doc/EVENT_MODEL.md,
-page
-https://claude.ai/code/artifact/d4dbc090-fbde-464c-bcdc-0cc31e1a5c53); (4) [ruling] whether a
+**Open:** (1) [waiting] the first cut's vote being in, which Patrick says: then an agent that did not
+build it rehearses keep and ratify on a fresh copy of production with the real votes, and Patrick gets
+the steps for production; (2) [verify] in that rehearsal, how long ratify takes on the real model: the
+request runs the coach model's write-ups before it answers, the meeting page waits 60 seconds, and on
+the local model it took 103 to 190 seconds, so the page never showed the result although the server
+finished; if it is slow there too, whether ratify moves to the background worker is Patrick's call; (3) [build] parked until the vote is in: with one item left the ratify button reads "1 item
+still need a choice"; (4) [ruling] parked until the vote is in: a coder's one option that holds three
+pair-bonds cannot be kept at the meeting ("Those two already had a pair-bond."), because the ground
+truth diagram gives the people of one item one number; should people paired in one item stay one person
+there, or get a number per entry; (5) [build] parked until the vote is in: an item every voter dropped
+still needs a choice, and the room can only change it or mark it unresolved; (6) [build] parked until
+the vote is in: a person's name of about 40 characters with no space runs past the screen on a decided
+item's one-line row; (7) [build] parked until the vote is in: on 8 items the meeting words a date in
+full where the ballot shows the year alone, 9 dates in all; (8) [ruling] when two coders' versions share
+one ballot option, the ballot and the meeting show only the first coder's own words: should the others'
+words be reachable; (9) [ruling] for a later cut: how a coder's second cut of the same case relates to
+the ground truth diagram; today the second coding reuses the coder's diagram, the earlier cut's entries
+land on the ballot and the vote cannot open; (10) [ruling] for a later cut: whether the ballot compares
+the third person of a triangle; today two coders whose shifts differ only there count as agreeing;
+(11) [ruling] for a later cut: what happens to a coder who finishes coding after the ballot is built;
+today the vote cannot open and the sentence names them by initials; (12) [build] nothing in the app
+starts the coach's own coding of a cut: the task is registered and no code queues it; (13) [verify] a 1
+January 1970 date reads "no date yet" on the open ballot even with the person's words; no event on this
+ballot has that date, and the page is left as it is while the vote is open; (14) [waiting] old revisions
+of pull request 168's description are for Patrick to delete on GitHub's page, where he could not find the
+control; (15) [verify] the scribe's question answers, its dating from the birth, its use of earlier
+statements and what it writes since FD-393 hold on the next cuts coded on production; so far they are
+proven by its live evals and Patrick's own coding; (16) [ruling] the event model: the first complaint is
+answered by the noted kind, and the rest of the normalised shape and the remaining questions on that page
+are still unanswered (doc/EVENT_MODEL.md, page
+https://claude.ai/code/artifact/d4dbc090-fbde-464c-bcdc-0cc31e1a5c53); (17) [ruling] whether a
 person's name is written above the shape or below it
-(https://claude.ai/code/artifact/2c391e04-6283-4590-b9ba-9e46910b5fab); (5) [ruling] adoptive and
+(https://claude.ai/code/artifact/2c391e04-6283-4590-b9ba-9e46910b5fab); (18) [ruling] adoptive and
 foster parents, possibly several on one person, are a known open design question [R-0345];
-(6) [ruling] two questions his earlier walk raised: whether a professional signing in should land
-on their chat rather than anything from the review, and whether the ratify wait should move to a
-background worker the sandbox does not run; (7) [build] the catalogue for beta users still draws
-its built screens by hand rather than from captures of a running fixture sandbox [R-0279];
-(8) [build] Pro "notes" has no mockup; (9) [build] the two-sided compare view folds into the
-ballot or the meeting screen; (10) [build] the old SARF coding page becomes a legacy link,
-deleted after re-coding [R-0238]; (11) [waiting] migrating last year's IRR material — 25 rules
-keyed to meeting number, six meetings' agreement tables of about 40–60 rows, six deliberation
-records in prose, six raw transcripts never migrated — needs his yes on the plan [R-0262,
-R-0273]; (12) [waiting] the interface calls still on the drawing page, none of which block the
-beta. (13) [verify] the scribe's question answers, its dating from the birth and its use of earlier statements hold on the next coders' cuts on production; so far they are proven by the six live evals and his own coding. (14) [build] Safari ends any request at 60 seconds; a scribe answer that runs longer (the longest on production so far 47 seconds) should come back over the turn stream. (15) [build] three faults the review found in the diagram's writer, listed on FD-390, not built because nothing a person sees depends on them yet: the event title rule, a retry when the diagram changed underneath, and the errors the scribe is told about a refused write.
-**Lives in:** the spec sheet for beta users, doc/SCREENS.md, rendered by
+(19) [ruling] whether a professional signing in should land on their chat rather than anything from the
+review; (20) [build] the catalogue for beta users still draws its built screens by hand rather than from
+captures of a running fixture sandbox [R-0279]; (21) [build] Pro "notes" has no mockup; (22) [build] the
+two-sided compare view folds into the ballot or the meeting screen; (23) [build] the old SARF coding
+page becomes a legacy link, deleted after re-coding [R-0238]; (24) [waiting] migrating last year's IRR
+material — 25 rules keyed to meeting number, six meetings' agreement tables of about 40–60 rows, six
+deliberation records in prose, six raw transcripts never migrated — needs his yes on the plan [R-0262,
+R-0273]; (25) [waiting] the interface calls still on the drawing page, none of which block the beta;
+(26) [build] Safari ends any request at 60 seconds; a scribe answer that runs longer (the longest on
+production so far 47 seconds) should come back over the turn stream; (27) [build] three faults the review
+found in the diagram's writer, listed on FD-390, not built because nothing a person sees depends on them
+yet: the event title rule, a retry when the diagram changed underneath, and the errors the scribe is told
+about a refused write.
+**Lives in:** for FD-393: pull request 168 (squash commit 160a45f6), btcopilot/review/,
+web/src/ballot.ts, web/src/meeting.ts, web/src/agenda.ts, doc/KNOWN_DEFECTS.md, the release table in
+doc/STATE.md, and in the private corpus workstreams/FD-393/ (PURPOSE.md first) and
+research/goals-and-methodology/; the spec sheet for beta users, doc/SCREENS.md, rendered by
 bin/screenspage.py to https://claude.ai/code/artifact/4d218257-5aac-4196-b8ca-c76b159a95ba; the
 review screens https://claude.ai/code/artifact/78a2f31e-45b3-44c9-8c46-29ce877aaed9; the coding
 page https://claude.ai/code/artifact/62abcc8b-0e87-4bfa-962f-cdaa03475d5a; Pro's surfaces
@@ -263,8 +312,9 @@ page https://claude.ai/code/artifact/d4dbc090-fbde-464c-bcdc-0cc31e1a5c53; the n
 comparison https://claude.ai/code/artifact/2c391e04-6283-4590-b9ba-9e46910b5fab; the walk page
 https://claude.ai/code/artifact/ad9750a2-d38c-469c-b5af-5a143f7ab3ab.
 **2026-10-24 to 27 (FD-389 PR 166 and FD-390 PR 167, both merged; session "First Coding Bugs"):** Patrick coded his first cut on production and reported what broke; every fix below is on production (last deploy fd41ff7c, 2026-10-28 01:33 UTC). The (i) on the coding task card and coding screen opens the concept pages inside the app, one row per page, back one page at a time, one title per page; concept links on the coding screen, the vote and the meeting open in place [R-0265, R-0541, R-0567]. Coders read confidential entries; the lines written for the pages' maintainers are cut [R-0939]. The task's help text gives example statements ("Steve had a symptom shift up in May 1997"). The coder's coding copy starts with the person's name and birth [R-0940]; the scribe hears the coder's earlier statements with what each produced [R-0941], answers a question in one or two sentences shown as its own row that survives a reload [R-0942], dates an age or a stage of life from a birth on the diagram and otherwise leaves the event undated [R-0943], adds "her parents" as a mother and a father joined as a pair, and offers the chat's bug report sheet [R-0946]. The task card opens by itself once per cut [R-0944]; the coding screen opens past the last coded line [R-0945]; words sent again after a failed turn are listed once [R-0946]; on a phone with the keyboard up the timeline shrinks to the strip and the box sits on the keyboard (frame K1) [R-0949]; a coding answer slower than a minute is no longer shown as not saved. An admin command, `flask admin review codings reset`, clears a coder's unsubmitted coding of a cut [R-0938]; it was run on production for one coder who had misread the instructions and for Patrick's own cut. Six live scribe evals pass on Gemini Flash. Rules Patrick set on the way are in CLAUDE.local.md: build only what he hit or a user would plainly notice; a review finding on Claude's own design is Claude's to fix before his PR review.
-**Next action:** the next coders code their cuts on production; the leftovers listed on FD-390 wait for a round where they matter to what a person sees.
-**Updated:** 2026-10-27.
+**Next action:** Patrick says when the first cut's vote is in; then the rehearsal of item 1. What is
+merged and unreleased goes out when he calls the next release.
+**Updated:** 2026-12-30.
 
 ## T-4 · Existing records and conversations in the new app; wipe and re-code
 
@@ -445,7 +495,16 @@ move that targets its own mover [R-0527, R-0532]; (20) [waiting] the fifth, tell
 apart from an ongoing bond, and the caption words replacing "bonded"/"separated", both stay in
 app words until the frame of reference lands [R-0532]; (21) [waiting] the chalkboard: how the coach
 draws a story arc that fits every case, not only the one cluster tried, waits on the frame of
-reference [R-0524, R-0525].
+reference [R-0524, R-0525]; (22) [ruling] may an admin looking at another person's diagram ask the
+coach to explain a cluster, which writes a message into that person's chat? The explain button is
+hidden in the read-only view until Patrick rules; if the answer is no, that view could show a telling
+that is already stored; (23) [ruling] where a cluster's actions live: on the cluster's (i) page, or in
+the row under the timeline.
+**2026-10-28 to 12-30 (FD-393 PR 168, merged):** on production: a tap on something in sight never scrolls
+the timeline [R-0953]; the cluster's (i) page steps on the arrow keys and draws each event's mark on its
+row [R-0954, R-0955]; the family button opens where a couple's married value was never set; another
+person's diagram is read-only [R-0952]. Merged and not released: an arrow key with Cmd, Alt or Ctrl is
+left to the browser.
 **Lives in:** doc/PICTURE_IDEAS.md (the fourteen concepts, the passage behind each,
 the critic's verdicts); doc/MOBILE_VIEWS.md (the twenty-four phone views, the mapping
 onto the eight messages, the five hybrids); doc/archive/2026-09-UI_GAP.md; REVIEW_LOG.md round 5;
@@ -460,7 +519,7 @@ brief at btcopilot-sources/fd-corpus/design/playbyplay-snapshots/BUILD_BRIEF.md.
 **Next action:** he tests the 8ad08dc batch on production, including the pill strip and the
 restored timeline zoom, and rules on whether R-0402 is superseded by it (R-0381 is resolved,
 standing); the chalkboard and the SARF story resume on Fable after the frame.
-**Updated:** 2026-09-28.
+**Updated:** 2026-12-30.
 
 ## T-6 · Clusters by example
 
@@ -630,16 +689,12 @@ in the private corpus under claude-user/skills/efficiency/.
 
 ## T-10 · Project memory: the two clocks, the flush, the trace
 
-**Status:** the two clocks are the working system of record; the trace and dashboard pages are
-retired as things he reads, kept for the record only. Agents cannot write the rulings store, so
-each flush leaves a plain list of the session's rulings with his words for him to append. The
-work moved to a standalone clone on 2026-09-28; the private corpus is an optional clone inside
-it, and doc/SETUP.md is how a new machine or a cloud session gets going. On a machine with no
-sops key (the Bedrock laptop, 2026-10-01) rulings cannot be appended either: the session's ruling
-candidates are recorded in doc/STATE.md and decisions/log.md, and new tests cite R-0000 until a
-keyed session assigns ids. A sops key file has been on this machine since 2026-10-02; it has not
-been tried against the store (agents may not decrypt it), so the appends still wait for the
-session Patrick directs.
+**Status:** the two clocks are the working system of record; the trace and dashboard pages are kept for
+the record only, not as things Patrick reads. The work is in a standalone clone since 2026-09-28; the
+private corpus is an optional clone inside it, and doc/SETUP.md is how a new machine gets going. On a
+machine with the sops key a session writes the rulings store itself. The store's 90-day audit was done
+on 2026-12-28: 410 rulings read, six marked superseded, the stamp moved. Each ticket has a folder in the
+private corpus, workstreams/<ticket>/, whose PURPOSE.md a new session reads first.
 **Decided:** one thought-and-decision trace in the order of Patrick's own statements, mined
 from the transcripts; the flush is idempotent and topics are picked up by name; he never runs a
 command — he reads pages or files; the register and dashboard pages are retired, his word
@@ -648,25 +703,23 @@ own key as a recipient; agents may not decrypt it [R-0451]. Added 2026-09-25, no
 the move to ~/btcopilot copies no sessions — the FD-362-onward sessions are reopened by id, from
 a list with dates and topics kept in the private corpus — and carries over the memories that
 apply; ~/theapp becomes the legacy home for master-legacy and the familydiagram release branches.
-**Open:** (1) [waiting] R-0477 to R-0485 and this session's rulings wait for him to append them
-by hand from RULINGS_TO_APPEND_2026-09-25.md in the private corpus, then re-pin the fingerprints;
-tests written this session cite the nearest existing ruling until then and need re-citing;
-(2) [ruling] the move plan's 13 remaining choices, each with a recommendation; (3) [build] the
-move itself, after those choices; (4) [build] the word lists still leave records the ledger
-cannot assign to a topic, and every trace name no flush has rewritten is a machine guess;
-(5) [build] revision chains between rulings do not draw; (6) [verify] whether the ledger and
-trace scripts run against the encrypted store has not been checked since the move into this repo;
-(7) [waiting] the 2026-10-01 and 02 ruling candidates — the case page's order (T-19), the app's
-model calls through Bedrock on a Bedrock machine, Gemini dropped, batching into the ticket branch,
-unattended runs never prompting, nothing implying more than the record holds, every mockup frame
-labelled proposal, view or alternative, prose as the flag for a visual form, and his version 4
-notes on the case page — wait for a session with the key; the tests citing R-0000 are
-re-cited then, and CI's citation guard fails until they are.
+**Open:** (1) [build] the word lists still leave records the ledger cannot assign to a topic, and every
+trace name no flush has rewritten is a machine guess; (2) [build] revision chains between rulings do not
+draw; (3) [build] nine rulings a later one replaces are still marked live because tests cite them: point
+those tests at the later ruling, then mark each (the list is section 2 of
+private/oracle/AUDIT_2026-12-28.md); (4) [ruling] the store's README says an audit is put to Patrick item
+by item, and the one of 2026-12-28 was decided by Claude under his later statement of 2026-10-18: should
+the README say that from now on; (5) [verify] the secret scan on a pull request can fail on a chance match
+in the store's encrypted text, as it did on PR 168 (incident 39186771, a false match; the scan is not
+required for a merge); (6) [build] The three pages (the topics page, the dashboard and the screens page)
+were not refreshed by the flush of 2026-12-30: the publishing tool now requires the whole generated file
+to be read first, the dashboard is about 5 MB, and the screens page's generator writes one external link
+(under "The play-by-play") without target="_blank" rel="noopener".
 **Lives in:** .claude/skills/two-clocks/; doc/{TOPICS.md,HISTORY.md}; private/oracle/
 (encrypted); the private corpus's HANDOVER_2026-09-25-FD363.md (with the session list),
 RULINGS_TO_APPEND_2026-09-25.md and session-dc02180f/MIGRATION_PLAN.md.
-**Next action:** he appends the rulings; then his word on the move plan.
-**Updated:** 2026-10-02.
+**Next action:** repoint the tests of item 3 when one of those test files is next edited.
+**Updated:** 2026-12-30.
 
 ## T-11 · Platform reset: repo, deployment, billing, identity, admin
 
@@ -770,7 +823,7 @@ dashboards, all the other session's: the form for the browser session recordings
 figures after the metrics agent was remounted, and revoking the administrator token used to set
 the stack up. (8) [waiting] the dashboards are built but not on the box: deploying them
 needs the Grafana token there, a refresh of the dependency lock at the workspace root that only
-Patrick can run, and a release build. (9) [build] FD-391: the live stream holds one server thread per open page (one worker, eight threads), so a handful of open pages can starve the server. (10) [build] the model-calls ledger prices Gemini Flash calls at the Opus rate, so the eval spend it shows is too high. (11) [waiting] the deploy lock still names FD-390; it moves when Patrick names the session that takes it.
+Patrick can run, and a release build. (9) [build] FD-391: the live stream holds one server thread per open page (one worker, eight threads), so a handful of open pages can starve the server. (10) [build] the model-calls ledger prices Gemini Flash calls at the Opus rate, so the eval spend it shows is too high. (11) [waiting] the deploy lock names FD-393, whose pull request is merged; it moves when Patrick names the session that takes it.
 **Note for the next session:** the permission classifier refuses a sub-agent both `sops
 updatekeys`, because it writes the secret store, and `docker compose pull` and `up` on the box,
 because that is a production deploy. Production reads on the box are refused to sub-agents too.
@@ -806,8 +859,14 @@ keyed session assigns the id (T-10).
 restored timeline zoom, explain's per-cluster caching, and the observations table feeding the
 tuning queue on the quality dashboard.
 **2026-10-24 to 27 (FD-389 PR 166 and FD-390 PR 167, both merged; session "First Coding Bugs"):** A deploy lost one of Patrick's coach replies mid-turn on 2026-10-26: the worker was stopped after ten seconds. Now a deploy waits for the turn in flight up to 30 minutes per worker and stops only a runaway [R-0950], the release step allows 75 minutes, migrations run before the worker rolls and only add, Redis and Postgres are never restarted by a deploy unless their own settings changed, the worker renews its hold on the session every minute and keeps it through a Redis error, a turn whose worker died ends as failed and can be tried again, and the live stream closes instead of running on. Four deploys from FD-389 and FD-390 went out with a backup first; the last, fd41ff7c at 01:33 UTC 2026-10-28, rolled with zero errors. FD-391 (an event-driven server worker, Patrick's pick for the live stream holding one server thread per open page) is queued, not started.
+**2026-12-01 to 22 (FD-393 PR 168, merged 2026-12-30):** nine releases from the ticket branch, each after a
+backup; the table is in doc/STATE.md. The server no longer replaces its one worker after a count of
+requests, which had stopped the site for about two and a half minutes each time while a page was open
+[R-1002]. A release brief checks by name that every setting the changed code reads is on the box, after a
+missing one stopped the ballot build. The next release from master or a branch cut from it migrates
+nothing for FD-393: production is already at 1b00000000c8.
 **Next action:** FD-391 when Patrick starts it; the deploy lock moves on his word.
-**Updated:** 2026-10-27.
+**Updated:** 2026-12-30.
 
 ## T-12 · The learning loop: a scout that looks outward and a review of the scout
 

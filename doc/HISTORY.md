@@ -2331,6 +2331,127 @@ Released at 08:52 UTC from commit 8d1e5e57 (run 47070573431, finished 08:56 UTC)
 
 Dispatched at 03:32 UTC on 2026-12-22 from FD-393 at commit 990ea51a (run 50964006764), after a backup (/root/backups/prod-2026-12-21-pre-990ea51.dump, 6273844 bytes), image tag fd-393-g990ea51 on the app, worker, shadow and beat containers, healthy; the app's health route reports 3.2026.12.15.583+g990ea51; alembic version 1b00000000c8, no migration, no change to stored data. Changes (commits 9e87f0f4 and 990ea51a): "change…" comes off the ballot (R-1004); the server refuses a new vote with choice change; votes already made with change stay stored and count as open again for that voter until they pick an option (R-1005); the meeting screen keeps its own "change…" (R-1006); and the meeting's "left this event out" line now names the people who voted drop (a defect fix, R-0252). Checked on 2026-12-15 in a real browser on a copy of production by an agent that did not build it: PASS; all 96 items walked in two browser engines; 383 of 384 voter placements at the meeting right, the one other being a coder whose own coding holds the same person twice. On production after it: the vote is open; 270 votes from 4 voters (173 opinion, 72 drop, 25 change), the same rows before and after the release; the 25 votes made with change… are still stored and now count as open for their voters until they pick an option; 96 disputed and 15 agreed items, 96 texts stored; no Traceback or ERROR lines in the app and worker logs since the dispatch.
 
+## 2026-10-28 to 2026-11-21 — FD-393, first session: three bugs, event dates without stand-in years, the ballot built by pairing [T-3, T-2, T-5]
+<!-- session: 41824ad9-8c73-48f8-a3d0-02895bfcdb7e · flushed: 2026-12-30T21:08:56Z -->
+
+Written on 2026-12-30 from the unit's record, because this session ran out of room before a flush.
+
+**The first bugs.** Patrick opened the ticket the evening FD-390 merged. An admin's view of another
+person's diagram is now read-only on the page and on the server [Oracle: R-0952]; coding diagrams
+are in nobody's list of diagrams [R-0951]; the family button opens on a diagram where a couple's
+married value was never set. The session hid the explain button in the read-only view on its own
+judgement. Patrick objected that this was to be discussed first, and the question is still open.
+A tap on something already in sight no longer scrolls the timeline [R-0953]; the cluster's (i) page
+steps on the arrow keys and draws each event's mark on its row [R-0954, R-0955].
+
+**Event dates and the ballot.** Session "coding bugs 2" had worked both out with Patrick; on
+2026-11-16 he said to build them here, in one branch. The coach always keeps an event, dates it in
+one of three ways and stores the person's own words about when, and a catch-up re-dates stored
+events that hold a stand-in date [R-0956 to R-0960]. The old ballot compared each coder only with
+the first to finish and compared each coder's own person numbers, so nothing with a person in it
+ever agreed. One model call now puts the coders' entries for the same person, couple or event into
+one item, and a fixed check requires every entry to be in exactly one [R-0961 to R-0964]. Against
+the 66 pairings Patrick had made by hand it got 56 exactly; the 10 it missed were all ones it had
+not marked sure.
+
+**The vote screen,** settled on drawings over five days: one item per screen, values in fields, the
+accent only on what differs, one box per coder's version, a name never a difference [R-0965 to
+R-0970]. The conversation behind a code opens from an (i) in the chat's own bubbles, never a coder's
+notes [R-0975, R-0977]. Coders see the conversation as it was stored [R-0978]. The scribe gives
+siblings one unnamed other parent and deletes only what the coder named [R-0971]. A sandbox made from
+a production dump holds that dump and nothing else [R-0973], because Patrick found a fixture's name
+in what was meant to be a copy.
+
+## 2026-11-21 to 12-01 — FD-393, second session: the ballot checked on the vote screen, the ground truth diagram, the vote closed again [T-3, T-2]
+<!-- session: 110b355e-1b8a-415c-bd1e-fcfa1f4b9e1b · flushed: 2026-12-30T21:08:56Z -->
+
+Written on 2026-12-30 from the unit's record. The entries dated 2026-11-21 and 2026-12-01 above
+carry its date catch-up work and the first release, which it dispatched; the third session finished the
+data work on production that day.
+
+**One screen fewer.** Patrick had been checking the pairings on a screen of their own, and imagining
+the ballot from it cost him more than it gave. He replaced it: he checks, joins and splits on the
+ballot itself, voting as he goes, before he opens the vote [R-0980]. A numbered, searchable list took
+the place of the strip of dots [R-0981]; "left out" became an option of its own [R-0982]; a "?"
+opens How to vote, two of whose lines are his [R-0983].
+
+**Where the meeting writes.** One ground truth diagram per original diagram, never the person's own
+and not one per cut [R-0986]. It needed one new column, which he approved.
+
+**Closing the vote again** [R-0987]. The admin can close an open vote from the place that opened it.
+Votes are kept, a join or split while it is closed clears the votes on what it changes, and closing is
+refused once the meeting has decided an item.
+
+He judged the build good enough for the coders to vote on, and put the meeting off until there were
+real votes. He then approved the first release, the date catch-up and the deletion of the votes cast on
+the old ballot by mistake [R-0988, R-0989].
+
+## 2026-12-01 to 22 — FD-393, third session: eight more releases, the ballot built and the vote opened on production [T-3, T-11]
+<!-- session: e3f258a4-4747-489b-afd3-6d93bfe0298d · flushed: 2026-12-30T21:08:56Z -->
+
+Written on 2026-12-30 from the unit's record. It made releases two to nine; each has its own entry above,
+and this one says why they came.
+
+**The first real ballot.** Building it failed three times on production, because the call read a key
+setting the box does not have. The rehearsal had run on the subscription, which reads no key. Since
+then a release brief checks that each setting the changed code reads is on the box.
+
+**What Patrick changed while using it.** A coder's words show in full [R-0990]. The description he
+found behind a chip shows on the ballot during his check [R-0991]; once the vote is open, the text there
+is about the choices [R-0992 to R-0995], and its first sentence says what the options share [R-1003].
+Boxes carry letters [R-0996]. Next meeting shows the vote opening, then the coding task's own vote
+button [R-0998, R-0999]. "change…" came off the ballot after he met with the coding group, since a vote
+picks among the codings already made; the meeting keeps it [R-1004 to R-1006].
+
+**A release he had not agreed to.** The letters went to production on a drawing he had not seen. His
+rule since: when he asks for a drawing, nothing is built or released until he has answered it.
+
+**The site's stalls.** The site stopped answering for about two and a half minutes whenever the server
+replaced its one worker. He refused a second server and a restart before the cause was known. The cause
+was in the server's own log: the replaced worker waited on open pages whose event stream never ends.
+The replacement was removed [R-1002].
+
+The session ran out of room on 2026-12-22 on his answer that the meeting should show voters' reasons.
+
+## 2026-12-22 to 30 — FD-393, fourth session: the meeting shows what the ballot showed, the study's stage settled, pull request 168 merged [T-3, T-2, T-5, T-10, T-11]
+<!-- session: d2fcf182-8fe3-4d80-9fba-ce9420391b2a · flushed: 2026-12-30T21:08:56Z -->
+
+Took the unit over from the third session by a handoff an independent reviewer wrote, which also gave
+the unit its first PURPOSE.md, in the private corpus.
+
+**Three changes to the meeting screen,** each checked on a production copy by an agent that did not
+build it. Each voter's reason stands under the option they chose, from a drawing Patrick approved
+[Oracle: R-1019]. The meeting lists the ballot's own options: it had been splitting options the ballot
+had merged, which on the first cut could touch 41 of 111 items [R-1020]. An item every voter picked the
+same option on asks for no choice, and ratify writes it in [R-1021].
+
+**How the second one was settled.** The session first brought it as a choice between layouts, and
+Patrick could not tell what was being asked. He wanted the reason in the study's method, not only the
+ruling [R-1072], and set out his own model: coding, matching, voting and the meeting each reduce
+divergence, and repeated rounds build a standard that can train coders and the AI. He asked whether
+that is sound. The session read the published method literature on reliability studies and answered
+that the shape is accepted practice, and that convergence by itself is not evidence of reliability:
+that comes from the blind codings of the next cut. Patrick accepted the critique except for one thing.
+The effort is still exploratory, so the literature's rules for drawing conclusions are where the study
+is heading, not requirements on the first cuts [R-1071]. The rule he confirmed about steps and versions
+is R-1020.
+
+**The meeting view is parked.** He asked why the meeting was being worked on before the first vote is
+in. The session had taken on one owed change and then kept bringing faults it found. Nothing more is
+built there until the vote is in and he looks at it with the real votes [R-1070]; the faults are in
+KNOWN_DEFECTS.md.
+
+**The rulings store's 90-day audit** came due on 2026-12-28 and stopped the pull request's tests. It
+covered the 410 rulings since September: six are marked superseded, nine more would be but for tests
+that cite them, and none needed Patrick. The stamp moved.
+
+**Pull request 168 made ready and merged.** On 2026-12-30 (UTC) Patrick put a branch he could merge
+ahead of everything else. The two migrations became one, 1b00000000c8. The review on GitHub made ten
+findings: eight were fixed and two are tracked for a later cut. A check on a production copy found the
+ballot unchanged for voters on 96 of 96 items. The failing secret scan was diagnosed as a false match
+on encrypted text. Patrick merged it on 2026-12-30 as 160a45f6. Nothing after the ninth release is on
+production, and the first cut's vote is still open. No paid model call was made.
+
 ## 2026-11-20 to 22 — FD-395, first session: a recording comes into the chat like a document [T-22]
 <!-- session: session_01A9vMFJRsMuHM28tGqDeNZg · flushed: 2026-12-30T22:00:47Z -->
 
