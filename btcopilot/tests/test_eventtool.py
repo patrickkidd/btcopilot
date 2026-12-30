@@ -518,13 +518,28 @@ def test_a_stand_in_year_is_refused(subscriber, date):
     assert diagram.get_diagram_data().events == []
 
 
-@pytest.mark.parametrize("date", ["1900-01-01", "1970", "1970-01-01", "0001"])
+@pytest.mark.parametrize("date", ["1900", "1900-01-01", "0001"])
 def test_a_stand_in_day_marked_unknown_is_refused_even_with_words(subscriber, date):
     # R-0956
     diagram = _diagram(subscriber.user)
     with pytest.raises(ToolError, match="estimate it from the words"):
         _event(diagram, date=date, date_certainty="unknown", date_evidence="after the wedding", **SHIFT)
     assert diagram.get_diagram_data().events == []
+
+
+def test_a_1970_estimate_is_kept_with_the_words_it_rests_on_and_refused_without(subscriber):
+    # R-0956, R-0957
+    diagram = _diagram(subscriber.user)
+    with pytest.raises(ToolError, match="is a stand-in"):
+        _event(diagram, date="1970", date_certainty="unknown", **SHIFT)
+    event = _event(
+        diagram, date="1970", date_certainty="unknown", date_evidence="after the wedding", **SHIFT
+    )
+    assert (event["dateTime"], event["dateCertainty"], event["dateEvidence"]) == (
+        "1970-01-01",
+        "unknown",
+        "after the wedding",
+    )
 
 
 def test_a_year_the_person_said_is_kept_with_their_words(subscriber):

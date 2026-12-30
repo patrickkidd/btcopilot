@@ -175,6 +175,27 @@ def test_a_date_marked_surer_than_unknown_on_1970_is_not_a_stand_in():
     assert not record.standin({"dateTime": "1971-01-01", "dateCertainty": "unknown"})
 
 
+def test_a_1970_estimate_with_words_is_left_alone(flask_app, test_user, tmp_path):
+    # R-0956, R-0960
+    family(test_user, event=dict(STANDIN, dateTime="1970-01-01", dateEvidence=WORDS))
+    model = Answer()
+    with patch.object(REDATE, "model_for", return_value=model):
+        rows = redate(flask_app, "plan", "--plans", str(tmp_path))
+    assert (rows, model.asked) == ([], [])
+
+
+def test_a_stand_in_reread_to_1970_with_words_is_written_not_cleared(flask_app, test_user, tmp_path):
+    # R-0956, R-0960
+    diagram, _ = family(test_user)
+    model = Answer(
+        {"id": 2, "date": "1970", "date_certainty": "unknown", "date_evidence": WORDS, "kind_of_date": "a"}
+    )
+    with patch.object(REDATE, "model_for", return_value=model):
+        (row,) = redate(flask_app, "plan", "--plans", str(tmp_path))
+    redate(flask_app, "apply", row["plan"])
+    assert dated(diagram) == ("1970-01-01", "unknown", WORDS)
+
+
 def test_a_coders_copy_is_reread_from_the_case_and_the_coders_own_words(
     flask_app, test_user, tmp_path
 ):

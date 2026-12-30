@@ -349,6 +349,7 @@ def kept(event: dict, args: dict) -> Cleared | None:
     after = {
         "dateTime": _new(args)["new"] or event.get("dateTime"),
         "dateCertainty": args.get("date_certainty") or event.get("dateCertainty"),
+        "dateEvidence": args.get("date_evidence") or event.get("dateEvidence"),
     }
     if not record.standin(after):
         return None
