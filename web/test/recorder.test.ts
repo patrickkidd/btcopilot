@@ -48,7 +48,7 @@ it("is busy from asking for the microphone on, so nothing goes into the box mean
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => new Promise((_, no) => (refuse = no)) } });
   const recorder: Recorder = Object.assign(Object.create(Recorder.prototype), { sheet: { up: false }, media: null });
   expect(recorder.busy()).toBe(false);
-  const asked = recorder.record(() => expect.unreachable());
+  const asked = recorder.record(() => expect.unreachable(), () => {});
   expect(recorder.busy()).toBe(true);
   refuse(new DOMException("denied", "NotAllowedError"));
   await expect(asked).rejects.toThrow("denied");
@@ -139,6 +139,8 @@ class Media extends EventTarget {
 
 describe("a recorder at work", () => {
   let shown: string[];
+  let tracks: EventTarget[];
+  let goesOn: () => void;
   let recorder: Pick<Recorder, "record" | "stop" | "finish" | "offer" | "withdraw"> & { goOn(): Promise<void>; pause(): void; resume(): void; media: Media };
   let unsent: Unsent;
   let made: Promise<Made | null>;
@@ -146,17 +148,21 @@ describe("a recorder at work", () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.stubGlobal("window", { setInterval: () => 1, clearInterval: () => {} });
-    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [Object.assign(new EventTarget(), { stop: () => {} })] }) } });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => {
+      const track = Object.assign(new EventTarget(), { stop: () => {} });
+      tracks.push(track);
+      return { getTracks: () => [track] };
+    } } });
     vi.stubGlobal("MediaRecorder", Media);
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    shown = [];
+    [shown, tracks, goesOn] = [[], [], vi.fn(() => unsent.goOn())];
     recorder = Object.assign(Object.create(Recorder.prototype), {
       media: null, lock: null, sheet: { up: true, show: (html: string) => void shown.push(html), lower: () => {}, panel: { querySelector: () => null } },
     });
     made = recorder.record((kind, started) => {
       const about = { kind, started, seconds: 0, missed: 0, diagram: 7 };
       return (unsent = new Unsent(new KeptRecording(async () => new MemoryShelf(), "ann", "r1", about)));
-    });
+    }, () => goesOn());
     await new Promise((done) => setTimeout(done, 0));
     expect(shown).toHaveLength(1);
   });
@@ -244,6 +250,30 @@ describe("a recorder at work", () => {
     expect(unsent.about).toMatchObject({ seconds: 16, missed: 0 });
     recorder.stop();
     expect(await offered).toEqual({ unsent, keep: true });
+  });
+
+  // R-1055, R-1057
+  it("offers Go on recording at once when the microphone is lost, and it is one recording until Stop", async () => {
+    talk(12);
+    tracks[0].dispatchEvent(new Event("ended"));
+    expect(shown.at(-1)).toBe(endedFor(12, 0, Ended.Lost, true));
+    later(600);
+    await recorder.goOn();
+    expect(goesOn).toHaveBeenCalledOnce();
+    expect(shown.at(-1)).toContain('<div class="cf-t">Recording</div><div class="rc-time">0:12</div>');
+    talk(2);
+    tracks[0].dispatchEvent(new Event("ended"));
+    expect(recorder.media.state).toBe("recording");
+    expect(unsent.about).toMatchObject({ seconds: 14, missed: 0 });
+    recorder.stop();
+    expect(await made).toEqual({ unsent, keep: true });
+  });
+
+  // R-1055, R-1061
+  it("offers Keep and Discard alone after an error", () => {
+    talk(12);
+    recorder.media.dispatchEvent(new Event("error"));
+    expect(shown.at(-1)).toBe(endedFor(12, 0, Ended.Broke));
   });
 
   // R-1055, R-1057

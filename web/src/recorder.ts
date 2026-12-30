@@ -104,7 +104,7 @@ export const optionsFor = (kind: string): MediaRecorderOptions => ({
 });
 
 /** `why` is null where the reason is not known: on another device. `goesOn`:
- * one cut off without Stop can be carried on with. */
+ * one cut off by a reload or a lost microphone can be carried on with. */
 export const endedFor = (seconds: number, missed: number, why: Ended | null, goesOn = false) =>
   `<div class="cf-t">Recording</div>` +
   `<div class="rc-vals"><span class="rc-v">Recorded ${clock(seconds)}</span>` +
@@ -125,7 +125,7 @@ export class Recorder {
   private started = 0;
   /** The length and the time missed before the page or the phone died. */
   private before = { seconds: 0, missed: 0 };
-  /** Told that the recording offered goes on. */
+  /** Told that the recording cut off goes on, before more of it is recorded. */
   private goesOn: () => void = () => {};
   /** The time spent paused before now, and when the pause going on began. */
   private held = 0;
@@ -166,12 +166,13 @@ export class Recorder {
    * recording and whether the person keeps it. A refused microphone is the
    * browser's to say, and is thrown. `begin` is called once it is granted, for
    * what takes the sound as it comes. */
-  async record(begin: (kind: string, started: number) => Unsent): Promise<Made | null> {
+  async record(begin: (kind: string, started: number) => Unsent, goesOn: () => void): Promise<Made | null> {
     const stream = await this.microphone();
     const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
     const media = new MediaRecorder(stream, optionsFor(kind));
     const made = new Promise<Made | null>((answer) => (this.answer = answer));
     this.unsent = begin(kind, Date.now());
+    this.goesOn = goesOn;
     await this.listen(stream, media, kind);
     return made;
   }
@@ -181,7 +182,7 @@ export class Recorder {
     return navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => (this.asking = false));
   }
 
-  /** The recording offered is carried on with: its time goes on from where it
+  /** The recording cut off is carried on with: its time goes on from where it
    * stopped. With the microphone refused, the drawer stays as it was. */
   private async goOn(): Promise<void> {
     if (this.asking) return;
@@ -220,14 +221,16 @@ export class Recorder {
       // each piece checks, so a locked phone, whose clock ticks seldom, still stops in time
       this.check();
     });
-    media.addEventListener("error", () => this.stop(Ended.Broke));
-    for (const track of stream.getTracks()) track.addEventListener("ended", () => this.stop(Ended.Lost));
+    // a recorder before this one, which it went on from, ends nothing any more
+    const over = (why: Ended) => this.media === media && this.stop(why);
+    media.addEventListener("error", () => over(Ended.Broke));
+    for (const track of stream.getTracks()) track.addEventListener("ended", () => over(Ended.Lost));
     media.addEventListener("stop", () => {
       for (const track of stream.getTracks()) track.stop();
       void this.lock?.release();
       this.lock = null;
       window.clearInterval(this.ticking);
-      if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
+      if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended, this.ended === Ended.Lost));
       else this.done(true);
     });
     this.arrivals.push(this.now());

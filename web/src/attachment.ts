@@ -787,7 +787,7 @@ export class Attachment {
       const clip = this.aside.find((one) => this.here(one));
       if (!clip) return false;
       if (!clip.unsent.about.stopped) {
-        const made = await this.recorder.offer(clip.unsent, clip.elsewhere, () => this.goOn(clip));
+        const made = await this.recorder.offer(clip.unsent, clip.elsewhere, () => this.goOn(clip.unsent));
         this.making = null;
         if (!made) continue;
         this.aside = this.aside.filter((one) => one !== clip);
@@ -799,11 +799,11 @@ export class Attachment {
 
   /** The person goes on with a recording cut off: from now on it is one being
    * made here. */
-  private goOn(clip: Clip): void {
-    this.aside = this.aside.filter((one) => one !== clip);
-    this.making = clip.unsent;
-    clip.unsent.goOn();
-    this.follow(clip.unsent);
+  private goOn(unsent: Unsent): void {
+    this.aside = this.aside.filter((one) => one.unsent !== unsent);
+    this.making = unsent;
+    unsent.goOn();
+    this.follow(unsent);
   }
 
   /** Sent on while it is being made, by one loop at a time; past the size the
@@ -859,7 +859,7 @@ export class Attachment {
         this.making = unsent;
         this.follow(unsent);
         return unsent;
-      });
+      }, () => this.goOn(this.making!));
     } catch (refused) {
       if (!(refused instanceof DOMException)) throw refused;
       console.warn(refused.message);

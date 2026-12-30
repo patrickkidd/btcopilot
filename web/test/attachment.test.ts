@@ -678,7 +678,9 @@ describe("the recordings the box, the device and the server hold", () => {
       finish: () => media && (stop(), true),
       offer: vi.fn(async (unsent: Unsent, _elsewhere: boolean, _goesOn: () => void): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
       withdraw: vi.fn(),
-      record: (begin: (kind: string, started: number) => Unsent) => {
+      goesOn: () => {},
+      record: (begin: (kind: string, started: number) => Unsent, goesOn: () => void) => {
+        recorder.goesOn = goesOn;
         media = true;
         const unsent = begin("audio/mp4", about().started);
         unsent.add(new Blob(["made"]), 1, 0, "audio/mp4");
@@ -1255,6 +1257,22 @@ describe("the recordings the box, the device and the server hold", () => {
     await last.stop();
     expect([server.sound.get(1), server.rows.get(1)!.parts.length, server.transcripts, server.rows.size]).toEqual(["made then last", 3, 1, 1]);
     expect([third.box.clip.stage, shelf.pieces()]).toEqual([Stage.Transcribing, 0]);
+  });
+
+  // R-1055, R-1057
+  it("goes on in a new part after the microphone was lost, also once the server had refused a piece", async () => {
+    const page = opened();
+    await page.record();
+    server.fault = (request) => (request.startsWith("PUT") ? new Response("no", { status: 400 }) : null);
+    page.box.making.add(new Blob([" more"]), 2, 0, "audio/mp4");
+    await settle();
+    server.fault = () => null;
+    page.recorder.goesOn();
+    page.box.making.add(new Blob([" then"]), 3, 0, "audio/mp4");
+    await settle();
+    expect(server.rows.get(1)!.parts.map((one) => one.bytes)).toEqual([9, 5]);
+    await page.stop();
+    expect([server.sound.get(1), server.transcripts, server.rows.size]).toEqual(["made more then", 1, 1]);
   });
 
   // R-1055, R-1061
