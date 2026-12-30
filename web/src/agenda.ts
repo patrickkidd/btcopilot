@@ -177,12 +177,11 @@ export class Agenda {
     const field = (e.target as Element).closest<HTMLInputElement>(".tb-date");
     if (!field?.value) return;
     const was = field.dataset.was || null;
-    try {
+    const refused = await this.refusal(async () => {
       for (const cut of this.cuts.filter((one) => one.meeting_date === was))
         await api.setMeetingDate(cut.id, field.value);
-    } catch (error) {
-      toast(api.refusedWith(error, "The meeting date did not change"), true);
-    }
+    }, "The meeting date did not change");
+    if (refused) toast(refused, true);
     await this.load();
   }
 
@@ -243,13 +242,12 @@ export class Agenda {
     }
     const close = target.closest<HTMLElement>(".agx");
     if (close) {
-      try {
-        await api.flagRule(Number(close.dataset.rule), false);
-      } catch (error) {
-        toast(api.refusedWith(error, "That did not come off the agenda"), true);
-        return;
-      }
-      await this.load();
+      const refused = await this.refusal(
+        () => api.flagRule(Number(close.dataset.rule), false),
+        "That did not come off the agenda",
+      );
+      if (refused) toast(refused, true);
+      else await this.load();
     }
   }
 
@@ -296,25 +294,31 @@ export class Agenda {
   }
 
   private async nudge(): Promise<void> {
-    try {
+    const refused = await this.refusal(async () => {
       const { nudged } = await api.nudge();
       toast(nudged.length ? `Nudged ${nudged.length}` : "Nobody is waiting to be nudged");
+    }, "Nobody was nudged");
+    if (refused) toast(refused, true);
+    else await this.load();
+  }
+
+  /** Why the server refused what was asked of it, or nothing when it went
+   * through. */
+  private async refusal(ask: () => Promise<unknown>, words: string): Promise<string> {
+    try {
+      await ask();
+      return "";
     } catch (error) {
-      toast(api.refusedWith(error, "Nobody was nudged"), true);
-      return;
+      return api.refusedWith(error, words);
     }
-    await this.load();
   }
 
   /** Opening is two steps: the pairings are built by a model call and checked
    * on the ballot, then the vote opens on them (R-0963, R-0980). */
   private async build(): Promise<void> {
-    let refused = "";
-    try {
+    const refused = await this.refusal(async () => {
       for (const cut of this.toBuild()) await api.buildPairings(cut.id);
-    } catch (error) {
-      refused = api.refusedWith(error, "The ballot did not build.");
-    }
+    }, "The ballot did not build.");
     await this.load(refused);
   }
 
@@ -325,13 +329,10 @@ export class Agenda {
   }
 
   private async openVote(): Promise<void> {
-    let refused = "";
-    try {
+    const refused = await this.refusal(async () => {
       for (const cut of this.cuts)
         if (cut.ballot === BallotState.Built) await api.openVote(cut.id);
-    } catch (error) {
-      refused = api.refusedWith(error, NOT_OPENED);
-    }
+    }, NOT_OPENED);
     await this.load(refused);
   }
 
