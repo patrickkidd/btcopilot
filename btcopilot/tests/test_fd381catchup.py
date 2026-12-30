@@ -715,8 +715,12 @@ def test_a_plan_entry_whose_owner_is_not_the_diagrams_is_not_written(
     flask_app, tmp_path, test_user, family, old, current
 ):
     # R-0772
+    hidden = reported(old.user, "Cy")
+    Change.query.filter_by(diagram_id=hidden.id).update({"created_at": BEFORE})
+    db.session.commit()
     _, path = planned(flask_app, tmp_path)
     old.user_id = test_user.id
+    hidden.deleted_at = datetime.datetime(2026, 12, 1)
     db.session.commit()
     with patch(
         "btcopilot.metered.gemini_structured_sync", return_value=parsed(GROUPED)
@@ -730,7 +734,12 @@ def test_a_plan_entry_whose_owner_is_not_the_diagrams_is_not_written(
         False,
         "its owner is not the plan's",
     )
-    assert said.splitlines()[1] == done(done=1, skipped=1)
+    assert not forced(hidden)
+    assert (rows[2]["done"], rows[2]["skipped"]) == (
+        False,
+        "its owner deleted the diagram",
+    )
+    assert said.splitlines()[1] == done(done=1, skipped=2)
 
 
 def test_a_deployed_time_with_an_offset_is_read_as_utc(
@@ -764,6 +773,7 @@ def test_a_deployed_time_with_an_offset_is_read_as_utc(
 def test_a_scratch_copy_is_never_planned(flask_app, tmp_path, family, old, current):
     # R-0772
     old.scratch = True
+    reported(old.user, "Cy").deleted_at = datetime.datetime(2026, 12, 1)
     db.session.commit()
 
     rows, _ = planned(flask_app, tmp_path)

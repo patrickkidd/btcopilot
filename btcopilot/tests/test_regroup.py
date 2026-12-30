@@ -393,9 +393,11 @@ def test_every_apply_regroups_the_plans_records_once_and_undo_puts_them_back(
     ) as asked:
         rows = regroup(flask_app, "--apply", "--plan", plan)
     assert asked.call_count == 1
-    assert [(r["diagram"], r["done"], r["failed"]) for r in rows] == [
-        (family.id, True, False)
+    assert [(r["diagram"], r["done"], r["skipped"]) for r in rows] == [
+        (family.id, True, None),
+        (hidden.id, False, "its owner deleted the diagram"),
     ]
+    assert rows[0]["failed"] is False
     assert titles(family) == ["A harder year, 1994"]
     assert titles(later) == ["A hard year, 1994"]
     assert titles(hidden) == ["A hard year, 1994"]
@@ -403,7 +405,7 @@ def test_every_apply_regroups_the_plans_records_once_and_undo_puts_them_back(
     with patch("btcopilot.metered.gemini_structured_sync") as asked:
         again = regroup(flask_app, "--apply", "--plan", plan)
     assert not asked.called
-    assert [r["done"] for r in again] == [True]
+    assert [r["done"] for r in again] == [True, False]
 
     undone = regroup(flask_app, "--undo", "--plan", plan, "--yes")
     assert undone and all(r["undone"] for r in undone)

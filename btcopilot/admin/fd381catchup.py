@@ -82,6 +82,7 @@ MARKS = (MarkWhy.Before,)
 
 class Skipped(enum.StrEnum):
     Gone = "the diagram is gone"
+    Deleted = "its owner deleted the diagram"
     Owner = "its owner is not the plan's"
     Regrouped = "a turn regrouped it since the plan"
     Rewritten = "the coach wrote every card again since the plan"
@@ -231,7 +232,7 @@ def said_to(as_json: bool, *lines: str) -> None:
 )
 @click.option("--json", "as_json", is_flag=True, help="Print JSON, not a table.")
 def plan(deployed, diagram_id, plans, as_json):
-    """Decide, for every record but the scratch copies, whether the catch-up
+    """Decide, for every record but the scratch copies and the deleted, whether the catch-up
     regroups it (its grouping cache key differs from the stored one) and
     whether it marks its case report out of date (a card on it was last
     written before the deploy),
@@ -246,7 +247,7 @@ def plan(deployed, diagram_id, plans, as_json):
     measured = per_call()
     cost = float(measured.cost_usd) if measured else None
     made = stamp()
-    rows = [planned(diagram, deployed, cost) for diagram in found]
+    rows = [planned(diagram, deployed, cost) for diagram in living(found)]
     path = save(rows, made, deployed, cost, plans or instance(PLANS), "fd381-catchup")
     columns = [
         "diagram",
@@ -345,11 +346,20 @@ def deployed_of(saved: dict) -> datetime.datetime:
     return datetime.datetime.fromisoformat(saved["deployed"])
 
 
+def living(diagrams: list[Diagram]) -> list[Diagram]:
+    """Those their owner has not deleted; a deleted one is only hidden, and a
+    catch-up would pay to change what nobody sees."""
+    return [diagram for diagram in diagrams if diagram.deleted_at is None]
+
+
 def unowned(entry: dict, diagram: Diagram | None) -> Skipped | None:
-    """Why a plan entry is not written at all: its diagram is gone, or is
-    not the one the plan was made on, as a plan from another database."""
+    """Why a plan entry is not written at all: its diagram is gone or deleted
+    by its owner, or is not the one the plan was made on, as a plan from
+    another database."""
     if diagram is None:
         return Skipped.Gone
+    if diagram.deleted_at is not None:
+        return Skipped.Deleted
     if owner_of(diagram) != entry["owner"]:
         return Skipped.Owner
     return None
@@ -518,7 +528,7 @@ def same_as_turn(rows: list[dict]) -> str:
 
 def outcome(row: dict) -> str:
     """What came of one planned record, one outcome each."""
-    if row["skipped"] in (Skipped.Gone, Skipped.Owner):
+    if row["skipped"] in (Skipped.Gone, Skipped.Deleted, Skipped.Owner):
         return "skipped"
     if row["undone"]:
         return "taken back"

@@ -4,6 +4,7 @@ conversation they were written from: plan, apply, undo (R-0960)."""
 import datetime
 import importlib
 import json
+import pathlib
 
 from mock import patch
 
@@ -103,6 +104,8 @@ def dated(diagram) -> tuple:
 
 def test_the_plan_rereads_up_to_the_message_and_writes_nothing(flask_app, test_user, tmp_path):
     # R-0960, R-0772
+    hidden, _ = family(test_user)
+    hidden.deleted_at = datetime.datetime(2026, 12, 1)
     diagram, _ = family(test_user)
     model = Answer(
         {"id": 2, "date": "1996", "date_certainty": "unknown", "date_evidence": WORDS, "kind_of_date": "a"}
@@ -155,6 +158,16 @@ def test_an_event_dated_since_the_plan_is_left_as_it_is(flask_app, test_user, tm
     model = Answer({"id": 2, "date": "1996", "date_certainty": "unknown", "kind_of_date": "b"})
     with patch.object(REDATE, "model_for", return_value=model):
         (row,) = redate(flask_app, "plan", "--plans", str(tmp_path))
+    fresh = pathlib.Path(row["plan"])
+    again = fresh.with_name("redate-again.json")
+    again.write_text(fresh.read_text())
+    diagram.deleted_at = datetime.datetime(2026, 12, 1)
+    db.session.commit()
+    (left,) = redate(flask_app, "apply", str(again))
+    assert left["left"] == "its owner deleted the diagram"
+    assert dated(diagram)[0] == "1900-01-01"
+    diagram.deleted_at = None
+    db.session.commit()
     record.apply(
         diagram.id,
         [{"item_kind": "event", "item_id": 2, "field": "dateTime", "after": "1997-01-01"}],

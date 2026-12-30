@@ -76,6 +76,7 @@ class Why(enum.StrEnum):
 class Left(enum.StrEnum):
     Failed = "failed when planned"
     Moved = "its date changed since the plan"
+    Deleted = "its owner deleted the diagram"
     Unchanged = "the reread gives no better date"
 
 
@@ -198,10 +199,8 @@ def chosen(diagram: Diagram, event: dict, writes: tuple | None) -> Why | None:
 
 
 def scribed(diagram_id: int) -> tuple | None:
-    """The event history of a record the scribe wrote, a coder's copy not
-    deleted; None for any other record."""
-    if db.session.get(Diagram, diagram_id).deleted_at is not None:
-        return None
+    """The event history of a record the scribe wrote, a coder's copy; None
+    for any other record."""
     if not Change.query.filter_by(diagram_id=diagram_id, author=Author.Review).first():
         return None
     return history(diagram_id)
@@ -407,14 +406,16 @@ def redate():
 @rows_option
 def plan(diagram_id, plans, fresh):
     """One model call per event at a stand-in date, on every record but the
-    scratch copies, coders' copies included; saves what each call would write,
+    scratch copies and the deleted, coders' copies included; saves what each call would write,
     with the kind of date it judged, and writes nothing to any record. The plan
     is saved after every event. An event whose call fails, or whose write the
     event tool refuses, is kept in the plan as failed with its error and is
     never applied. A rerun continues the newest plan not yet applied and calls
     the model again only for its failed events and the events it does not hold;
     an event planned without a failure is never called again."""
-    query = Diagram.query.filter(Diagram.scratch.is_(False))
+    query = Diagram.query.filter(
+        Diagram.scratch.is_(False), Diagram.deleted_at.is_(None)
+    )
     if diagram_id:
         query = query.filter(Diagram.id == diagram_id)
     folder = plans or pathlib.Path(current_app.instance_path) / PLANS
@@ -524,6 +525,8 @@ def applied(entry: dict, made: str) -> dict:
     if entry["left"]:
         return entry
     diagram = db.session.get(Diagram, entry["diagram"])
+    if diagram.deleted_at is not None:
+        return dict(entry, left=Left.Deleted.value)
     event = next(
         (e for e in diagram.get_diagram_data().events if e["id"] == entry["event"]), None
     )
