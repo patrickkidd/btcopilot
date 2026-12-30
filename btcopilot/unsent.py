@@ -274,36 +274,41 @@ def claimed(row_id: int, at: datetime.datetime) -> UnsentRecording | None:
 
 def begin(row: UnsentRecording) -> None:
     """The claimed row's audio sent to AssemblyAI, its parts joined first when
-    more than one holds sound. A row no longer claimed is left as it is, and
-    the transcript made here is deleted there."""
+    more than one holds sound; a transcript already asked for, whose answer was
+    lost, is taken up instead, never paid for twice. A row no longer claimed is
+    left as it is, and the transcript made here is deleted there."""
     row_id, diagram_id, claimed_at = row.id, row.diagram_id, row.updated_at
     name = stem(row.audio_path)
     joined = folder() / f"{name}.joined.ogg"
+    asked = folder() / f"{name}.asked"
     transcript_id = None
     try:
         heard = [part for part in parts(row) if part.bytes]
-        sound = heard[0].path
+        transcript_id = transcription.taken_up(asked)
+        if transcript_id:
+            return
+        sound, unread = heard[0].path, []
         if len(heard) > 1:
             unread = transcription.join([part.path for part in heard], joined)
-            row = claimed(row_id, claimed_at)
-            if row is None:
-                return
-            # the sending has its own ten minutes
-            row.updated_at = claimed_at = now()
-            db.session.commit()
-            for part in heard:
-                if part.path in unread:
-                    transcription.recorded(
-                        diagram_id,
-                        name,
-                        {
-                            "outcome": transcription.Outcome.Unread,
-                            "recording": row_id,
-                            "part": part.number,
-                        },
-                    )
             sound = joined
-        transcript_id = transcription.start(sound)
+        row = claimed(row_id, claimed_at)
+        if row is None:
+            return
+        # the sending has its own ten minutes
+        row.updated_at = claimed_at = now()
+        db.session.commit()
+        for part in heard:
+            if part.path in unread:
+                transcription.recorded(
+                    diagram_id,
+                    name,
+                    {
+                        "outcome": transcription.Outcome.Unread,
+                        "recording": row_id,
+                        "part": part.number,
+                    },
+                )
+        transcript_id = transcription.start(sound, asked)
     finally:
         joined.unlink(missing_ok=True)
         row = claimed(row_id, claimed_at)
@@ -314,6 +319,8 @@ def begin(row: UnsentRecording) -> None:
             )
             row.updated_at = now()
         db.session.commit()
+        if transcript_id:
+            asked.unlink(missing_ok=True)
         if transcript_id and not row:
             transcription.removed(transcript_id, diagram_id, transcript_id)
 

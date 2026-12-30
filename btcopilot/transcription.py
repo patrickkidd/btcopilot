@@ -51,6 +51,8 @@ UNFINISHED = "That recording is not transcribed yet."
 GONE = "AssemblyAI no longer has that recording's transcript."
 # How long one read of a transcript waits on AssemblyAI; the page asks again.
 WAIT_S = 30
+# The most transcripts AssemblyAI lists in one answer.
+PAGE = 200
 # How long a recording's upload may take in all; with the waits below, one that
 # fails has failed before its row may be taken up by another Stop.
 UPLOAD_S = 8 * 60
@@ -161,10 +163,32 @@ def join(paths: list[Path], into: Path) -> list[Path]:
     return unread
 
 
-def start(path) -> str:
+def taken_up(asked: Path) -> str | None:
+    """The transcript already made for the upload address kept in `asked`, when
+    the answer to its request never came; that exact address, or None. One that
+    failed there is none."""
+    if not asked.exists():
+        return None
+    address = asked.read_text()
+    page = {"limit": PAGE}
+    while True:
+        answer = requests.get(
+            f"{_service()}/transcript", headers=_headers(), timeout=WAIT_S, params=page
+        )
+        answer.raise_for_status()
+        listed = answer.json()["transcripts"]
+        if not listed:
+            return None
+        for made in listed:
+            if made["audio_url"] == address and made["status"] != Status.Error:
+                return made["id"]
+        page["before_id"] = listed[-1]["id"]
+
+
+def start(path: Path, asked: Path) -> str:
     """Upload the audio file and ask for a transcript with the speakers told
-    apart; returns the transcript id to poll. Out of time, nothing is asked
-    for."""
+    apart; returns the transcript id to poll. The address of the upload is kept
+    in `asked` first, for `taken_up`. Out of time, nothing is asked for."""
     headers = _headers()
     with Upload(path) as audio:
         put = requests.post(
@@ -172,20 +196,22 @@ def start(path) -> str:
         )
         put.raise_for_status()
         audio.check()
-    asked = requests.post(
+    address = put.json()["upload_url"]
+    asked.write_text(address)
+    answer = requests.post(
         f"{_service()}/transcript",
         headers=headers,
         timeout=ANSWER_S,
         json={
-            "audio_url": put.json()["upload_url"],
+            "audio_url": address,
             "speech_models": [MODEL],
             "speaker_labels": True,
             # this model writes "um" and "uh" down unless told not to
             "disfluencies": False,
         },
     )
-    asked.raise_for_status()
-    return asked.json()["id"]
+    answer.raise_for_status()
+    return answer.json()["id"]
 
 
 def fetched(transcript_id: str) -> dict:

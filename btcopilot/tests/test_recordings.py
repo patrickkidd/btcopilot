@@ -74,19 +74,36 @@ class Service:
         self.status_code = 200
         self.deletes = deletes
         self.calls = []
+        # every transcript it holds, newest first, as its list answers them
+        self.made = []
 
     def post(self, url, headers, timeout, data=None, json=None):
         self.calls.append(("post", url, headers["authorization"], data.read() if data else json))
         if url.endswith("/upload"):
-            return Answer({"upload_url": "u://1"})
-        return Answer({"id": f"t{len(self.asked())}"})
+            uploads = [call for call in self.calls if call[1].endswith("/upload")]
+            return Answer({"upload_url": f"u://{len(uploads)}"})
+        made = {
+            "id": f"t{len(self.asked())}",
+            "status": "queued",
+            "audio_url": json["audio_url"],
+        }
+        self.made.insert(0, made)
+        return Answer({"id": made["id"]})
 
     def asked(self) -> list[dict]:
         """What each transcript was asked for with."""
-        return [body for _, url, _, body in self.calls if url.endswith("/transcript")]
+        return [
+            body
+            for verb, url, _, body in self.calls
+            if verb == "post" and url.endswith("/transcript")
+        ]
 
-    def get(self, url, headers, timeout):
+    def get(self, url, headers, timeout, params=None):
         self.calls.append(("get", url, headers["authorization"], None))
+        if url.endswith("/transcript"):
+            ids = [None, *(made["id"] for made in self.made)]
+            at = ids.index(params.get("before_id"))
+            return Answer({"transcripts": self.made[at : at + 2]})
         return Answer(self.body, self.status_code)
 
     def delete(self, url, headers, timeout):

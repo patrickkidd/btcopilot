@@ -283,6 +283,84 @@ def test_a_sending_out_of_time_is_failed_and_asks_for_no_transcript(
     assert transcription.UPLOAD_S + max(waits) < unsent.SENDING.total_seconds()
 
 
+def unanswered(monkeypatch, service, arrives: bool) -> None:
+    """The next transcript asked for gets no answer, whether or not the
+    request arrived."""
+    post = service.post
+
+    def lost(url, **sent):
+        if url.endswith("/upload"):
+            return post(url, **sent)
+        monkeypatch.setattr(transcription.requests, "post", post)
+        if arrives:
+            post(url, **sent)
+        raise requests.Timeout("no answer")
+
+    monkeypatch.setattr(transcription.requests, "post", lost)
+
+
+def test_a_transcript_whose_answer_was_lost_is_taken_up_and_not_paid_twice(
+    web, token, family, service, monkeypatch
+):
+    # R-1055, R-1058
+    row = held(web, token)["id"]
+    unanswered(monkeypatch, service, arrives=True)
+    assert patched(web, token, row, state="stopped").status_code == 500
+    assert web.get(f"/app/recordings/{row}").get_json()["state"] == "failed"
+    for _ in range(3):
+        patched(web, token, held(web, token)["id"], state="stopped")
+    again = patched(web, token, row, state="stopped")
+    assert again.get_json()["state"] == "transcribing"
+    assert db.session.get(UnsentRecording, row).transcript_id == "t1"
+    assert len(service.asked()) == 4
+    assert [path.suffix for path in unsent.folder().iterdir()] == [".audio"] * 4
+
+
+def test_a_request_that_never_arrived_is_asked_again_and_no_other_taken(
+    web, token, family, service, monkeypatch
+):
+    # R-1055, R-1056
+    row = held(web, token)["id"]
+    unanswered(monkeypatch, service, arrives=False)
+    patched(web, token, row, state="stopped")
+    patched(web, token, held(web, token)["id"], state="stopped")
+    patched(web, token, row, state="stopped")
+    assert db.session.get(UnsentRecording, row).transcript_id == "t2"
+    assert [body["audio_url"] for body in service.asked()] == ["u://2", "u://3"]
+
+
+def test_nothing_is_asked_for_while_the_lost_transcript_cannot_be_looked_for(
+    web, token, family, service, monkeypatch
+):
+    # R-1055
+    row = held(web, token)["id"]
+    unanswered(monkeypatch, service, arrives=True)
+    patched(web, token, row, state="stopped")
+    get = service.get
+
+    def unreachable(*_, **__):
+        raise requests.ConnectionError("no answer")
+
+    monkeypatch.setattr(transcription.requests, "get", unreachable)
+    assert patched(web, token, row, state="stopped").status_code == 500
+    assert len(service.asked()) == 1
+    monkeypatch.setattr(transcription.requests, "get", get)
+    patched(web, token, row, state="stopped")
+    assert db.session.get(UnsentRecording, row).transcript_id == "t1"
+
+
+def test_a_lost_transcript_that_failed_is_asked_for_again(
+    web, token, family, service, monkeypatch
+):
+    # R-1055
+    row = held(web, token)["id"]
+    unanswered(monkeypatch, service, arrives=True)
+    patched(web, token, row, state="stopped")
+    service.made[0]["status"] = "error"
+    patched(web, token, row, state="stopped")
+    assert db.session.get(UnsentRecording, row).transcript_id == "t2"
+
+
 def test_a_piece_is_on_the_disk_before_it_is_counted(web, token, family, monkeypatch):
     # R-1055
     row = made(web, token)
