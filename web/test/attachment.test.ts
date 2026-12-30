@@ -1216,6 +1216,58 @@ describe("the recordings the box, the device and the server hold", () => {
     expect([page.box.has(), server.rows.size, shelf.kept.size]).toEqual([false, 0, 0]);
   });
 
+  // R-1056, R-1059, R-1061
+  it.each([
+    ["a recording made in the app", 31, 0],
+    ["a recording made in the app", 29, 1],
+    ["a picked file", 31, 0],
+    ["a picked file", 29, 1],
+  ] as const)("lets go of %s the server refused, %s days after, and asks nothing for it", async (kind, days, left) => {
+    server.fault = (request) => (request.startsWith("PUT") ? new Response("Forbidden", { status: 403 }) : null);
+    await kinds[kind](opened());
+    expect(shelf.pieces()).toBe(1);
+    diagram = 8;
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + days * 86_400_000);
+    server.asked = [];
+    await opened().box.offer();
+    await settle();
+    expect([shelf.pieces(), shelf.kept.size, server.asked.length > 0]).toEqual([left, left * 2, left === 1]);
+  });
+
+  // R-1055, R-1056
+  it("still sends sound the server never refused, however old, and never lets go of it for having been signed out", async () => {
+    for (const how of [() => silent(), () => new Response("Unauthorized", { status: 401 })]) {
+      server.fault = how;
+      shelf = new MemoryShelf();
+      await kinds["a recording made in the app"](opened());
+      const now = Date.now();
+      const clock = vi.spyOn(Date, "now").mockImplementation(() => now + 31 * 86_400_000);
+      server.fault = () => null;
+      server.rows.clear();
+      await opened().box.offer();
+      await settle();
+      expect([...server.rows.keys()].map((id) => server.sound.get(id))).toEqual(["made"]);
+      clock.mockRestore();
+    }
+  });
+
+  // R-1056, R-1059
+  it("lets go of the sound of one the server says has expired, whose chip the list still brings", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    await kinds["a recording made in the app"](opened());
+    Object.assign(server.rows.get(1)!, { state: api.RecordingState.Expired, bytes: 1 });
+    server.fault = () => null;
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now + 31 * 86_400_000);
+    await opened().box.offer();
+    await settle();
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect([shelf.pieces(), box.clip.stage]).toEqual([0, Stage.Expired]);
+  });
+
   // R-1059
   it("lets an expired one go once it was removed on another device, though its sound is still here", async () => {
     server.fault = (request) => (request.startsWith("PUT") ? silent() : null);

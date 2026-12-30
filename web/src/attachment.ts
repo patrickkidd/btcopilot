@@ -11,7 +11,7 @@ import { Part, store } from "./store";
 import { toast } from "./toast";
 import type { Person, Utterance } from "./types";
 import { TOO_LARGE, Unsent } from "./unsent";
-import { UnsentDevice } from "./unsentdevice";
+import { lapsed, UnsentDevice } from "./unsentdevice";
 
 /** iOS greys out every file in the Files picker for "audio/*" alone; the
  * endings let it pick them. */
@@ -240,7 +240,7 @@ export async function sendOn(unsent: Unsent, wait: (ms: number) => Promise<void>
       if (!(error instanceof api.Failed)) throw error;
       console.warn(error.message);
       if (final(error) && error.status !== SIGNED_OUT) {
-        unsent.refused = true;
+        unsent.refuse();
         return error;
       }
       await wait(patience.failed(error, Date.now()) ?? LONGEST_MS);
@@ -350,7 +350,7 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
       }
       // refused for good, its size or a server not set up for it: said at once, never asked again
       if (final(error)) {
-        unsent.refused = true;
+        if (error.status !== SIGNED_OUT) unsent.refuse();
         means.refused(error);
         return failed();
       }
@@ -839,6 +839,7 @@ export class Attachment {
   /** It goes on to the server from the bytes held there, whichever diagram is
    * open. */
   private async resume(kept: KeptRecording): Promise<void> {
+    if (lapsed(kept.about)) return kept.forget();
     const sound = await kept.sound();
     const { row, stopped, removed } = kept.about;
     const silent = sound.every((part) => !part.length);

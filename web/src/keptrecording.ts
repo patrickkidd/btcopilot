@@ -13,6 +13,8 @@ export interface About {
   kind: string;
   /** When it started, in milliseconds. */
   started: number;
+  /** When it was made here, or picked, in milliseconds. */
+  since?: number;
   /** The running time when its last piece came in. */
   seconds: number;
   missed: number;
@@ -27,6 +29,8 @@ export interface About {
   /** The server's number for each part recorded on this device, null until the
    * server has given one: a recorder that starts again starts a new part. */
   parts?: (number | null)[];
+  /** The server takes no more of its sound, by its last answer. */
+  refused?: boolean;
   /** Stopped, kept from its offer, or picked: it belongs in the message box. */
   stopped?: boolean;
   /** Stop is asked for, and the page has not seen it through or given it up. */

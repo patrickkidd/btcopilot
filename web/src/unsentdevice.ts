@@ -20,6 +20,14 @@ const done = (request: IDBRequest | IDBTransaction) =>
 /** Every key under a path: an array sorts after any word or number. */
 const below = (under: Key) => IDBKeyRange.bound(under, [...under, []]);
 
+/** How long sound the server refused is kept here, as long as the server keeps
+ * a recording not sent (btcopilot/models/unsentrecording.py KEPT). */
+const KEPT_MS = 30 * 24 * 3600 * 1000;
+
+/** Its time here is over: confidential sound with nowhere to go does not stay
+ * for ever (R-1056). */
+export const lapsed = ({ since = Infinity, refused }: About): boolean => !!refused && Date.now() - since > KEPT_MS;
+
 function noStorage(why: unknown): void {
   if (!(why instanceof DOMException)) throw why;
   console.warn(`This device keeps no recordings: ${why.message}`);
@@ -87,7 +95,7 @@ export class UnsentDevice {
   }
 
   begin(about: About): KeptRecording {
-    const kept = this.adopt(about);
+    const kept = this.adopt({ ...about, since: Date.now() });
     kept.mark({});
     return kept;
   }

@@ -36,7 +36,7 @@ function picked() {
 it("finds a recording again after the page reloads, every piece in order, with the running time of the last", async () => {
   await recorded().written();
   const [found] = await device().all();
-  expect(found.about).toEqual({ ...about, seconds: 12 });
+  expect(found.about).toEqual({ ...about, seconds: 12, since: expect.any(Number) });
   expect(await text(await found.sound())).toBe(ALL);
 });
 

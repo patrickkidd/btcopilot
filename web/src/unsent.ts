@@ -105,6 +105,12 @@ export class Unsent {
     this.wake();
   }
 
+  /** The server takes no more of its sound, until it is tried again. */
+  refuse(): void {
+    this.refused = true;
+    if (!this.about.refused) this.kept.mark({ refused: true });
+  }
+
   /** What the server holds of a part. */
   private there(run: Run): number {
     return this.row?.parts.find((one) => one.part === run.part)?.bytes ?? 0;
@@ -354,6 +360,7 @@ export class Unsent {
     this.told = Date.now();
     this.due = false;
     this.wrote = Date.parse(row.updated_at);
+    if (this.about.refused) this.kept.mark({ refused: undefined });
     this.held(row);
   }
 
@@ -368,6 +375,7 @@ export class Unsent {
   held(row: api.UnsentRecording): void {
     this.row = row;
     if (this.settled() && row.state !== api.RecordingState.Failed) this.giveUp();
+    if (this.expired()) this.refuse();
     if (this.about.title === undefined && !this.settled()) this.fit();
     if (this.about.row !== row.id) this.kept.mark({ row: row.id, diagram: row.diagram_id });
     if (!this.about.stopped || !this.size || !this.up()) return;
