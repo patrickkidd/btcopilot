@@ -21,8 +21,6 @@ SAFARI = [
 
 @pytest.fixture
 def recorded(tmp_path):
-    """A part as its device records it, a tone of so many seconds."""
-
     def part(name: str, device: list[str], seconds: int):
         path = tmp_path / name
         tone = f"sine=frequency=440:duration={seconds}"
