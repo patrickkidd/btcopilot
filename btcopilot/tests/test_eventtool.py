@@ -527,13 +527,19 @@ def test_a_stand_in_day_marked_unknown_is_refused_even_with_words(subscriber, da
     assert diagram.get_diagram_data().events == []
 
 
-def test_a_1970_estimate_is_kept_with_the_words_it_rests_on_and_refused_without(subscriber):
+def test_a_1970_estimate_is_kept_with_the_words_it_rests_on_and_refused_without(
+    subscriber,
+):
     # R-0956, R-0957
     diagram = _diagram(subscriber.user)
     with pytest.raises(ToolError, match="is a stand-in"):
         _event(diagram, date="1970", date_certainty="unknown", **SHIFT)
     event = _event(
-        diagram, date="1970", date_certainty="unknown", date_evidence="after the wedding", **SHIFT
+        diagram,
+        date="1970",
+        date_certainty="unknown",
+        date_evidence="after the wedding",
+        **SHIFT,
     )
     assert (event["dateTime"], event["dateCertainty"], event["dateEvidence"]) == (
         "1970-01-01",

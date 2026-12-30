@@ -1251,7 +1251,9 @@ def test_a_vote_for_a_version_split_off_the_item_is_refused(
     )
     own = {"choice": "opinion", "value": {"coding_id": a.id}}
     for voter in (coder, patrick):
-        assert voter.put(f"/review/items/{worried.id}/vote", json=own).status_code == 200
+        assert (
+            voter.put(f"/review/items/{worried.id}/vote", json=own).status_code == 200
+        )
     assert patrick.get(f"/review/tallies?cut_id={cut.id}").status_code == 200
 
 
@@ -1287,7 +1289,10 @@ def test_deciding_a_reopened_item_again_takes_off_what_the_first_decision_wrote(
     patrick.patch(url, json={"choice": "reopen"})
     assert len(ground_truth(case.id)["events"]) == 1
     patrick.patch(url, json=keep(b))
-    assert sorted(e["kind"] for e in ground_truth(case.id)["events"]) == ["noted", "shift"]
+    assert sorted(e["kind"] for e in ground_truth(case.id)["events"]) == [
+        "noted",
+        "shift",
+    ]
 
     patrick.patch(url, json={"choice": "reopen"})
     patrick.patch(url, json=keep(a))
