@@ -1,7 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { clipOf, lookOf } from "../src/attachment";
-import { clock, ENDED, Ended, endedFor, kindFor, missedFrom, missedLine, nameFor, optionsFor, rebuilt, Recorder } from "../src/recorder";
+import { KeptRecording } from "../src/keptrecording";
+import { clock, ENDED, Ended, endedFor, kindFor, missedFrom, missedLine, nameFor, optionsFor, Recorder } from "../src/recorder";
 import { drafted } from "../src/recording";
+import { Unsent } from "../src/unsent";
+import { MemoryShelf } from "./shelf";
 
 // R-1012
 it("asks for 64,000 bits per second of audio, the kind unchanged", () => {
@@ -29,12 +32,12 @@ it("records MP4 where the browser can, else WebM", () => {
 // R-1024
 it("calls a recording by the day and time it started in the drawer and as its title, and only Recording in the box", () => {
   const started = new Date(2026, 11, 28, 13, 19).getTime();
-  const about = { kind: "audio/webm", started, seconds: 5, missed: 0, diagram: 7, name: "Hartley family" };
-  const file = rebuilt({ about, pieces: [new Blob(["sound"])] });
-  expect(file.name).toBe(nameFor(new Date(started)));
-  expect(file.name).toBe("28 Dec 1:19 PM");
-  expect(lookOf(clipOf(file)).name).toBe("Recording");
-  expect(drafted(file, []).title).toBe("28 Dec 1:19 PM");
+  const about = { kind: "audio/webm", started, seconds: 5, missed: 0, diagram: 7 };
+  const unsent = new Unsent(new KeptRecording(async () => new MemoryShelf(), "ann", "r1", about));
+  expect(unsent.name).toBe(nameFor(new Date(started)));
+  expect(unsent.name).toBe("28 Dec 1:19 PM");
+  expect(lookOf(clipOf(unsent)).name).toBe("Recording");
+  expect(drafted({ name: unsent.name, lastModified: started }, []).title).toBe("28 Dec 1:19 PM");
 });
 
 // R-1024
@@ -43,7 +46,7 @@ it("is busy from asking for the microphone on, so nothing goes into the box mean
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: () => new Promise((_, no) => (refuse = no)) } });
   const recorder: Recorder = Object.assign(Object.create(Recorder.prototype), { sheet: { up: false }, media: null });
   expect(recorder.busy()).toBe(false);
-  const asked = recorder.record({ diagram: 7, name: "Hartley family" }, () => {});
+  const asked = recorder.record(() => expect.unreachable());
   expect(recorder.busy()).toBe(true);
   refuse(new DOMException("denied", "NotAllowedError"));
   await expect(asked).rejects.toThrow("denied");
@@ -64,11 +67,9 @@ it("shows the running time, the time missed while hidden, and why a recording st
 });
 
 // R-1012
-it("offers a recording cut off by a reload with the time recorded, why, and the diagram it was made in when another is open", () => {
+it("offers a recording cut off by a reload with the time recorded and why", () => {
   const drawer = endedFor(12, 0, Ended.Reloaded);
   expect(drawer).toContain("Recorded 0:12");
   expect(drawer).toContain("Stopped when the page reloaded");
   expect(drawer).toContain('data-act="keep">Keep<');
-  expect(drawer).not.toContain("Recorded in the diagram");
-  expect(endedFor(12, 0, Ended.Reloaded, "Hartley family")).toContain("Recorded in the diagram Hartley family");
 });

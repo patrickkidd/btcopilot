@@ -176,10 +176,10 @@ async function send<T>(
       keepalive,
       // a form sets its own type, with the boundary between its parts
       headers: body instanceof FormData ? { "X-CSRFToken": csrf() } : {
-        "Content-Type": "application/json",
+        "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json",
         "X-CSRFToken": csrf(),
       },
-      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
+      body: body === undefined || body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body),
       signal: gate.signal,
     });
     keepToken(response);
@@ -251,20 +251,16 @@ export const say = (diagramId: number | null, turn: string, statement: string, a
 /** A message with a file goes as a form. The server checks the file and
  * answers; a text file's words come back with the answer, a PDF or a photo is
  * read on the worker before the coach's turn, and the thread carries the text
- * once it is in. A recording goes as its transcript and who each speaker is,
- * and the server writes its text from them as it does a file's (R-1011). */
+ * once it is in. A recording goes as its id: the server has its transcript and
+ * who each speaker is, and writes its text from them as it does a file's
+ * (R-1011). */
 export function said(statement: string, zone: string, turn: string, attached: File | Heard): FormData {
   const form = new FormData();
   form.append("statement", statement);
   form.append("time_zone", zone);
   form.append("turn_id", turn);
   if (attached instanceof File) form.append("file", attached, attached.name);
-  else {
-    form.append("transcription", attached.transcription);
-    form.append("voices", JSON.stringify(attached.voices));
-    form.append("title", attached.title);
-    form.append("date", attached.date);
-  }
+  else form.append("recording", String(attached.recording));
   return form;
 }
 
@@ -506,80 +502,79 @@ export const setPerson = (diagramId: number, personId: number | null) =>
 /** A diagram gone for good; the free one is never deleted. */
 export const deleteDiagram = (id: number) => call<void>("DELETE", `/diagrams/${id}`);
 
+/** Where an unsent recording has got on the server. */
+export enum RecordingState {
+  Recording = "recording",
+  Stopped = "stopped",
+  Transcribing = "transcribing",
+  Transcribed = "transcribed",
+  Failed = "failed",
+  Expired = "expired",
+}
+
+/** A recording the server keeps until it is sent (R-1022). */
+export interface UnsentRecording {
+  id: number;
+  diagram_id: number;
+  state: RecordingState;
+  /** A picked file's own name; null for one recorded in the app. */
+  file_name: string | null;
+  pieces_held: number;
+  bytes: number;
+  bytes_left: number;
+  seconds: number | null;
+  /** The dollars transcribing it cost, once transcribed. */
+  price: number | null;
+  utterances: Utterance[] | null;
+  voices: Record<string, Named> | null;
+  title: string | null;
+  recorded_on: string | null;
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+}
+
+/** A recording kept on the server from its first second until it is sent
+ * (R-1022); `fileName` is a picked file's own name, null for one made here. */
+export const startRecording = (diagramId: number | null, fileName: string | null) =>
+  call<UnsentRecording>("POST", onDiagram("/recordings", diagramId), { file_name: fileName });
+
+/** Piece `n` of its sound, counted from 1: the bytes after those it holds. */
+export const sendPiece = (id: number, n: number, sound: Blob) =>
+  call<UnsentRecording>("PUT", `/recordings/${id}/audio/${n}`, sound);
+
+/** What the page may write on an unsent recording. */
+export interface RecordingChange {
+  state?: RecordingState.Stopped;
+  seconds?: number;
+  voices?: Record<string, Named>;
+  title?: string;
+  recorded_on?: string;
+}
+
 /** How long the server may take to send a recording on once it has it all. */
 const SENDING_ON_MS = 300_000;
 
-/** The audio goes to this server, which sends it on to be transcribed and
- * answers with the id to ask after (R-0348), the same id when the same
- * `upload` comes again (R-1022). Only XHR says how far the upload of a body
- * as large as a recording has got; one that stops getting anywhere is given
- * up as unanswered, since a phone may drop it without saying so. */
-export function startTranscription(
-  diagramId: number | null,
-  file: File,
-  upload: string,
-  sent: (fraction: number) => void = () => {},
-): Promise<string> {
-  const form = new FormData();
-  form.append("upload_id", upload);
-  form.append("audio", file, file.name);
-  const request = new XMLHttpRequest();
-  request.open("POST", `${ROOT}${onDiagram("/transcriptions", diagramId)}`);
-  request.setRequestHeader("X-CSRFToken", csrf());
-  let patience = 0;
-  const within = (ms: number) => {
-    clearTimeout(patience);
-    patience = window.setTimeout(() => request.abort(), ms);
-  };
-  request.upload.addEventListener("progress", (e) => {
-    within(PATIENCE_MS);
-    if (e.lengthComputable) sent(e.loaded / e.total);
-  });
-  request.upload.addEventListener("load", () => within(SENDING_ON_MS));
-  request.addEventListener("loadend", () => clearTimeout(patience));
-  return new Promise((done, failed) => {
-    request.addEventListener("load", () => {
-      const fresh = request.getResponseHeader("X-CSRFToken");
-      if (fresh) token = fresh;
-      if (request.status >= 400) failed(new Failed(request.status, "POST /transcriptions", request.responseText));
-      else done((JSON.parse(request.responseText) as { id: string }).id);
-    });
-    for (const cut of ["error", "abort"])
-      request.addEventListener(cut, () => failed(new Failed(0, "POST /transcriptions", "no answer")));
-    within(PATIENCE_MS);
-    request.send(form);
-  });
-}
+/** Stop answers only once AssemblyAI has the sound. */
+export const changeRecording = (id: number, change: RecordingChange) =>
+  call<UnsentRecording>("PATCH", `/recordings/${id}`, change, change.state ? SENDING_ON_MS : undefined);
 
-/** How far a transcript has got; once completed, its turns of talk, how long
- * the recording runs and the dollars transcribing that length cost. */
-export interface Transcription {
-  status: string;
-  utterances: Utterance[] | null;
-  audio_seconds: number | null;
-  price: number | null;
-  error: string | null;
-}
+/** The unsent recording as the server has it; read while it is transcribing,
+ * it says how far the transcript has got. */
+export const unsentRecording = (id: number, signal?: AbortSignal) =>
+  call<UnsentRecording>("GET", `/recordings/${id}`, undefined, undefined, signal);
 
-export const transcription = (diagramId: number | null, id: string, signal?: AbortSignal) =>
-  call<Transcription>("GET", onDiagram(`/transcriptions/${id}`, diagramId), undefined, undefined, signal);
-
-/** The transcription service's copy of a recording that was never sent. */
-export const deleteTranscription = (diagramId: number | null, id: string) =>
-  call<void>("DELETE", onDiagram(`/transcriptions/${id}`, diagramId));
+export const deleteRecording = (id: number) => call<void>("DELETE", `/recordings/${id}`);
 
 /** Who a speaker in a recording sent with a message is: a person in the
  * diagram (one made on Save included), the clinician, or someone the diagram
  * leaves out, by name. */
 export type Named = { person_id: number } | { clinician: true; name?: string };
 
-/** A recording as a message carries it: the transcript to read, who each
- * speaker is, and the title and date it is kept under. */
+/** A recording as a message carries it, and the title the thread shows. */
 export interface Heard {
-  transcription: string;
-  voices: Record<string, Named>;
+  recording: number;
   title: string;
-  date: string;
 }
 
 /** Who the server takes a voice to be. Mirrors the server's suggestion kinds. */

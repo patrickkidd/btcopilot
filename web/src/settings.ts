@@ -138,8 +138,9 @@ export interface SettingsHandlers {
   onOpen(id: number): Promise<void>;
   /** Words sent to the coach in the person's name. */
   onSay(statement: string): void;
-  /** Before the request that signs out, while the session still holds. */
-  onSigningOut(): void;
+  /** Before the request that signs out, while the session still holds; there
+   * is no signing out when it fails. */
+  onSigningOut(): Promise<void>;
   /** The session is over: nothing of the person's stays on the device. */
   onSignedOut(): void;
   /** The coder's one task (R-0265). */
@@ -1262,7 +1263,7 @@ export async function signOut(
   who: string,
   page: Pick<SettingsHandlers, "onSigningOut" | "onSignedOut">,
 ): Promise<void> {
-  page.onSigningOut();
+  await page.onSigningOut();
   await fetch("/app/logout", { method: "POST", headers: { "X-CSRFToken": api.csrf() } });
   page.onSignedOut();
   $("signedout-who").textContent = `signed out \u2014 ${who}`;

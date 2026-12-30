@@ -1,6 +1,6 @@
 import { esc } from "./dom";
-import { type Found, KeptRecording } from "./keptrecording";
 import { Sheet } from "./sheet";
+import type { Unsent } from "./unsent";
 
 /** Recording a conversation in the app, for a person who does not know the
  * phone's own recorder (R-1012). What is recorded is kept as it comes, so a
@@ -52,12 +52,6 @@ export const ENDED: Record<Ended, string> = {
   [Ended.Reloaded]: "Stopped when the page reloaded",
 };
 
-/** Where a recording is made: the diagram open and its name. */
-export interface Place {
-  diagram: number | null;
-  name: string;
-}
-
 /** The recording's name: the day and time it started, "28 Dec 1:19 PM", on
  * the person's own calendar and clock; the mark beside it says what it is. */
 export const nameFor = (at: Date) =>
@@ -82,45 +76,33 @@ export const optionsFor = (kind: string): MediaRecorderOptions => ({
   audioBitsPerSecond: BITS_PER_SECOND,
 });
 
-/** The line naming the diagram a kept recording was made in, when another is
- * open. */
-export const elsewhereLine = (name: string) => `Recorded in the diagram ${name}`;
-
-export const endedFor = (seconds: number, missed: number, why: Ended, elsewhere: string | null = null) =>
+export const endedFor = (seconds: number, missed: number, why: Ended) =>
   `<div class="cf-t">Recording</div>` +
   `<div class="rc-vals"><span class="rc-v">Recorded ${clock(seconds)}</span>` +
-  `<span class="rc-v">${esc(ENDED[why])}</span>${missedFor(missed)}` +
-  `${elsewhere === null ? "" : `<span class="rc-v">${esc(elsewhereLine(elsewhere))}</span>`}</div>` +
+  `<span class="rc-v">${esc(ENDED[why])}</span>${missedFor(missed)}</div>` +
   `<div class="cf-btns"><button class="cf-go" type="button" data-act="keep">Keep</button>` +
   `<button class="cf-no" type="button" data-act="discard">Discard</button></div>`;
 
-/** A kept recording made whole again from its pieces, as Stop would have
- * made it, on the day it was made; a picked file under its own name. */
-export const rebuilt = ({ about, pieces }: Found) =>
-  new File(pieces, about.title ?? nameFor(new Date(about.started)), {
-    type: about.kind,
-    lastModified: about.started,
-  });
+/** A recording, and whether the person keeps it. */
+export interface Made {
+  unsent: Unsent;
+  keep: boolean;
+}
 
 export class Recorder {
   private sheet: Sheet;
-  private chunks: Blob[] = [];
-  private file: File | null = null;
+  private unsent!: Unsent;
   private started = 0;
   /** When each piece of sound arrived. */
   private arrivals: number[] = [];
   private ticking = 0;
-  private answer: ((file: File | null) => void) | null = null;
+  private answer: ((made: Made) => void) | null = null;
   private media: MediaRecorder | null = null;
   private asking = false;
   private lock: WakeLockSentinel | null = null;
   private ended: Ended | null = null;
-  private dropped = false;
 
-  constructor(
-    host: HTMLElement,
-    private readonly kept: KeptRecording,
-  ) {
+  constructor(host: HTMLElement) {
     this.sheet = new Sheet(host, "rc");
     this.sheet.panel.addEventListener("click", (e) => {
       const act = (e.target as Element).closest<HTMLElement>("[data-act]")?.dataset.act;
@@ -141,28 +123,23 @@ export class Recorder {
   }
 
   /** The microphone asked for, then recording until Stop; answers with the
-   * recording, or null when there is none or the person discards it. A
-   * refused microphone is the browser's to say, and is thrown. `starting` is
-   * called once it is granted, before anything of the recording is kept. */
-  async record(place: Place, starting: () => void): Promise<File | null> {
+   * recording and whether the person keeps it. A refused microphone is the
+   * browser's to say, and is thrown. `begin` is called once it is granted, for
+   * what takes the sound as it comes. */
+  async record(begin: (kind: string, started: number) => Unsent): Promise<Made> {
     this.asking = true;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => (this.asking = false));
     const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
     const media = new MediaRecorder(stream, optionsFor(kind));
     this.media = media;
-    this.chunks = [];
     this.ended = null;
-    this.dropped = false;
     this.arrivals = [];
-    const start = new Date();
-    this.started = start.getTime();
-    starting();
-    this.kept.begin({ kind, started: this.started, seconds: 0, missed: 0, ...place });
+    this.started = Date.now();
+    const unsent = (this.unsent = begin(kind, this.started));
     media.addEventListener("dataavailable", (e) => {
       if (!e.data.size) return;
-      this.chunks.push(e.data);
       this.arrivals.push(Date.now());
-      this.kept.add(e.data, this.seconds(), this.missed(), media.mimeType || kind);
+      unsent.add(e.data, this.seconds(), this.missed(), media.mimeType || kind);
     });
     media.addEventListener("error", () => this.stop(Ended.Broke));
     for (const track of stream.getTracks()) track.addEventListener("ended", () => this.stop(Ended.Lost));
@@ -171,17 +148,18 @@ export class Recorder {
       void this.lock?.release();
       this.lock = null;
       window.clearInterval(this.ticking);
-      const type = media.mimeType || kind;
-      this.file = new File(this.chunks, nameFor(start), { type });
-      if (this.ended && !this.dropped) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
-      else this.done(!this.dropped);
+      if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
+      else this.done(true);
     });
+    const made = new Promise<Made>((answer) => (this.answer = answer));
     this.arrivals.push(Date.now());
     media.start(PIECE_MS);
     await this.awake();
+    // the microphone may have been lost meanwhile
+    if (media.state !== "recording") return made;
     this.sheet.show(sheetFor(0, 0));
     this.ticking = window.setInterval(() => this.tick(), 1000);
-    return new Promise((answer) => (this.answer = answer));
+    return made;
   }
 
   /** Asking for the microphone, recording, or a drawer of its own up. */
@@ -189,12 +167,11 @@ export class Recorder {
     return this.asking || !!this.media || this.sheet.up;
   }
 
-  /** A recording kept from before the page reloaded, offered with Keep and
-   * Discard; answers with it rebuilt, or null once discarded. `elsewhere`
-   * names the diagram it was made in, when another is open. */
-  offer(found: Found, elsewhere: string | null): Promise<File | null> {
-    this.file = rebuilt(found);
-    this.sheet.show(endedFor(found.about.seconds, found.about.missed, Ended.Reloaded, elsewhere));
+  /** A recording still being made when the page reloaded, offered with Keep
+   * and Discard. */
+  offer(unsent: Unsent): Promise<Made> {
+    this.unsent = unsent;
+    this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, Ended.Reloaded));
     return new Promise((answer) => (this.answer = answer));
   }
 
@@ -220,20 +197,19 @@ export class Recorder {
     this.media.stop();
   }
 
-  /** Signed out: the microphone is let go, and nothing made or offered is
-   * kept. */
-  drop(): void {
-    this.dropped = true;
+  /** Signing out: a recording being made, or offered, is kept, and the
+   * microphone let go. False when there is neither. */
+  finish(): boolean {
     if (this.media?.state === "recording") this.stop();
-    else if (this.sheet.up) this.done(false);
+    else if (this.sheet.up) this.done(true);
+    else return false;
+    return true;
   }
 
   private done(keep: boolean): void {
     this.sheet.lower();
     this.media = null;
-    if (!keep) this.kept.forget();
-    const answer = this.answer;
+    this.answer?.({ unsent: this.unsent, keep });
     this.answer = null;
-    answer?.(keep ? this.file : null);
   }
 }

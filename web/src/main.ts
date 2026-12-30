@@ -54,6 +54,7 @@ import { dragScroll } from "./drag";
 import { toast } from "./toast";
 import { Attachment, kindSent, nameOf } from "./attachment";
 import { Recording } from "./recording";
+import { UnsentDevice } from "./unsentdevice";
 import { LongNotes, type Projection } from "./longnotes";
 import { BACK } from "./tokens";
 import { offerHomeScreen, showHomeScreen, homeScreenBadge } from "./homescreen";
@@ -301,6 +302,7 @@ const attachment = new Attachment(
   $("chat"),
   (...asked) => naming.name(...asked),
   (why) => chat.waits(why),
+  new UnsentDevice(window.BOOTSTRAP.user!.username),
 );
 const longNotes = new LongNotes($("chat-screen"), window.BOOTSTRAP.notes);
 

@@ -1,0 +1,212 @@
+import * as api from "./api";
+import type { KeptRecording } from "./keptrecording";
+import { nameFor } from "./recorder";
+import { bare, dayOf } from "./recording";
+
+/** The most sound one request carries. */
+const PIECE_BYTES = 4_000_000;
+
+/** How often the server is told the running time while recording, in seconds. */
+const TELL_S = 10;
+
+/** The bytes from `from` on, at most `most` of them. */
+export function cut(parts: Blob[], from: number, most: number): Blob {
+  const taken: Blob[] = [];
+  let at = 0;
+  for (const part of parts) {
+    const end = at + part.size;
+    if (end > from && at < from + most) taken.push(part.slice(Math.max(0, from - at), from + most - at));
+    at = end;
+  }
+  return new Blob(taken);
+}
+
+/** A recording not sent yet, on its way to the server from its first second:
+ * its sound goes up one request at a time, in order, from the bytes the server
+ * says it holds, so a request made again or a page opened again neither skips
+ * nor repeats any (R-1022, R-1055). */
+export class Unsent {
+  /** The server's last word on it; null until it is asked. */
+  row: api.UnsentRecording | null = null;
+  /** Discarded, removed, or its person signed out. */
+  removed = false;
+  private size: number;
+  /** The one request under way. */
+  private going: Promise<void> | null = null;
+  private wake: () => void = () => {};
+
+  /** `sound` is what this page holds of it, from its start. */
+  constructor(
+    readonly kept: KeptRecording,
+    private sound: Blob[] = [],
+  ) {
+    this.size = sound.reduce((all, one) => all + one.size, 0);
+  }
+
+  get about() {
+    return this.kept.about;
+  }
+
+  /** A picked file's own name, or the day and time a recording started. */
+  get name(): string {
+    return this.about.title ?? nameFor(new Date(this.about.started));
+  }
+
+  add(piece: Blob, seconds: number, missed: number, kind: string): void {
+    this.sound.push(piece);
+    this.size += piece.size;
+    this.kept.add(piece, seconds, missed, kind);
+    this.wake();
+  }
+
+  /** No more sound comes: it belongs in the message box. */
+  stop(): void {
+    this.kept.mark({ stopped: true });
+    this.wake();
+  }
+
+  /** Settles once there is more sound, or no more will come. */
+  more(): Promise<void> {
+    return new Promise((woken) => (this.wake = woken));
+  }
+
+  /** The server holds all the sound there is. */
+  up(): boolean {
+    return this.row ? this.row.bytes >= this.size : this.about.row !== undefined && !this.size;
+  }
+
+  /** How much of the sound the server holds, from 0 to 1. */
+  share(): number {
+    if (this.up()) return 1;
+    return this.row ? this.row.bytes / this.size : 0;
+  }
+
+  /** Whether this page could give the server all of it again. */
+  whole(): boolean {
+    return this.size > 0;
+  }
+
+  /** Part of a picked file is on the server, and the rest is nowhere here. */
+  missing(): boolean {
+    const { size = 0 } = this.about;
+    return !!this.row && !this.settled() && this.row.bytes < size && this.size < size;
+  }
+
+  /** Stop has reached AssemblyAI: the server alone takes it from here. */
+  settled(): boolean {
+    return !!this.row && this.row.state !== api.RecordingState.Recording && this.row.state !== api.RecordingState.Stopped;
+  }
+
+  /** Nothing to tell the server until more sound comes. */
+  idle(): boolean {
+    return !this.size || (!!this.row && this.up() && !this.untold(this.row));
+  }
+
+  private untold(row: api.UnsentRecording): boolean {
+    if (row.state !== api.RecordingState.Recording) return false;
+    return row.title === null || (!this.about.stopped && this.about.seconds - (row.seconds ?? 0) >= TELL_S);
+  }
+
+  /** The next request, or the one under way: there is never a second. */
+  step(): Promise<void> {
+    return (this.going ??= this.next().finally(() => (this.going = null)));
+  }
+
+  private async next(): Promise<void> {
+    const { about, row } = this;
+    try {
+      if (!row)
+        this.held(await (about.row === undefined ? api.startRecording(about.diagram, about.title ?? null) : api.unsentRecording(about.row)));
+      else if (this.untold(row))
+        this.held(await api.changeRecording(row.id, { title: bare(this.name), recorded_on: dayOf({ lastModified: about.started }), ...this.length() }));
+      else if (!this.up()) await this.piece(row);
+      else await this.end(row);
+    } catch (error) {
+      // gone from the server while its sound is still here: it goes up as a new one
+      if (error instanceof api.Failed && (error.status === 404 || error.status === 410) && this.whole()) this.anew();
+      throw error;
+    }
+  }
+
+  /** The running time, which a picked file does not have. */
+  private length(): { seconds?: number } {
+    return this.about.title === undefined ? { seconds: this.about.seconds } : {};
+  }
+
+  private async piece(row: api.UnsentRecording): Promise<void> {
+    try {
+      this.held(await api.sendPiece(row.id, row.pieces_held + 1, cut(this.sound, row.bytes, PIECE_BYTES)));
+    } catch (error) {
+      if (!(error instanceof api.Failed) || error.status !== 409) throw error;
+      // a gap, or stopped from another device before all of this one's sound was in
+      const now = await api.unsentRecording(row.id);
+      if (now.state === api.RecordingState.Recording || now.bytes >= this.size) this.held(now);
+      else this.anew();
+    }
+  }
+
+  private async end(row: api.UnsentRecording): Promise<void> {
+    const first = row.state === api.RecordingState.Recording;
+    try {
+      this.held(await api.changeRecording(row.id, { state: api.RecordingState.Stopped, ...(first ? this.length() : {}) }));
+    } catch (error) {
+      // unanswered, it may still be on its way to AssemblyAI: the row says so
+      if (error instanceof api.Failed) this.row = error.silent ? null : { ...row, state: api.RecordingState.Stopped };
+      throw error;
+    }
+  }
+
+  /** The server's answer. Once it holds all of a stopped recording, the sound
+   * here goes; what is known about it stays. */
+  held(row: api.UnsentRecording): void {
+    this.row = row;
+    if (this.about.row !== row.id) this.kept.mark({ row: row.id, diagram: row.diagram_id });
+    if (!this.about.stopped || !this.size || !this.up()) return;
+    this.sound = [];
+    this.size = 0;
+    this.kept.silence();
+  }
+
+  /** All that is here goes to the server now, or it says why not. */
+  async finish(): Promise<void> {
+    const done = () => (this.about.stopped ? !!this.row && this.row.state !== api.RecordingState.Recording : this.idle());
+    while (!done() && !this.missing())
+      try {
+        await this.step();
+      } catch (error) {
+        // AssemblyAI would not take it, but the server holds all of it
+        if (this.row?.state !== api.RecordingState.Stopped) throw error;
+      }
+  }
+
+  /** Nothing of it is kept here any more. */
+  leave(): void {
+    this.removed = true;
+    this.wake();
+    this.kept.forget();
+  }
+
+  /** The person discarded or removed it: it goes from the server and from
+   * here. */
+  async remove(): Promise<void> {
+    this.leave();
+    // one the server is only now hearing of has no id to delete it by yet
+    await Promise.allSettled([this.going]);
+    if (this.about.row !== undefined) await api.deleteRecording(this.about.row);
+  }
+
+  private anew(): void {
+    this.row = null;
+    this.kept.mark({ row: undefined });
+  }
+
+  /** Its row is read again before anything else is asked of it. */
+  reread(): void {
+    this.row = null;
+  }
+
+  /** The person asks for a new transcript of one that failed. */
+  again(): void {
+    if (this.row?.state === api.RecordingState.Failed) this.row = { ...this.row, state: api.RecordingState.Stopped };
+  }
+}

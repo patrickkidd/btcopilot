@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  call, cut, Dropped, Failed, join, openVote, PATIENCE_MS, say, scribe, split, transcription, turnId, unvote,
+  call, cut, Dropped, Failed, join, openVote, PATIENCE_MS, say, scribe, split, turnId, unsentRecording, unvote,
 } from "../src/api";
 import { BallotState } from "../src/types";
 
@@ -56,7 +56,7 @@ it("ends a request nothing answers at its limit, or as soon as its caller drops 
   answerAfter(PATIENCE_MS * 2, {});
   const ended: unknown[] = [];
   const asked = (signal: AbortSignal) =>
-    void transcription(7, "t1", signal).catch((error: unknown) => ended.push(error));
+    void unsentRecording(1, signal).catch((error: unknown) => ended.push(error));
 
   asked(new AbortController().signal);
   await vi.advanceTimersByTimeAsync(PATIENCE_MS);

@@ -1,0 +1,96 @@
+import { type About, type Key, KeptRecording, Part, type Shelf } from "./keptrecording";
+
+const DATABASE = "recordings";
+const SHELF = "kept";
+
+/** How many pieces are read back at once: a phone need never hold all of a
+ * large file in memory. */
+const READ_AT_ONCE = 16;
+
+const done = (request: IDBRequest | IDBTransaction) =>
+  new Promise<void>((resolve, reject) => {
+    // a transaction that failed says why only once it has aborted
+    const [ok, failed] = request instanceof IDBTransaction ? ["complete", "abort"] : ["success", "error"];
+    request.addEventListener(ok, () => resolve());
+    request.addEventListener(failed, () => reject(request.error));
+  });
+
+/** Every key under a path: an array sorts after any word or number. */
+const below = (under: Key) => IDBKeyRange.bound(under, [...under, []]);
+
+/** The device's IndexedDB. Private browsing or no storage at all refuses it
+ * with a DOMException. */
+export async function deviceShelf(): Promise<Shelf> {
+  if (typeof indexedDB === "undefined") throw new DOMException("No storage on this device", "NotSupportedError");
+  const opening = indexedDB.open(DATABASE, 1);
+  opening.addEventListener("upgradeneeded", () => opening.result.createObjectStore(SHELF));
+  await done(opening);
+  const db = opening.result;
+  const write = (act: (shelf: IDBObjectStore) => void) => {
+    const tx = db.transaction(SHELF, "readwrite");
+    act(tx.objectStore(SHELF));
+    return done(tx);
+  };
+  return {
+    put: (key, value) => write((shelf) => shelf.put(value, key)),
+    clear: (under) => write((shelf) => shelf.delete(below(under))),
+    entries: async function* (under) {
+      let range = below(under);
+      while (true) {
+        const shelf = db.transaction(SHELF).objectStore(SHELF);
+        const keys = shelf.getAllKeys(range, READ_AT_ONCE);
+        const values = shelf.getAll(range, READ_AT_ONCE);
+        await done(values);
+        for (const [i, key] of keys.result.entries()) yield [key as Key, values.result[i]];
+        if (keys.result.length < READ_AT_ONCE) return;
+        range = IDBKeyRange.bound(keys.result.at(-1)!, [...under, []], true);
+      }
+    },
+  };
+}
+
+/** The unsent recordings of the signed-in person on this device. Another
+ * person's are never read, and stay when this one signs out (R-1056). */
+export class UnsentDevice {
+  private opening: Promise<Shelf> | null = null;
+
+  constructor(
+    private readonly who: string,
+    private readonly open: () => Promise<Shelf> = deviceShelf,
+  ) {}
+
+  private shelf = (): Promise<Shelf> =>
+    (this.opening ??= this.open().catch((why) => {
+      this.opening = null;
+      throw why;
+    }));
+
+  begin(about: About): KeptRecording {
+    const kept = new KeptRecording(this.shelf, this.who, crypto.randomUUID(), about);
+    kept.mark({});
+    return kept;
+  }
+
+  /** What an earlier page left, the oldest first. */
+  async all(): Promise<KeptRecording[]> {
+    const found: KeptRecording[] = [];
+    try {
+      for await (const [key, about] of (await this.shelf()).entries([this.who, Part.About]))
+        found.push(new KeptRecording(this.shelf, this.who, key[2] as string, about as About));
+    } catch (why) {
+      if (!(why instanceof DOMException)) throw why;
+      console.warn(`This device keeps no recordings: ${why.message}`);
+    }
+    return found.sort((a, b) => a.about.started - b.about.started);
+  }
+
+  /** Signed out: nothing of the person's stays on the device. */
+  async forget(): Promise<void> {
+    try {
+      await (await this.shelf()).clear([this.who]);
+    } catch (why) {
+      if (!(why instanceof DOMException)) throw why;
+      console.warn(`This device keeps no recordings: ${why.message}`);
+    }
+  }
+}

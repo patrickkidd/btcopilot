@@ -151,7 +151,7 @@ export const bare = (name: string) => name.replace(/\.[a-z0-9]{1,5}$/i, "");
 
 /** The drawer the first time it opens: the app's suggestion for every
  * speaker, the file's own name and the day it was made. */
-export function drafted(file: File, voices: api.Suggested[], unnamed: number[] | null = null, heard: string[] = []): Draft {
+export function drafted(file: Pick<File, "name" | "lastModified">, voices: api.Suggested[], unnamed: number[] | null = null, heard: string[] = []): Draft {
   const guesses = voices.flatMap(({ label, suggestion }): [string, Choice][] =>
     suggestion ? [[label, guessed(suggestion)]] : [],
   );
@@ -230,7 +230,7 @@ const year = (person: Person) => person.birth?.slice(0, 4) ?? "";
 
 /** The calendar day a file was made on the person's device, as the date
  * field takes it. */
-export const dayOf = (file: File) => new Date(file.lastModified).toLocaleDateString("en-CA");
+export const dayOf = (file: Pick<File, "lastModified">) => new Date(file.lastModified).toLocaleDateString("en-CA");
 
 /** The (i) the ballot's passage carries to open the conversation at its line,
  * here drawn in the speaker's preview, which is the button itself. */
@@ -384,6 +384,9 @@ export class Recording {
   /** Set while the sheet names the speakers of a recording in the chat;
    * answered with what Save keeps, or null once the sheet goes down without. */
   private saved: ((answer: Saved | null) => void) | null = null;
+  /** Takes what Save keeps to the server, before the sheet goes down. */
+  private keep!: (saved: Saved) => Promise<void>;
+  private saving = false;
   private draft!: Draft;
   /** Told of each change to the draft. */
   private changed!: (draft: Draft) => void;
@@ -456,13 +459,15 @@ export class Recording {
   /** A recording put into the chat, transcribed: who each speaker is, and the
    * date and title it is kept under (R-1008, R-1010); or, `sent`, who each
    * speaker of one already sent is, its date and title left as they are.
-   * `draft` is what the drawer was last left holding for it. */
+   * `draft` is what the drawer was last left holding for it; `keep` takes what
+   * was saved to the server, and the drawer stays up when it fails. */
   name(
     voices: api.Suggested[],
     said: Utterance[],
     draft: Draft,
     changed: (draft: Draft) => void,
     sent = false,
+    keep: (saved: Saved) => Promise<void> = async () => {},
   ): Promise<Saved | null> {
     this.saved?.(null);
     const people = this.people();
@@ -471,6 +476,7 @@ export class Recording {
     this.unticked.clear();
     this.draft = standing(draft, people);
     this.changed = changed;
+    this.keep = keep;
     this.sent = sent;
     const answer = new Promise<Saved | null>((done) => (this.saved = done));
     this.render();
@@ -491,20 +497,27 @@ export class Recording {
       this.resume = true;
       return this.form(you.id);
     }
-    // another recording may be in the drawer once the new people are added
-    const { draft, changed } = this;
-    let made: Map<string, number>;
+    if (this.saving) return;
+    // the drawer may be down, or hold another recording, once this is stored
+    const { draft, changed, keep } = this;
+    const answer = this.saved!;
+    let saved: Saved;
+    this.saving = true;
     try {
-      made = await this.made(draft, changed);
+      const made = await this.made(draft, changed);
+      saved = { voices: namedFor(draft.chosen, made), title: draft.title.trim(), date: draft.date };
+      await keep(saved);
     } catch (error) {
       // the drawer stays up with what was chosen; anyone already added stays added
       return toast(api.whatFailed(error), true);
+    } finally {
+      this.saving = false;
     }
-    const voices = namedFor(draft.chosen, made);
-    const answer = this.saved!;
-    this.saved = null;
-    this.lower();
-    answer({ voices, title: draft.title.trim(), date: draft.date });
+    if (this.saved === answer) {
+      this.saved = null;
+      this.lower();
+    }
+    answer(saved);
   }
 
   /** The new people the speakers named, added to the diagram, by speaker, and
