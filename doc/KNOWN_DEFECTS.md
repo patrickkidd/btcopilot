@@ -77,17 +77,15 @@ Cause unknown, predates FD-381, no fix attempted.
 
 ## Found 2026-12-30 by the checks of FD-395
 
-None is fixed in FD-395. The last two rows belong to another unit: the usage counts in web/src/track.ts.
+What is left after FD-395; where a commit fixed part of a row, the row names it. The last two rows belong to another unit: the usage counts in web/src/track.ts.
 
 | Ruling | What is wrong today | What it needs |
 |---|---|---|
-| R-1022 | When AssemblyAI accepts a recording but its answer never reaches the server, the recording's row reads failed, and the next Stop pays for a second transcript. | |
 | — | When a recording is removed or expires while its finished transcript is being read, the cost of that transcript is not recorded. | |
 | R-1056 | When the server dies during a Send, AssemblyAI's copy of the sound is not deleted. | |
 | R-1059 | A phone that comes back after 30 days with sound it never sent sends it as a new recording, and the old one still shows as an Expired chip until its cross is tapped. | |
-| R-1057 | When the page closes before Stop is answered and sending the sound on then fails, the chip shows the round arrow at the next opening instead of trying again by itself. No sound is lost. | |
+| R-1057 | When the page closes before Stop is answered and sending the sound on then fails, the device that sent Stop tries again by itself at its next opening (587f54be, unit tests). On another of the person's devices, or after signing out and in, the chip still shows the round arrow instead. When AssemblyAI itself failed the transcript after such a closed page, the next opening pays for one more try. No sound is lost. | |
 | R-1068 | A recording in parts fails at Stop when joining the parts takes the server longer than eight minutes. Two one-hour parts joined in 21 seconds on a laptop. | a measurement on the box |
-| R-1068 | When the drawer offering Go on recording waits more than two minutes for an answer, another of the person's devices can offer the same recording, and going on in both makes two recordings. | |
 | R-1057 | The drawer on a second device can show a length up to ten seconds short, because the page tells the server the running time every ten seconds. The sound is complete. | |
 | R-1055 | Not a known fault, but unproven: a recording cut off in iPhone Safari without Stop has not been transcribed on a real iPhone. | a try on a real iPhone |
 | R-1035 | In the live eval of the speaker suggestions, the case of a father and a son with the same first name fails on Claude. The Gemini model the app uses has not run that eval; it got the same case right once in the trial. | the eval run on the Gemini model |
@@ -96,8 +94,8 @@ None is fixed in FD-395. The last two rows belong to another unit: the usage cou
 | R-1059 | When a person can no longer open a recording's diagram, the device shows that recording's sound nowhere and the person cannot remove it. The page tries to send it again at each load, and it leaves the device 30 days after the recording was made. Tested. | |
 | — | When a request carries one piece larger than 8,000,000 bytes, the server answers 413 with the sentence about a recording over 500 MB, which is not true of a single large piece. The page never sends such a piece. Read, not tested. | |
 | — | When the sound file of an earlier part of a recording is missing, the server answers that diagram's list of unsent recordings with 500. Read, not tested. | |
-| R-1068 | When two devices of one person open the offer of a cut-off recording within about the same second, both can show it and both drop it until two quiet minutes pass. A drawer left open and in view on one device keeps the offer from the person's other devices. Going on in two places gives two recordings that share their beginning; nothing is lost. Read, not tested. | |
-| R-1022 | Not a known fault, but unproven: the list of transcripts has not been read on the real AssemblyAI, so it is not known that it shows a recording's upload address exactly as the server sent it. If it does not, a transcript whose answer was lost is paid for a second time, as before the fix. | a check on a sandbox before the release |
+| R-1068 | When two devices of one person open the offer of a cut-off recording within about the same second, both can show it and both drop it until two quiet minutes pass. A drawer left open and in view on one device keeps the offer from the person's other devices (587f54be, unit tests; not yet walked in a browser against the real server); one left open but out of view for two minutes does not. Going on in two places gives two recordings that share their beginning; nothing is lost. All but the drawer in view: read, not tested. | |
+| R-1022 | When AssemblyAI accepts a recording but its answer never reaches the server, the next Stop looks for that transcript in AssemblyAI's list by the exact address of the upload, and asks for a new one only when it finds none (03a81c6f, unit tests). Unproven on the real AssemblyAI: whether its list shows the address exactly as the server sent it. If it does not, the transcript is paid for a second time, as before 03a81c6f. | a check on a sandbox before the release |
 | — | While the server cannot be reached, the page logs an uncaught error each time it sends its usage counts: "no answer: POST /app/product-events". The counts of that moment are lost. | track.ts to handle a failed send |
 | — | At sign-out the page sends its last usage counts after the session has ended. The server refuses them with 400, a CSRF mismatch, and the page logs an uncaught error. It happens to a person who never recorded, too. | the last counts to go before the sign-out |
 
