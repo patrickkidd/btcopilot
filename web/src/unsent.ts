@@ -202,13 +202,28 @@ export class Unsent {
     this.kept.forget();
   }
 
-  /** The person discarded or removed it: it goes from the server and from
-   * here. */
+  /** The person discarded or removed it: its sound goes from here at once.
+   * That it is to go from the server too stays on the device until it has. */
+  drop(): void {
+    this.removed = true;
+    this.sound = [];
+    this.size = 0;
+    this.kept.silence();
+    this.kept.mark({ removed: true });
+    this.wake();
+  }
+
+  /** Deletes a dropped one on the server, then the last of it here. */
   async remove(): Promise<void> {
-    this.leave();
     // one the server is only now hearing of has no id to delete it by yet
     await Promise.allSettled([this.going]);
-    if (this.about.row !== undefined) await api.deleteRecording(this.about.row);
+    if (this.about.row !== undefined)
+      try {
+        await api.deleteRecording(this.about.row);
+      } catch (error) {
+        if (!(error instanceof api.Failed) || error.status !== 404) throw error;
+      }
+    this.kept.forget();
   }
 
   private anew(): void {

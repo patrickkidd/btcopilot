@@ -668,7 +668,7 @@ describe("the recordings the box, the device and the server hold", () => {
     };
     const box = Object.assign(Object.create(Attachment.prototype), {
       device: new UnsentDevice(who, async () => shelf), recorder, clip: null, aside: [], going: null, gathered: null, offering: null,
-      recording: null, picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
+      recording: null, leaving: new Set(), picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
       field: { parentElement: { classList } }, waits: (why: Wait | null) => page.waits.push(why),
       naming: async () => null,
     });
@@ -786,6 +786,43 @@ describe("the recordings the box, the device and the server hold", () => {
     page.box.clear(true);
     await settle();
     expect([server.rows.size, shelf.kept.size, page.box.has()]).toEqual([0, 0, false]);
+  });
+
+  // R-1057
+  it("deletes on the server what the person removed with no connection, once there is one, though the page reloaded", async () => {
+    const page = opened();
+    await kinds["a picked file"](page);
+    server.fault = silent;
+    page.box.clear(true);
+    await settle();
+    expect([server.rows.size, page.box.has(), shelf.pieces()]).toEqual([1, false, 0]);
+    server.fault = () => null;
+    const next = opened();
+    expect(await next.box.offer()).toBe(false);
+    await settle();
+    expect([server.rows.size, shelf.kept.size]).toEqual([0, 0]);
+  });
+
+  // R-1022
+  it("shows the speakers chosen but not saved again after a reload on the same phone, asking for no new suggestions", async () => {
+    server.transcribed = true;
+    vi.spyOn(store, "current").mockReturnValue({ record: { people: [] } } as never);
+    const first = opened();
+    first.box.naming = async (...asked: unknown[]) => {
+      const [, , draft, changed] = asked as [unknown, unknown, ReturnType<typeof drafted>, (one: unknown) => void];
+      draft.chosen.set("A", { who: Who.Clinician, name: "Dr. Hale" });
+      changed(draft);
+      return null;
+    };
+    await kinds["a recording made in the app"](first);
+    const next = opened();
+    const naming = vi.fn(async () => null);
+    next.box.naming = naming;
+    await next.box.offer();
+    await settle();
+    const [, , draft] = naming.mock.calls[0] as unknown as [unknown, unknown, ReturnType<typeof drafted>];
+    expect(draft.chosen.get("A")).toEqual({ who: Who.Clinician, name: "Dr. Hale" });
+    expect(server.asked.filter((one) => one.endsWith("/voices"))).toHaveLength(1);
   });
 
   // R-1022, R-1055

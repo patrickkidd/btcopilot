@@ -217,6 +217,21 @@ export async function sendOn(unsent: Unsent, wait: (ms: number) => Promise<void>
   }
 }
 
+/** Deletes on the server what the person discarded or removed, asking again
+ * until it answers. Refused, it is asked again when the page next opens. */
+export async function letGo(unsent: Unsent, wait: (ms: number) => Promise<void> = pause): Promise<void> {
+  const patience = new Patience();
+  while (true)
+    try {
+      return await unsent.remove();
+    } catch (error) {
+      if (!(error instanceof api.Failed)) throw error;
+      console.warn(error.message);
+      if (final(error)) return;
+      await wait(patience.failed(error, Date.now()) ?? LONGEST_MS);
+    }
+}
+
 /** What taking a recording to its transcript asks of the page. */
 export interface Means {
   /** False once the clip has nothing more to do, or is being tried again. */
@@ -513,6 +528,8 @@ export class Attachment {
   private recorder: Recorder;
   /** The recording in the message on its way to the server. */
   private going: Clip | null = null;
+  /** Discarded or removed, and still to be deleted on the server. */
+  private leaving = new Set<Unsent>();
   /** What an earlier page left on the device is read once. */
   private gathered: Promise<void> | null = null;
   private offering: Promise<boolean> | null = null;
@@ -688,6 +705,10 @@ export class Attachment {
         continue;
       }
       const clip = clipOf(new Unsent(kept, sound));
+      if (kept.about.removed) {
+        this.discard(clip.unsent);
+        continue;
+      }
       this.aside.push(clip);
       void (stopped ? this.transcribe(clip) : sendOn(clip.unsent));
     }
@@ -712,9 +733,15 @@ export class Attachment {
   }
 
   private made(unsent: Unsent, keep: boolean): void {
-    if (!keep) return void unsent.remove();
+    if (!keep) return this.discard(unsent);
     unsent.stop();
     this.seat(clipOf(unsent));
+  }
+
+  private discard(unsent: Unsent): void {
+    unsent.drop();
+    this.leaving.add(unsent);
+    void letGo(unsent).then(() => this.leaving.delete(unsent));
   }
 
   /** The box as it stands: the row in the paperclip's place, and the call to
@@ -798,20 +825,21 @@ export class Attachment {
    * is kept, and is back in the box when its own diagram opens. */
   clear(removed = false): void {
     const clip = this.clip;
-    if (clip && removed) void clip.unsent.remove();
+    if (clip && removed) this.discard(clip.unsent);
     else if (clip) this.aside.push(clip);
     this.empty();
     if (removed) void this.offer();
   }
 
   /** Signing out keeps every recording not sent: one being made is stopped,
-   * and all of its sound goes to the server while the session still holds.
-   * When it cannot, there is no signing out. */
+   * and all of its sound goes to the server while the session still holds, as
+   * does what the person removed from it. When that cannot be done, there is no signing out. */
   async signingOut(): Promise<void> {
     if (this.recorder.finish()) await Promise.all([this.recording, this.offering]);
     await (this.gathered ??= this.gather());
     try {
       for (const clip of [this.clip, ...this.aside]) await clip?.unsent.finish();
+      for (const unsent of this.leaving) await unsent.remove();
     } catch (error) {
       toast(api.whatFailed(error, (words) => words), true);
       throw error;

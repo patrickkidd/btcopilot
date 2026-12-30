@@ -26,6 +26,8 @@ export interface About {
   row?: number;
   /** Stopped, kept from its offer, or picked: it belongs in the message box. */
   stopped?: boolean;
+  /** Discarded or removed by the person, and not yet deleted on the server. */
+  removed?: boolean;
   /** Its message was sent, and no answer to it has come yet. */
   going?: boolean;
   /** Who each speaker seems to be, once answered: that call is paid for. */
