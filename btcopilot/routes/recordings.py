@@ -70,8 +70,8 @@ def recording_voices():
     unnamed = speakers.unnamed(diagram.get_diagram_data())
     try:
         return jsonify(
-            voices=speakers.suggested(utterances, diagram, auth.current_user()),
-            unnamed_person_ids=unnamed,
+            speakers.suggested(utterances, diagram, auth.current_user())
+            | {"unnamed_person_ids": unnamed}
         )
     except (Billed, anthropic.AnthropicError, *UNANSWERED) as failed:
         _log.exception("The speakers of a recording go without a suggestion")
@@ -89,4 +89,5 @@ def recording_voices():
                 speakers.first(utterances), {}, diagram.get_diagram_data().people
             ),
             unnamed_person_ids=unnamed,
+            names_heard=[],
         )

@@ -8,7 +8,7 @@ puts a pick first (R-1008, R-1009, R-1035)."""
 import enum
 import itertools
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from btcopilot import coverage, prompts, profile
 from btcopilot.llmutil import GEMINI_RESPONSE_MODEL
@@ -43,6 +43,7 @@ class Guess:
 @dataclass
 class Guesses:
     speakers: list[Guess]
+    names_heard: list[str] = field(default_factory=list)
 
 
 SCHEMA = {
@@ -69,9 +70,10 @@ SCHEMA = {
                     "name",
                 ],
             },
-        }
+        },
+        "names_heard": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["speakers"],
+    "required": ["speakers", "names_heard"],
 }
 
 
@@ -134,9 +136,15 @@ def kept(guess: Guess, utterances: list[dict], people: dict[int, dict]) -> dict 
     if guess.who is Who.Person and guess.person_id not in people:
         return None
     quoted = guess.because.strip()
-    if not quoted or not any(
-        u["speaker"] == guess.said_by and quoted in u["text"] for u in utterances
-    ):
+    said_by = next(
+        (
+            u["speaker"]
+            for u in sorted(utterances, key=lambda u: u["speaker"] != guess.said_by)
+            if quoted and quoted in u["text"]
+        ),
+        None,
+    )
+    if said_by is None:
         return None
     name = (guess.name or "").strip() or None
     if guess.who is Who.Person and full_name(people[guess.person_id]).strip():
@@ -148,7 +156,7 @@ def kept(guess: Guess, utterances: list[dict], people: dict[int, dict]) -> dict 
         "person_id": guess.person_id if guess.who is Who.Person else None,
         "name": name,
         "because": quoted,
-        "said_by": guess.said_by,
+        "said_by": said_by,
         "stand_in": False,
     }
 
@@ -178,12 +186,21 @@ def stood_in(
     ]
 
 
-def suggested(utterances: list[dict], diagram: Diagram, user) -> list[dict]:
-    """[{label, said, suggestion}] for every voice. One structured call on the
-    Gemini Flash model, charged to the person as a file's read is."""
+def heard(names: list[str], utterances: list[dict]) -> list[str]:
+    """The names the model heard that the transcript says, once each."""
+    said = " ".join(u["text"] for u in utterances).casefold()
+    return list(
+        dict.fromkeys(n.strip() for n in names if n.strip() and n.strip().casefold() in said)
+    )
+
+
+def suggested(utterances: list[dict], diagram: Diagram, user) -> dict:
+    """{voices: [{label, said, suggestion}] for every voice, names_heard}. One
+    structured call on the Gemini Flash model, charged to the person as a
+    file's read is."""
     voices = first(utterances)
     if not voices:
-        return []
+        return {"voices": [], "names_heard": []}
     meter = Metered(user.id, diagram.id, uuid.uuid4().hex, Purpose.Transcribe)
     try:
         answer = meter.structured(
@@ -201,7 +218,10 @@ def suggested(utterances: list[dict], diagram: Diagram, user) -> list[dict]:
     for guess in answer.speakers:
         if guess.speaker not in guesses:
             guesses[guess.speaker] = kept(guess, utterances, found)
-    return stood_in(voices, guesses, people)
+    return {
+        "voices": stood_in(voices, guesses, people),
+        "names_heard": heard(answer.names_heard, utterances),
+    }
 
 
 def unnamed(data: DiagramData) -> list[int]:

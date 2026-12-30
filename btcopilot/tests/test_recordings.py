@@ -679,6 +679,7 @@ def guessed(monkeypatch):
 
     class Answered:
         guesses: list[Guess] = []
+        names: list[str] = []
         prompts: list[str] = []
         models: list[str] = []
 
@@ -686,7 +687,7 @@ def guessed(monkeypatch):
         Answered.prompts.append(prompt)
         Answered.models.append(model)
         return Parsed(
-            Guesses(speakers=Answered.guesses),
+            Guesses(speakers=Answered.guesses, names_heard=Answered.names),
             Spent(input=900, output=80),
             Served("claude-opus-5-5"),
         )
@@ -814,6 +815,31 @@ def test_a_named_person_takes_no_name_and_a_clinician_keeps_the_one_heard(
     ]
 
 
+def test_the_names_heard_are_those_said_in_the_transcript(web, token, family, guessed):
+    # R-1035
+    guessed.names = ["Hugh", " ada ", "Rory Hale"]
+    answered = web.post(
+        "/app/recordings/voices",
+        json={"utterances": UTTERANCES},
+        headers={"X-CSRFToken": token},
+    ).get_json()
+    assert answered["names_heard"] == ["Hugh", "ada"]
+
+
+def test_a_guess_rests_on_words_another_speaker_said(web, token, family, guessed):
+    # R-1035
+    guessed.guesses = [
+        Guess("A", Who.Person, 2, "Hugh and I keep fighting", "A"),
+        Guess("B", Who.NewPerson, None, "Tell me more", "B", "Rory"),
+        Guess("C", Who.NewPerson, None, "a line no one said", "A", "Uma"),
+    ]
+    assert [v["suggestion"] for v in voices(web, token)] == [
+        resting("person", 2, None, "Hugh and I keep fighting", "B"),
+        resting("new_person", None, "Rory", "Tell me more", "A"),
+        stand_in(1),
+    ]
+
+
 def test_the_answer_names_the_people_who_have_no_name(web, token, test_user, guessed):
     # R-1035
     diagram = test_user.free_diagram
@@ -862,6 +888,7 @@ def test_the_speakers_come_under_stand_in_names_when_the_model_fails(
         {"label": "B", "said": "Hugh and I keep fighting about his mother.", "suggestion": stand_in(2)},
         {"label": "C", "said": "That's not how I remember it, Ada.", "suggestion": stand_in(3)},
     ]
+    assert answered.get_json()["names_heard"] == []
     row = Observation.query.one()
     assert (row.kind, row.diagram_id) == (ObservationKind.TurnFailed, family.id)
     assert row.detail["reason"] == f"speaker suggestion: {type(failure).__name__}"

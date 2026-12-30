@@ -20,8 +20,8 @@ offline so no key is read: `LIVE_REPLAY=only
 SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt uv run pytest
 btcopilot/tests/live/test_speakers.py --e2e`.
 
-The cases on Gemini itself are paid: 9 cases, 3 tries each, 27 calls of about
-900 tokens in and 150 out, about 3.5 cents at Gemini Flash's price. Patrick's
+The cases on Gemini itself are paid: 11 cases, 3 tries each, 33 calls of about
+900 tokens in and 150 out, about 4 cents at Gemini Flash's price. Patrick's
 yes comes first. The command, which runs them through the app's own Gemini
 call with the key the app reads: `LIVE_REPLAY=only LIVE_SPEAKER_GEMINI=1
 SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt uv run pytest
@@ -634,6 +634,43 @@ CASES = [
 ]
 
 
+CASES += [
+    {
+        "case": 9,
+        "what": "An interviewer introduces a couple by name at the start; nothing ties either name to a voice",
+        "people": [{"id": 1, "name": "Leah", "last_name": "Pike", "primary": True}],
+        "pair_bonds": [],
+        "sender": None,
+        "utterances": [
+            {"speaker": "A", "text": "Welcome. I'm Dr. Ruth Mills, and tonight we have Mr. Owen Pike and Mrs. Clara Pike with us."},
+            {"speaker": "B", "text": "Thanks for having us."},
+            {"speaker": "C", "text": "We've been looking forward to it."},
+            {"speaker": "A", "text": "Who would like to begin?"},
+            {"speaker": "B", "text": "I can start. Things have been tense at home since the move."},
+            {"speaker": "C", "text": "It's been hard on both of us."},
+        ],
+        "expected": {"A": {"who": "clinician", "name": "Dr. Ruth Mills"}},
+        "either": {"labels": ["B", "C"], "names": ["Owen Pike", "Clara Pike"]},
+    },
+    {
+        "case": 10,
+        "what": "A trap: a brother talked about by name, never present",
+        "people": [{"id": 1, "name": "Nell", "last_name": "Ford", "primary": True}],
+        "pair_bonds": [],
+        "sender": None,
+        "utterances": [
+            {"speaker": "A", "text": "Where would you like to start today?"},
+            {"speaker": "B", "text": "My brother Leo moved away last spring."},
+            {"speaker": "A", "text": "When did Leo last call?"},
+            {"speaker": "B", "text": "Not since the funeral."},
+            {"speaker": "A", "text": "What was that like for you?"},
+            {"speaker": "B", "text": "Lonely, mostly."},
+        ],
+        "expected": {"A": {"who": "clinician", "name": None}, "B": {"who": "nobody"}},
+    },
+]
+
+
 class Case:
     """The invented diagram, as much of one as the prompt reads."""
 
@@ -698,8 +735,11 @@ def gemini(text: str) -> Guesses:
     ).value
 
 
+TITLES = {"mr.", "mrs.", "ms.", "mr", "mrs", "ms"}
+
+
 def norm(name: str | None) -> str:
-    return " ".join((name or "").lower().split())
+    return " ".join(w for w in (name or "").lower().split() if w not in TITLES)
 
 
 @pytest.mark.parametrize("case", CASES, ids=[f"case-{c['case']}" for c in CASES])
@@ -723,3 +763,8 @@ def test_who_each_speaker_is_rests_on_what_was_said(case):
         assert (one["who"], one["person_id"]) == (want["who"], want.get("person_id")), (label, one)
         if "name" in want:
             assert norm(one["name"]) == norm(want["name"]), (label, one)
+    either = case.get("either")
+    if either:
+        named = [got[label] for label in either["labels"]]
+        assert all(one["who"] in ("person", "new_person") and not one["stand_in"] for one in named), named
+        assert sorted(norm(one["name"]) for one in named) == sorted(norm(n) for n in either["names"]), named
