@@ -520,7 +520,6 @@ describe("a recording on its way to its transcript", () => {
     expect(named.stage).toBe(Stage.Failed);
   });
 
-  // R-1022
   // R-1022, R-1025
   it("takes a refusal in the 400s as final at once, with the server's words, and tries again only after 408, 429 or an error", async () => {
     const off = () => new api.Failed(400, "POST /transcriptions", "Transcription is not configured on this server");
@@ -541,6 +540,7 @@ describe("a recording on its way to its transcript", () => {
     }
   });
 
+  // R-1022
   it("offers Try again only while there is a transcript to ask for or sound to upload", async () => {
     const named = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
     expect(await transcript(named, new Stand(named, [broke]))).toBeNull();

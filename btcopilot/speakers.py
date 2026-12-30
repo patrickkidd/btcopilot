@@ -189,9 +189,8 @@ def stood_in(
 def heard(names: list[str], utterances: list[dict]) -> list[str]:
     """The names the model heard that the transcript says, once each."""
     said = " ".join(u["text"] for u in utterances).casefold()
-    return list(
-        dict.fromkeys(n.strip() for n in names if n.strip() and n.strip().casefold() in said)
-    )
+    stripped = (n.strip() for n in names)
+    return list(dict.fromkeys(n for n in stripped if n and n.casefold() in said))
 
 
 def suggested(utterances: list[dict], diagram: Diagram, user) -> dict:
