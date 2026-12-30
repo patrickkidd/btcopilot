@@ -99,6 +99,13 @@ The paid suite, as it would run:
 
     uv run pytest btcopilot/tests/live -m "not waiting" --collect-only -q
 
+## The scribe on its own model
+
+The scribe's cases (`test_scribe_dates.py`, `test_scribe_siblings.py`, `test_scribe_writes.py`) run on
+the coach's Claude by default. `LIVE_SCRIBE=production` runs them on the scribe's own Gemini with
+`GOOGLE_GEMINI_API_KEY` on Google's developer endpoint: no Claude call and no Anthropic key, Gemini's
+answers never saved or replayed, each call charged against `LIVE_CAP` at the app's price for Gemini.
+
 ## Cluster F1
 
 `clusters/` scores the app's grouping call against expected clusters [Oracle: R-0856]. Each case

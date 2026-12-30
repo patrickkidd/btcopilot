@@ -65,22 +65,10 @@ test.describe(() => {
     await gates("the ballot with a person on it");
     await shot("3-ballot-person");
 
-    await page.locator("#bl-change").click();
-    await page.waitForTimeout(900);
     check(
-      await visible(".bl-sheet .editor"),
-      "change opens the person's own editor as a sheet",
+      (await page.locator("#bl-change").count()) === 0,
+      "the bar over a person or a couple holds no change… (R-1004)",
     );
-    // the vote stays, but the form's parents and bond pickers write to the
-    // diagram itself, so they are shut (R-0887)
-    check(
-      (await page.locator(".bl-sheet .parents:not([disabled]), .bl-sheet .bondrow:not([disabled])").count()) === 0,
-      "the person editor over the ballot offers no parents or bond pickers to use",
-    );
-    await gates("the person editor over the ballot");
-    await shot("4-ballot-editor");
-    await page.locator(".bl-sheet .acts .del").click();
-    await page.waitForTimeout(800);
 
     // ── 3. the meeting with the same person ───────────────────────────────
     await page.goto(adminInvite, { waitUntil: "networkidle" });

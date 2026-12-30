@@ -254,6 +254,7 @@ READS = {
     "imports dry-run", "notice list",
     "token-cap show", "coach-model show", "coach-model shadows show",
     "review agenda", "review cuts", "review codings", "review nudge show",
+    "review statuses plan",
     "db current", "skill", "run",
 }
 

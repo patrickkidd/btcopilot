@@ -24,9 +24,15 @@ The calibration against the API (README.md) sets LIVE_CAP, dollars for the
 whole run: no call is made that could pass it, and each paid call is a ledger
 line as it is paid. LIVE_STORE keeps its answers apart from the subscription's,
 and LIVE_SAMPLES=1 runs a k of n case once.
+
+LIVE_SCRIBE=production runs the scribe's cases on the scribe's own Gemini model
+on GOOGLE_GEMINI_API_KEY: no Claude call is made, no Anthropic key is asked for,
+Gemini's answers are never saved or replayed, and every call is charged at the
+app's own price for the model that answered.
 """
 
 import datetime
+import enum
 import os
 from decimal import Decimal
 import subprocess
@@ -36,8 +42,9 @@ import pytest
 from sqlalchemy import event
 
 from btcopilot.coachmodel import CoachModel
-from btcopilot import diagramjson, provider, turnlog
+from btcopilot import diagramjson, llmutil, provider, turnlog
 from btcopilot.extensions import db
+from btcopilot.geminimodel import GeminiModel
 from btcopilot.models import Diagram, ModelCall
 from btcopilot.pricing import cost
 from btcopilot.promptdir import key_present
@@ -47,6 +54,7 @@ from btcopilot.tests.conftest import MACHINE, csrf_token, replied, wrote
 from btcopilot.tests.live.criterion import WAITING
 from btcopilot.tests.live.replay import STORE, Miss, Mode, Replay
 from btcopilot.quality import Source
+from btcopilot.review import adapter, scribe
 from btcopilot.tests.live.run import RUN_CAP, Outcome, Run
 
 HERE = Path(__file__).parent
@@ -57,23 +65,40 @@ REPLAY = pytest.StashKey[Replay]()
 TODAY = datetime.date(2026, 9, 25)
 
 
+class Scribe(enum.StrEnum):
+    """The model the scribe's cases run on: the coach's Claude, through the
+    subscription by default, or the scribe's own production model."""
+
+    Claude = "claude"
+    Production = "production"
+
+
 def mode() -> Mode:
     return Mode(os.environ.get("LIVE_REPLAY", Mode.Replay))
 
 
-def capped(real, run: Run):
-    """`real` is `CoachModel.turn`, refused once the next call could pass the
-    cap. A calibration charges each call as it returns, before the next."""
+def scribing() -> Scribe:
+    return Scribe(os.environ.get("LIVE_SCRIBE", Scribe.Claude))
+
+
+def capped(real, run: Run, charged: bool):
+    """`real` is a model's `turn`, refused once the next call could pass the
+    cap. A calibration charges each call as it returns, before the next, unless
+    the app's written-down call is `charged` for it."""
 
     def turn(model, *args, **kwargs):
         if not run.affords():
             raise Miss(f"live run stopped: {run.reason}")
         answered = yield from real(model, *args, **kwargs)
-        if run.calls:
+        if charged:
             run.charge(answered.spent, cost(answered.served.model, answered.spent))
         return answered
 
     return turn
+
+
+def no_claude(model, *args, **kwargs):
+    raise Miss("the scribe's production run makes no Claude call")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -102,11 +127,15 @@ def run(request):
         check=True,
     ).stdout.strip()
     cap = os.environ.get("LIVE_CAP")
+    production = scribing() is Scribe.Production
     with pytest.MonkeyPatch.context() as patched:
         if MACHINE is Provider.Bedrock:
             patched.setenv(provider.SETTING, Provider.Bedrock.value)
+        if production:
+            llmutil.gemini_key()
+            patched.setenv(llmutil.GEMINI_ENDPOINT, llmutil.GeminiEndpoint.Developer.value)
         opened = request.config.stash[RUN] = Run(
-            CoachModel().model,
+            scribe.MODEL if production else CoachModel().model,
             git,
             cap=Decimal(cap) if cap else RUN_CAP,
             calls=bool(cap),
@@ -119,17 +148,26 @@ def run(request):
             ),
         )
         replay.prune()
-        if not replay.mode.offline:
+        if production:
+            opened.open(None, balance=False)
+        elif not replay.mode.offline:
             opened.open(credentials())
         charged = opened.recorded
-        if not opened.calls:
+        listening = production or not opened.calls
+        if listening:
             event.listen(ModelCall, "after_insert", charged)
-        patched.setattr(
-            CoachModel, "turn", replay.wrap(capped(CoachModel.turn, opened))
-        )
+        if production:
+            patched.setattr(CoachModel, "turn", no_claude)
+            patched.setattr(GeminiModel, "turn", capped(GeminiModel.turn, opened, False))
+        else:
+            patched.setattr(
+                CoachModel,
+                "turn",
+                replay.wrap(capped(CoachModel.turn, opened, opened.calls)),
+            )
         patched.setattr("btcopilot.clock.today", lambda zone=None: TODAY)
         yield opened
-    if not opened.calls:
+    if listening:
         event.remove(ModelCall, "after_insert", charged)
 
 
@@ -206,6 +244,7 @@ def testing_key(request, monkeypatch):
     if (
         request.config.getoption("--e2e")
         and not mode().offline
+        and scribing() is Scribe.Claude
         and MACHINE is Provider.Anthropic
     ):
         monkeypatch.setenv("ANTHROPIC_API_KEY", require_testing_key())
@@ -226,6 +265,14 @@ def titles(monkeypatch):
         "btcopilot.metered.response_text_sync",
         lambda *a, **k: wrote("A session title"),
     )
+
+
+@pytest.fixture
+def claude_scribe(monkeypatch):
+    """The scribe on the coach's Claude model, through the subscription for
+    nothing, unless LIVE_SCRIBE=production leaves it on its own model."""
+    if scribing() is Scribe.Claude:
+        monkeypatch.setattr(adapter, "scribe_model", lambda name: CoachModel())
 
 
 @pytest.fixture

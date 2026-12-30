@@ -33,12 +33,45 @@ Each needs a test that fails before its fix, citing its ruling once the queued i
 | R-0613 (queued) | Someone who joins a notice's audience after it was sent gets it in the app only, never by push or email, so a pricing notice sent by email misses them. | |
 | R-0628 | The persona generator, the simulated client and the realism scorer call Gemini without writing a row in the model-calls table. | a decision: which purpose those rows carry (a new one needs a migration of the purpose enum) and whose user id, since the column is required and these calls have no user |
 
+## Found 2026-11-18 in production's stored conversations
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0182, R-0978 | 11 person messages are stored twice, word for word, the copy being that person's next message in the same session (21 September to 12 October; 7 of them in the conversation the coding group votes on). The causes are closed: a failed turn's words were kept and its try again stored them again, a phone keyboard put sent words back in the box (fixed 2026-10-27), and a try again after a lost answer sent the words again (fixed 2026-11-20, the send's `turn_id`). No message is edited; the stored copies stay and, by ruling, every review screen shows them as stored, twice. | nothing; kept as a record of why the repeats are there |
+
 ## Observed 2026-10-15 on a fresh production dump by the migration gate (no migration had run)
 
 Cause unknown, predates FD-381, no fix attempted.
 
 | Ruling | What is wrong today | What it needs |
 |---|---|---|
-| R-0487 | 104 coach change rows are claimed by no statement. | the cause found |
-| R-0487 | 4 failed turns matched where 5 were expected. | the cause found |
-| R-0487 | 1629 of 1665 live write calls had their item in the turn's change rows. | the cause found |
+| R-0487 | 104 coach change rows are claimed by no statement (249 on the 2026-11-16 dump). | the cause found |
+| R-0487 | 4 failed turns matched where 5 were expected (statement 706, 6 October: 3 tool lines for 2 items touched, one unfinished mark; same on the 2026-11-16 dump). | the cause found |
+| R-0487 | 1629 of 1665 live write calls had their item in the turn's change rows (2856 of 2953 on the 2026-11-16 dump). | the cause found |
+| R-0487 | 127 turn events from 44 turns (20 to 28 October) are carried by no statement and no coder's note (2026-11-16 dump). | the cause found |
+| — | Deleting a session whose lines a cut starts or ends on fails with a server error (the cut's foreign key), seen by the migration gate on the 2026-11-16 dump. | a decision: whether that session can be deleted, and what happens to the cut |
+
+## Found 2026-12-01 on production
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0979 | In the date catch-up, when the model's reread asks to clear an event's date and sets its certainty in the same write, the event tool refuses the write with its stand-in message and the event keeps its stand-in date, counted "failed when planned". Seen on 1 of 58 events on 2026-12-01; a second plan completed it. | a fix in the catch-up or the event tool |
+| — | `flask admin run -- review votes delete <cut>` with no `--yes` prints only the gate's preview and the help, never the command's own listing of what it would delete; with `--yes` it deletes in the same run. The count to check before deleting has to come from a read-only query. | the preview to list the votes, or the gate to run the command's own dry run |
+| R-0961 | One failed ballot build is written to the observations table as three rows: the failure itself, plus "the pairing job stopped before it finished: its worker is gone" from page reads that landed while the job was failing. Seen on 2026-12-01: two such extra rows for one failure. | page reads to leave a ballot that is failing to the job, so one failure is one row |
+| R-0967 | When two coders' opinions on an item have the same fields they are drawn as one box, and that box shows only the first entry's own words; the other entry's own words are not shown anywhere on the ballot. Found by the browser check on the sandbox copy of production. Not ruled, not fixed. | a decision from Patrick |
+| — | Four disputed items on the first cut's ballot show a single option and no "left out", so a voter has nothing to choose. The rule that marks an item disputed compares more stored fields than the opinion box compares and shows (28 disputed items hold versions drawn as one box although their stored fields differ). | Fixed on the branch FD-393, not yet on production: one rule now decides it [Oracle: R-0995]; a catch-up recomputes the status of ballots already built. |
+| — | The site stops answering for about two and a half minutes whenever the server replaces its one worker process (after about 1,000 requests) while anyone has the app open. At the replacement the worker stops accepting requests and waits 30 seconds for requests in flight; an open app page holds an endless event stream (`GET /app/diagrams/<id>/events`) that never finishes; the master kills the worker 120 seconds later and starts a new one. The replacement flags date from the repo's first commit, before the event streams existed. Fixed on production as of the seventh FD-393 release (2026-12-03, run 47065340305, image fd-393-g0f31ae9) by removing the replacement (R-1002). | none |
+| R-1019 | A voter may say why they voted as they did, and the meeting screen does not show those reasons. | Fixed on the branch FD-393, not yet on production. |
+| R-0252 | On 7 options of the first cut's vote the meeting screen named one voter under two options: a coder who wrote two entries for one item had each drawn as an option of its own, while the ballot draws them as one, and a vote holds only the coding. | Fixed on the branch FD-393, not yet on production: a coder's entries for an item are one option at the meeting too. |
+| R-1020 | The meeting listed one ballot option as two or more when the coders behind it had worded it differently, spelled a person's name differently, or dated it more or less precisely: 41 of the first cut's 111 items could split. | Fixed on the branch FD-393, not yet on production: the meeting lists the ballot's own options. |
+| R-1019 | At the meeting, on a phone, a 40-character coder name ran outside its option, on the names and on the reason row, and a 40-character person name with no space ran outside the option's label and the card's title. | Fixed on the branch FD-393, not yet on production: long names wrap inside their box. |
+| — | At the meeting, on a phone, the one-line row of a decided or agreed item still runs past the screen when a person's name is about 40 characters with no space. | not fixed: every style that wraps it also moves rows with ordinary names |
+| R-0342 | At the meeting the admin read as "you" where their vote counts and as initials where they wrote an entry and have no counted vote: the votes and the entries were named by two different rules. | Fixed on the branch FD-393, not yet on production: initials everywhere. |
+| R-0986 | At the meeting, keeping one coder's three pair-bonds (item 40 of the first cut) is refused with "Those two already had a pair-bond." The coder wrote three different partners; the ballot holds those three people in one item, and the ground truth diagram gives every link to that item the one number of its first entry, so the three bonds become the same couple. | a decision from Patrick: whether people paired in one item stay one person in the ground truth diagram |
+
+## Found 2026-12-29 by the review of pull request 168
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0267, R-0961 | On a coder's second cut of the same case the vote can never open, and entries from the earlier cut land on the ballot: the second coding reuses the coder's diagram, so the ballot lists everything in it, and the text for an earlier entry looks for its line among this cut's lines. No second cut of a case exists yet. | a design, after the first cut is ratified: how entries carried over from an earlier cut relate to the ground truth diagram |
+| R-0995 | Two coders whose relationship shifts differ only in the third person of the triangle are counted as agreeing: that person is neither compared nor drawn on the ballot. Not changed while the first cut's vote is open, because it would change what voters see. | a ballot design change for a later cut |

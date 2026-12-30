@@ -216,7 +216,7 @@ def test_a_calibration_stops_before_the_call_that_could_pass_its_cap(tmp_path):
         yield from ()
         return SimpleNamespace(spent=spent, served=SimpleNamespace(model=MODEL))
 
-    turn = capped(real, run)
+    turn = capped(real, run, run.calls)
     assert answered(turn(None)).spent == spent
     with pytest.raises(Miss, match="next call could pass the cap"):
         answered(turn(None))

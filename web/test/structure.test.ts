@@ -42,6 +42,9 @@ const item = (
     people: record.people.map((one) => ({ id: one.id, name: one.name })),
     opinions: opinions.map((one, index) => ({
       coding_id: index + 1,
+      item_id: one.id as number,
+      box: "AB"[index],
+      same: String(index),
       item: one,
     })),
   }) as unknown as BallotItem;
@@ -70,7 +73,19 @@ describe("two versions of a person", () => {
     expect(telling(disputed.opinions, ItemKind.Person)).toEqual(["parents"]);
     const sides = group(disputed, records).map((one) => one.label);
     expect(sides).toEqual([
-      "born to Marcus & Delphine",
+      "born to Delphine & Marcus",
+      "no parents recorded",
+    ]);
+  });
+
+  // R-1020, R-0968
+  it("never differ by the name each coder gave the person", () => {
+    const named = item(1, ItemKind.Person, [
+      { id: 3, name: "Corinne", gender: "female", parents: 10 },
+      { id: 3, name: "Marcus's girl", gender: "female", parents: null },
+    ]);
+    expect(group(named, records).map((one) => one.label)).toEqual([
+      "born to Delphine & Marcus",
       "no parents recorded",
     ]);
   });
@@ -97,14 +112,14 @@ describe("two versions of a person", () => {
 
 describe("a bond", () => {
   // R-0318
-  it("is named by both people", () => {
-    expect(
-      structureName(
-        ItemKind.PairBond,
-        { person_a: 1, person_b: 2 },
-        record.people.map((one) => ({ id: one.id, name: one.name })),
-      ),
-    ).toBe("Marcus & Delphine");
+  it("is named by both people, the same whichever the copy names first", () => {
+    const people = record.people.map((one) => ({ id: one.id, name: one.name }));
+    expect(structureName(ItemKind.PairBond, { person_a: 1, person_b: 2 }, people)).toBe(
+      "Delphine & Marcus",
+    );
+    expect(structureName(ItemKind.PairBond, { person_a: 2, person_b: 1 }, people)).toBe(
+      "Delphine & Marcus",
+    );
   });
 
   // R-0318

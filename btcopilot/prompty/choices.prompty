@@ -1,0 +1,18 @@
+---
+name: choices
+description: Write a short text for each item of a coding group's ballot, naming each of its options by letter.
+inputs:
+  lines:
+    type: string
+  items:
+    type: string
+---
+Each item of the ballot below cites one line of a conversation and offers options, each in a box marked with a letter. For each item write two short sentences: the first says what its options have in common, the one thing in the story they are all about, stated plainly from the reason given for putting them together, using only what every option shares; never summarise, quote or mention the cited line, and never say the options are the same thing or that anything is uncertain. The second names every option by its letter, written in braces as {A}, {B}, in the order given, with what sets it apart. Use exactly the letters the item gives, each once, and no other: an option shown as "left out" is named left out by its own letter, and an item with no such option has no left-out letter. Do not say which option is right.
+
+Answer with one entry per item: its id as item_id, and the two sentences as text.
+
+The lines:
+{{ lines }}
+
+The items, each with the line it cites and its options:
+{{ items }}

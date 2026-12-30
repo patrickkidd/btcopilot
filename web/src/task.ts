@@ -15,6 +15,15 @@ export interface TaskHandlers {
   onResult(cutId: number): void;
 }
 
+/** The task card's one button; Next meeting draws the same one for an open
+ * vote (R-0999). */
+export function taskButton(kind: TaskKind, cut: number, ready: boolean): string {
+  return (
+    `<button class="addbtn" type="button" data-cut="${cut}"${ready ? "" : " disabled"}>` +
+    `${kind === TaskKind.Vote ? "vote" : "start"}</button>`
+  );
+}
+
 /** The meeting a task is for, which is what the title row says. */
 export function beforeMeeting(task: Task | null): string {
   if (!task?.meeting_date) return "Your task";
@@ -157,8 +166,8 @@ export class OneTask {
       `<div class="r1">${esc(task.title)}</div>` +
       `<div class="r2">${esc(task.detail)}</div>` +
       (this.help && task.kind === TaskKind.Code ? HELP : "") +
-      `<button class="addbtn" type="button"${task.ready ? "" : " disabled"}>` +
-      `${task.kind === TaskKind.Vote ? "vote" : "start"}</button></div>`
+      taskButton(task.kind, task.cut_id, task.ready) +
+      `</div>`
     );
   }
 

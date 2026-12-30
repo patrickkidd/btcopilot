@@ -6,8 +6,10 @@ from btcopilot import diagramjson
 from btcopilot.admin import admin
 from btcopilot.extensions import db
 from btcopilot.models import Change, Diagram
-from btcopilot.review.models import Coding, Cut, Note
-from btcopilot.tests.review.conftest import coded
+from btcopilot.review.models import Coding, Cut, Item, Note, ReviewStatus, Vote, VoteChoice
+from btcopilot.schema import ItemKind
+from btcopilot.tests.review.conftest import coded, person, shift
+from btcopilot.tests.review.test_pairing import build
 
 
 def invoke(flask_app, *args):
@@ -196,3 +198,141 @@ def test_submitted_codings_are_not_touched(flask_app, test_user_2, case, cut):
     done = coded(test_user_2, cut, {}, done=True)
     assert given(flask_app, case, [BORN], "--apply") == []
     assert Change.query.filter_by(diagram_id=done.diagram_id).count() == 0
+
+
+def voted(cut, *users) -> list[Item]:
+    """An open vote with two items, each voted on by every user given."""
+    cut.vote_opened_at = datetime.datetime(2026, 10, 28)
+    items = [
+        Item(cut_id=cut.id, item_kind=ItemKind.Event, opinions=[], status=ReviewStatus.Disputed)
+        for _ in range(2)
+    ]
+    db.session.add_all(items)
+    db.session.flush()
+    db.session.add_all(
+        Vote(review_item_id=item.id, user_id=user.id, choice=VoteChoice.Drop)
+        for item in items
+        for user in users
+    )
+    db.session.commit()
+    return items
+
+
+def test_votes_delete_previews_then_deletes_the_votes_and_unopens_the_vote(
+    flask_app, test_user, test_user_2, cut
+):
+    # R-0963, R-0275
+    voted(cut, test_user, test_user_2)
+    preview = invoke(flask_app, "review", "votes", "delete", str(cut.id), "--json")
+    assert preview.exit_code == 0, preview.output
+    rows = json.loads(preview.output)
+    assert [(r["coder"], r["votes"], r["items"], r["done"]) for r in rows] == [
+        (test_user.username, 2, 2, False),
+        (test_user_2.username, 2, 2, False),
+    ]
+    assert Vote.query.count() == 4
+    assert db.session.get(Cut, cut.id).vote_opened_at is not None
+
+    done = invoke(flask_app, "run", "--", "review", "votes", "delete", str(cut.id), "--yes")
+    assert done.exit_code == 0, done.output
+    assert [r["done"] for r in json.loads(done.output)] == [True, True]
+    db.session.expire_all()
+    assert Vote.query.count() == 0
+    assert db.session.get(Cut, cut.id).vote_opened_at is None
+    assert Item.query.filter_by(cut_id=cut.id).count() == 2
+
+
+def test_votes_delete_refuses_a_ratified_cut(flask_app, test_user_2, cut):
+    # R-0963, R-0275
+    voted(cut, test_user_2)
+    cut.ratified_at = datetime.datetime(2026, 11, 1)
+    db.session.commit()
+    result = invoke(flask_app, "run", "--", "review", "votes", "delete", str(cut.id), "--yes")
+    assert result.exit_code != 0
+    assert f"cut {cut.id} was ratified" in result.output
+    assert Vote.query.count() == 2
+
+
+def stale(patrick, test_user, test_user_2, cut) -> Item:
+    """A built ballot with one item the old rule left disputed though its
+    versions read the same on screen, and a vote on it."""
+    worse = dict(shift(10, 1, "worried"), title="Worse")
+    bad = dict(shift(20, 5, "worried"), title="Not good")
+    coded(test_user, cut, {"people": [person(1, "Ann")], "events": [worse]})
+    coded(test_user_2, cut, {"people": [person(5, "Ann")], "events": [bad]})
+    build(patrick, cut)
+    item = Item.query.filter_by(cut_id=cut.id, item_kind=ItemKind.Event).one()
+    item.status = ReviewStatus.Disputed
+    db.session.add(
+        Vote(review_item_id=item.id, user_id=test_user.id, choice=VoteChoice.Drop)
+    )
+    db.session.commit()
+    return item
+
+
+def statuses(flask_app, *args):
+    return invoke(flask_app, "run", "--", "review", "statuses", *args, "--yes")
+
+
+def plan(flask_app, tmp_path):
+    return invoke(flask_app, "review", "statuses", "plan", "--plans", str(tmp_path), "--json")
+
+
+def first_json(output: str):
+    return json.JSONDecoder().raw_decode(output)[0]
+
+
+def test_statuses_plan_apply_and_undo_bring_a_built_ballot_to_the_one_rule(
+    flask_app, patrick, test_user, test_user_2, cut, tmp_path
+):
+    # R-0995
+    item = stale(patrick, test_user, test_user_2, cut)
+    vote_id = Vote.query.one().id
+
+    planned = plan(flask_app, tmp_path)
+    assert planned.exit_code == 0, planned.output
+    rows = first_json(planned.output)
+    assert [(r["item"], r["before"], r["after"]) for r in rows] == [
+        (item.id, "disputed", "agreed")
+    ]
+    path = rows[0]["plan"]
+    assert (
+        "1 item would change on 1 cut (1 agreed, 0 disputed); 1 vote would be "
+        f"removed; 0 left as they were in {path}"
+    ) in planned.output
+    assert db.session.get(Item, item.id).status is ReviewStatus.Disputed
+
+    applied = statuses(flask_app, "apply", path)
+    assert applied.exit_code == 0, applied.output
+    assert (
+        "1 item changed on 1 cut (1 agreed, 0 disputed); 1 vote removed; "
+        "0 left as they were"
+    ) in applied.output
+    db.session.expire_all()
+    assert db.session.get(Item, item.id).status is ReviewStatus.Agreed
+    assert Vote.query.count() == 0
+    assert statuses(flask_app, "apply", path).exit_code != 0
+
+    undone = statuses(flask_app, "undo", path)
+    assert undone.exit_code == 0, undone.output
+    db.session.expire_all()
+    assert db.session.get(Item, item.id).status is ReviewStatus.Disputed
+    assert [v.id for v in Vote.query.all()] == [vote_id]
+
+
+def test_statuses_apply_leaves_an_item_that_moved_since_the_plan(
+    flask_app, patrick, test_user, test_user_2, cut, tmp_path
+):
+    # R-0995
+    item = stale(patrick, test_user, test_user_2, cut)
+    planned = plan(flask_app, tmp_path)
+    path = first_json(planned.output)[0]["plan"]
+    db.session.get(Item, item.id).status = ReviewStatus.Agreed
+    db.session.commit()
+
+    applied = statuses(flask_app, "apply", path)
+    assert applied.exit_code == 0, applied.output
+    assert [r["left"] for r in first_json(applied.output)] == [
+        "its status or cut moved since the plan"
+    ]
+    assert Vote.query.count() == 1
