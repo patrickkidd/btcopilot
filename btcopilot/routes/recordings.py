@@ -9,6 +9,7 @@ import uuid
 
 import anthropic
 from flask import jsonify, request
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from btcopilot import auth, speakers, transcription, unsent
 from btcopilot.discussions import ensure_own_person
@@ -18,6 +19,8 @@ from btcopilot.models import ObservationKind, UnsentRecording
 from btcopilot.routes import asked_diagram, bp, require_write_access, writable_diagram
 
 _log = logging.getLogger(__name__)
+
+READ_BYTES = 64 * 1024
 
 
 @bp.route("/recordings", methods=["POST"])
@@ -62,18 +65,32 @@ def recording_part(row_id: int):
     return jsonify(unsent.payload(unsent.parted(row))), 201
 
 
+def sent_piece() -> bytes:
+    """The request's body, never more of it than the largest piece. The token
+    check has opened the stream by now, so Flask's own limit comes too late."""
+    if (request.content_length or 0) > unsent.PIECE_BYTES:
+        raise RequestEntityTooLarge(transcription.TOO_BIG)
+    data = bytearray()
+    while chunk := request.stream.read(READ_BYTES):
+        data += chunk
+        if len(data) > unsent.PIECE_BYTES:
+            raise RequestEntityTooLarge(transcription.TOO_BIG)
+    return bytes(data)
+
+
 @bp.route("/recordings/<int:row_id>/audio/<int:number>", methods=["PUT"])
 def recording_piece(row_id: int, number: int):
     """Piece `number` of the part `?part=` names, in order; a repeat changes
     nothing, and one past the next is a 409 with the row (R-1022)."""
+    # a slow upload holds no database connection and no row
+    db.session.commit()
+    data = sent_piece()
     row = unsent.mine(row_id, lock=True)
     require_write_access(row.diagram)
     if number < 1:
         raise ValueError("Pieces are numbered from 1")
     part = int(request.args.get("part", 1))
-    return jsonify(
-        unsent.payload(unsent.appended(row, part, number, request.get_data()))
-    )
+    return jsonify(unsent.payload(unsent.appended(row, part, number, data)))
 
 
 @bp.route("/recordings/<int:row_id>", methods=["PATCH"])

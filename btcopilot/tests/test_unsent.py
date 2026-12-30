@@ -434,6 +434,95 @@ def test_the_address_is_no_part_and_no_sound(
     assert ffmpeg == [[b"sound", b"-more"]] * 2
 
 
+def test_a_piece_is_read_before_its_row_is_locked(web, token, family, monkeypatch):
+    # R-1055
+    row = made(web, token)["id"]
+    seen = []
+    locked = UnsentRecording.locked
+
+    def lock(row_id):
+        seen.append("locked")
+        return locked(row_id)
+
+    class Slow(io.BytesIO):
+        def readinto(self, into):
+            seen.append(("read", db.session().in_transaction()))
+            return super().readinto(into)
+
+        def read(self, size=-1):
+            seen.append(("read", db.session().in_transaction()))
+            return super().read(size)
+
+    monkeypatch.setattr(UnsentRecording, "locked", lock)
+    sent = web.put(
+        f"/app/recordings/{row}/audio/1",
+        input_stream=Slow(b"sound"),
+        content_type="application/octet-stream",
+        headers={"X-CSRFToken": token},
+    )
+    assert sent.status_code == 200
+    assert seen[-1] == "locked"
+    assert set(seen[:-1]) == {("read", False)}
+    assert sound(row).read_bytes() == b"sound"
+
+
+def test_a_piece_too_large_is_refused_unread(web, token, family):
+    # R-1055, R-1061
+    row = made(web, token)["id"]
+
+    class Unread(io.BytesIO):
+        def readinto(self, into):
+            raise AssertionError("read")
+
+        read = readinto
+
+    refused = web.put(
+        f"/app/recordings/{row}/audio/1",
+        input_stream=Unread(bytes(8_000_001)),
+        content_type="application/octet-stream",
+        headers={"X-CSRFToken": token},
+    )
+    assert refused.status_code == 413
+    assert transcription.TOO_BIG in refused.get_data(as_text=True)
+    assert piece(web, token, row, 1, bytes(8_000_000)).status_code == 200
+
+
+def test_a_piece_of_no_stated_length_is_read_no_further_than_the_largest(
+    web, token, family
+):
+    # R-1055, R-1061
+    row = made(web, token)["id"]
+    url = f"/app/recordings/{row}/audio/1"
+
+    def streamed(sound: io.BytesIO):
+        environ = {"wsgi.input_terminated": True, "CONTENT_LENGTH": ""}
+        return web.put(
+            url,
+            input_stream=sound,
+            content_type="application/octet-stream",
+            environ_overrides=environ,
+            headers={"X-CSRFToken": token},
+        )
+
+    endless = io.BytesIO(bytes(20_000_000))
+    assert streamed(endless).status_code == 413
+    assert endless.tell() < 8_100_000
+    assert streamed(io.BytesIO(bytes(100_000))).get_json()["bytes"] == 100_000
+
+
+def test_a_title_or_file_name_longer_than_its_column_is_refused(web, token, family):
+    # R-1055
+    row = held(web, token)["id"]
+    refused = patched(web, token, row, title="x" * 256)
+    assert refused.status_code == 400
+    assert "at most 255 characters" in refused.get_data(as_text=True)
+    assert patched(web, token, row, title="é" * 255).get_json()["title"] == "é" * 255
+    unmade = web.post(
+        "/app/recordings", json={"file_name": "x" * 256}, headers={"X-CSRFToken": token}
+    )
+    assert unmade.status_code == 400
+
+
 def test_a_piece_is_on_the_disk_before_it_is_counted(web, token, family, monkeypatch):
     # R-1055
     row = made(web, token)

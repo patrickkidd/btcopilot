@@ -13,7 +13,7 @@ from sqlalchemy import (
     String,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, validates
 
 from btcopilot.extensions import db
 from btcopilot.modelmixin import ModelMixin
@@ -57,6 +57,15 @@ class UnsentRecording(db.Model, ModelMixin):
     expires_at = Column(DateTime, nullable=False)
 
     diagram = relationship("Diagram")
+
+    @validates("title", "file_name")
+    def _fits(self, key, words):
+        """Postgres refuses more than the column holds; SQLite does not."""
+        most = self.__table__.c[key].type.length
+        if words and len(words) > most:
+            said = key.replace("_", " ")
+            raise ValueError(f"A recording's {said} is at most {most} characters")
+        return words
 
     @classmethod
     def locked(cls, row_id: int) -> "UnsentRecording | None":

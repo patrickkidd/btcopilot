@@ -294,6 +294,10 @@ def recorded(
     db.session.commit()
 
 
+def expired(row: UnsentRecording) -> str:
+    return f"That recording expired on {row.expires_at.day} {row.expires_at:%B %Y}."
+
+
 def full_name(person: dict) -> str:
     return " ".join(filter(None, (person.get("name"), person.get("last_name"))))
 
@@ -423,9 +427,7 @@ class Recording:
         if row is None or row.user_id != user_id or row.diagram_id != diagram.id:
             raise NotFound("No such recording")
         if row.state == RecordingState.Expired:
-            raise Gone(
-                f"That recording expired on {row.expires_at.day} {row.expires_at:%B %Y}."
-            )
+            raise Gone(expired(row))
         if row.state != RecordingState.Transcribed:
             raise Conflict(UNFINISHED)
         self.voices = row.voices or {}

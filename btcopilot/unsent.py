@@ -30,6 +30,8 @@ DAILY = crontab(hour=10, minute=0)
 SENDING = datetime.timedelta(minutes=10)
 # How long a row may wait for its first sound.
 EMPTY = datetime.timedelta(days=1)
+# The largest piece; the page sends up to half of it.
+PIECE_BYTES = 8_000_000
 FIELDS = {"state", "seconds", "voices", "title", "recorded_on"}
 
 
@@ -115,10 +117,6 @@ def payload(row: UnsentRecording) -> dict:
     }
 
 
-def expired(row: UnsentRecording) -> str:
-    return f"That recording expired on {row.expires_at.day} {row.expires_at:%B %Y}."
-
-
 def made(user_id: int, diagram: Diagram, file_name: str | None) -> UnsentRecording:
     row = UnsentRecording(
         user_id=user_id,
@@ -149,7 +147,7 @@ def mine(row_id: int, lock: bool = False) -> UnsentRecording:
 
 def writable(row: UnsentRecording) -> None:
     if row.state == RecordingState.Expired:
-        raise Gone(expired(row))
+        raise Gone(transcription.expired(row))
 
 
 def recording(row: UnsentRecording) -> None:
