@@ -361,6 +361,79 @@ def test_a_lost_transcript_that_failed_is_asked_for_again(
     assert db.session.get(UnsentRecording, row).transcript_id == "t2"
 
 
+def asked(row_id: int) -> pathlib.Path:
+    return sound(row_id).with_suffix(".asked")
+
+
+@pytest.mark.parametrize("ending", ["send", "remove", "expire"])
+def test_the_address_of_the_upload_goes_when_the_recording_ends(
+    web, token, family, service, monkeypatch, ending
+):
+    # R-1056, R-1058, R-1059
+    coach(monkeypatch, Model(said("Thank you.")))
+    row = db.session.get(UnsentRecording, kept_id(family))
+    row.voices = {
+        "A": {"clinician": True},
+        "B": {"person_id": 1},
+        "C": {"person_id": 2},
+    }
+    db.session.commit()
+    unsent.audio(row).write_bytes(b"sound")
+    asked(row.id).write_text("u://1")
+    if ending == "send":
+        sent = send(web, token, {"statement": "", "recording": str(row.id)})
+        assert sent.status_code == 202
+    elif ending == "remove":
+        web.delete(f"/app/recordings/{row.id}", headers={"X-CSRFToken": token})
+    else:
+        later = datetime.datetime.utcnow() + datetime.timedelta(days=31)
+        monkeypatch.setattr(unsent, "now", lambda: later)
+        unsent.expire()
+    assert list(unsent.folder().iterdir()) == []
+
+
+def test_the_daily_job_keeps_a_living_recordings_address_and_deletes_a_gone_ones(
+    web, token, family, service, monkeypatch
+):
+    # R-1055, R-1058
+    row = held(web, token)["id"]
+    unanswered(monkeypatch, service, arrives=True)
+    patched(web, token, row, state="stopped")
+    gone = unsent.folder() / "gone.asked"
+    gone.write_text("u://9")
+    unsent.run()
+    assert (asked(row).read_text(), gone.exists()) == ("u://1", False)
+
+
+def test_a_new_request_replaces_the_address_of_the_old_one(
+    web, token, family, service, monkeypatch
+):
+    # R-1055, R-1058
+    row = held(web, token)["id"]
+    unanswered(monkeypatch, service, arrives=False)
+    patched(web, token, row, state="stopped")
+    assert asked(row).read_text() == "u://1"
+    unanswered(monkeypatch, service, arrives=True)
+    patched(web, token, row, state="stopped")
+    assert asked(row).read_text() == "u://2"
+
+
+def test_the_address_is_no_part_and_no_sound(
+    web, token, family, service, ffmpeg, monkeypatch
+):
+    # R-1055, R-1058
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=2)
+    unanswered(monkeypatch, service, arrives=False)
+    patched(web, token, row, state="stopped")
+    assert asked(row).exists()
+    read = web.get(f"/app/recordings/{row}").get_json()
+    assert [part["bytes"] for part in read["parts"]] == [5, 5]
+    patched(web, token, row, state="stopped")
+    assert ffmpeg == [[b"sound", b"-more"]] * 2
+
+
 def test_a_piece_is_on_the_disk_before_it_is_counted(web, token, family, monkeypatch):
     # R-1055
     row = made(web, token)
