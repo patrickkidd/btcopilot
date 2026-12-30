@@ -303,6 +303,7 @@ const attachment = new Attachment(
   (...asked) => naming.name(...asked),
   (why) => chat.waits(why),
   new UnsentDevice(window.BOOTSTRAP.user!.username),
+  () => naming.drop(),
 );
 const longNotes = new LongNotes($("chat-screen"), window.BOOTSTRAP.notes);
 
@@ -772,8 +773,8 @@ store.watch({
     $("viewing-who").textContent = looking() ? `Viewing ${diagram!.owner}'s diagram, read-only` : "";
     if (diagram) track.diagram(diagram.id);
     // a recording cut off by a reload is offered back on the chat (R-1012),
-    // and one already in the box goes back into it (R-1022)
-    if (diagram && !looking()) void attachment.offer();
+    // and one not sent yet, from any device, goes back into the box (R-1057)
+    if (diagram && !looking()) attachment.opened();
   },
 });
 
@@ -1230,9 +1231,17 @@ async function deliver(
 ): Promise<void> {
   // read before this message is stored, which would count as the last one
   if (lapsed) await settings.refresh();
+  const live = store.live();
   const started = await begin(
     async () => {
-      const stored = await api.say(store.id(), turn, statement, file);
+      let stored;
+      try {
+        stored = await api.say(store.id(), turn, statement, file);
+      } catch (error) {
+        // its bubble went with the diagram: a recording waits in that diagram's box
+        if (!live()) attachment.refused(file);
+        throw error;
+      }
       attachment.sent(file);
       return stored;
     },

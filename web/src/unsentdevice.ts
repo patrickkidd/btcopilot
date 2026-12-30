@@ -82,9 +82,16 @@ export class UnsentDevice {
   }
 
   begin(about: About): KeptRecording {
+    const kept = this.adopt(about);
+    kept.mark({});
+    return kept;
+  }
+
+  /** One the server has and this device does not: kept here from the first
+   * thing said about it. */
+  adopt(about: About): KeptRecording {
     const kept = new KeptRecording(this.shelf, this.who, crypto.randomUUID(), about);
     void this.hold(kept.id);
-    kept.mark({});
     return kept;
   }
 

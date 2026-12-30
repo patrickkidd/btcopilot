@@ -4,7 +4,7 @@ import { closeX, esc } from "./dom";
 import { dragScroll } from "./drag";
 import type { KeptRecording } from "./keptrecording";
 import { Recorder } from "./recorder";
-import { bare, type Draft, drafted, fullName, respoken, type Saved, spokenDraft, stands } from "./recording";
+import { bare, type Draft, drafted, fullName, respoken, type Saved, savedDraft, spokenDraft, stands } from "./recording";
 import { Sheet } from "./sheet";
 import { sidesOf, threadSheet } from "./spoken";
 import { Part, store } from "./store";
@@ -153,9 +153,6 @@ export const clipOf = (unsent: Unsent): Clip => ({
   draft: unsent.about.draft ?? null,
   saved: unsent.about.saved ?? null,
 });
-
-/** What the drawer that names the speakers starts from. */
-const labelOf = ({ unsent }: Clip) => ({ name: unsent.name, lastModified: unsent.about.started });
 
 /** The next transcript may tell the speakers apart otherwise, so who they are
  * goes with the one that failed. */
@@ -325,6 +322,10 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
   return null;
 }
 
+/** The first thing each speaker says. */
+const firsts = (utterances: Utterance[]) =>
+  utterances.filter((one, i) => utterances.findIndex((other) => other.speaker === one.speaker) === i);
+
 /** Every speaker under a stand-in, "Person 1", "Person 2" in the order they
  * first talk, skipping a number a person of the diagram already goes by: as
  * the server's stand-ins are, for when its suggestions fail or never come. */
@@ -336,13 +337,11 @@ export function standIns(utterances: Utterance[], people: Person[]): api.Suggest
     while (taken.has(`Person ${n}`));
     return `Person ${n}`;
   };
-  return utterances
-    .filter((one, i) => utterances.findIndex((other) => other.speaker === one.speaker) === i)
-    .map((one) => ({
-      label: one.speaker,
-      said: one.text,
-      suggestion: { who: api.SuggestedWho.NewPerson, person_id: null, name: next(), because: null, said_by: null, stand_in: true },
-    }));
+  return firsts(utterances).map((one) => ({
+    label: one.speaker,
+    said: one.text,
+    suggestion: { who: api.SuggestedWho.NewPerson, person_id: null, name: next(), because: null, said_by: null, stand_in: true },
+  }));
 }
 
 /** Who each speaker seems to be, and who in the diagram has no name; when
@@ -377,12 +376,24 @@ export async function heard(
   clip.seconds = answer.seconds;
   clip.price = answer.price;
   clip.utterances = answer.utterances ?? [];
+  // saved on another device: who they are is known, and nothing is suggested
+  if (answer.voices && !clip.saved) {
+    clip.saved = { voices: answer.voices, title: answer.title!, date: answer.recorded_on! };
+    clip.draft = savedDraft(clip.saved);
+    clip.voices = firsts(clip.utterances).map((one) => ({ label: one.speaker, said: one.text, suggestion: null }));
+  }
   // the ring turns on until the speakers are known
   if (clip.utterances.length && !clip.voices.length) {
     const { voices, unnamed, heard } = await voicesOf(clip, people);
     clip.voices = voices;
     // the suggestions, the stand-ins among them, are drafted now so a reload keeps them
-    clip.draft ??= drafted(labelOf(clip), voices, unnamed, heard);
+    const { name, about } = clip.unsent;
+    clip.draft ??= {
+      ...drafted({ name, lastModified: about.started }, voices, unnamed, heard),
+      // the name and day the device that made it gave it
+      title: answer.title!,
+      date: answer.recorded_on!,
+    };
     keep({ voices, draft: clip.draft });
     people = await reread();
   }
@@ -392,6 +403,9 @@ export async function heard(
 }
 
 const shown = () => document.visibilityState === "visible" && navigator.onLine;
+
+/** Whether a recording in the server's list has a place in the box. */
+const shows = ({ state }: api.UnsentRecording) => state !== api.RecordingState.Recording;
 
 /** Calls `act` each time the page is shown again or the connection returns,
  * until `over`. */
@@ -529,6 +543,17 @@ export class Attachment {
   private recorder: Recorder;
   /** The recording in the message on its way to the server. */
   private going: Clip | null = null;
+  /** The recording being made. */
+  private making: Unsent | null = null;
+  /** The recordings sent or removed from here, by the server's ids: a list
+   * read a moment before may still hold them. */
+  private past = new Set<number>();
+  /** Counts the times the server's list was asked for, so only the last is. */
+  private looks = 0;
+  /** This diagram's list is being kept up with. */
+  private open = false;
+  /** The recording whose drawer Who is each speaker is up. */
+  private asking: Clip | null = null;
   /** Discarded or removed, and still to be deleted on the server. */
   private leaving = new Set<Unsent>();
   /** What an earlier page left on the device is read once. */
@@ -555,7 +580,10 @@ export class Attachment {
     /** Told why the box cannot send, or null once it can. */
     private readonly waits: (why: Wait | null) => void,
     private readonly device: UnsentDevice,
+    /** Takes down the drawer that says who each speaker is. */
+    private readonly unasked: () => void,
   ) {
+    onReturn(() => this.open && void this.look(), new AbortController().signal);
     this.input.type = "file";
     this.input.accept = KINDS;
     this.input.hidden = true;
@@ -687,9 +715,10 @@ export class Attachment {
       const clip = this.aside.find((one) => this.here(one));
       if (!clip) return false;
       if (!clip.unsent.about.stopped) {
-        const { keep } = await this.recorder.offer(clip.unsent);
+        const made = await this.recorder.offer(clip.unsent);
+        if (!made) continue;
         this.aside = this.aside.filter((one) => one !== clip);
-        this.made(clip.unsent, keep);
+        this.made(clip.unsent, made.keep);
       } else this.put(clip);
     }
     return !!this.clip;
@@ -720,6 +749,8 @@ export class Attachment {
     if (!sound.length && row === undefined) return kept.forget();
     const clip = clipOf(new Unsent(kept, sound));
     if (removed) return this.discard(clip.unsent);
+    // another tab showed the same recording from the server, and has closed
+    if (!sound.length && this.hand().some((one) => one.about.row === row)) return kept.forget();
     this.aside.push(clip);
     void (stopped ? this.transcribe(clip) : sendOn(clip.unsent));
   }
@@ -730,6 +761,7 @@ export class Attachment {
     try {
       made = await this.recorder.record((kind, started) => {
         const unsent = new Unsent(this.device.begin({ kind, started, seconds: 0, missed: 0, diagram: store.id() }));
+        this.making = unsent;
         void sendOn(unsent);
         return unsent;
       });
@@ -739,7 +771,85 @@ export class Attachment {
       toast("Recording needs the microphone");
       return;
     }
-    this.made(made.unsent, made.keep);
+    this.making = null;
+    this.made(made!.unsent, made!.keep);
+  }
+
+  /** The diagram open is drawn: what waits here goes back into the box, and
+   * the server is asked for the rest, once for each opening. */
+  opened(): void {
+    if (!this.open) {
+      this.open = true;
+      void this.look();
+    }
+    void this.offer();
+  }
+
+  /** The recordings this page has, wherever they have got. */
+  private hand(): Unsent[] {
+    const clips = [this.clip, this.going, ...this.aside].flatMap((clip) => (clip ? [clip.unsent] : []));
+    return [...clips, ...this.leaving, ...(this.making ? [this.making] : [])];
+  }
+
+  /** The server's list of this diagram's unsent recordings, asked for until it
+   * answers: when the diagram opens, when the page is shown again and when the
+   * connection returns. */
+  private async look(): Promise<void> {
+    const at = store.id();
+    const turn = ++this.looks;
+    const patience = new Patience();
+    await (this.gathered ??= this.gather());
+    while (turn === this.looks) {
+      const known = new Set(this.hand().map((one) => one.about.row));
+      try {
+        const rows = await api.unsentRecordings(at);
+        if (turn !== this.looks) return;
+        this.match(rows, known);
+        return void this.offer();
+      } catch (error) {
+        if (!(error instanceof api.Failed)) throw error;
+        console.warn(error.message);
+        if (final(error)) return;
+        await pause(patience.failed(error, Date.now()) ?? LONGEST_MS);
+      }
+    }
+  }
+
+  /** What this page has, set against the server's list; `known` is what it had
+   * when the list was asked for. */
+  private match(rows: api.UnsentRecording[], known: Set<number | undefined>): void {
+    for (const clip of [this.clip, ...this.aside]) {
+      if (!clip || !this.here(clip)) continue;
+      const { unsent } = clip;
+      const row = rows.find((one) => one.id === unsent.about.row);
+      if (!row) {
+        if (unsent.about.row !== undefined && known.has(unsent.about.row) && !unsent.whole()) this.left(clip);
+      } else if (!unsent.about.stopped && row.state !== api.RecordingState.Recording) {
+        // kept on another device while it was offered here
+        unsent.stop();
+        this.recorder.withdraw(unsent);
+        void this.transcribe(clip);
+      }
+    }
+    const here = new Set(this.hand().map((one) => one.about.row));
+    for (const row of rows) if (!here.has(row.id) && !this.past.has(row.id) && shows(row)) this.aside.push(this.adopted(row));
+  }
+
+  private adopted(row: api.UnsentRecording): Clip {
+    const unsent = new Unsent(
+      this.device.adopt({
+        kind: "",
+        started: Date.parse(row.created_at),
+        seconds: row.seconds ?? 0,
+        missed: 0,
+        diagram: row.diagram_id,
+        row: row.id,
+        stopped: row.state !== api.RecordingState.Recording,
+        ...(row.file_name === null ? {} : { title: row.file_name }),
+      }),
+    );
+    unsent.row = row;
+    return clipOf(unsent);
   }
 
   private made(unsent: Unsent, keep: boolean): void {
@@ -748,10 +858,17 @@ export class Attachment {
     this.seat(clipOf(unsent));
   }
 
+  private passed({ about }: Unsent): void {
+    if (about.row !== undefined) this.past.add(about.row);
+  }
+
   private discard(unsent: Unsent): void {
     unsent.drop();
     this.leaving.add(unsent);
-    void letGo(unsent).then(() => this.leaving.delete(unsent));
+    void letGo(unsent).then(() => {
+      this.leaving.delete(unsent);
+      this.passed(unsent);
+    });
   }
 
   /** The box as it stands: the row in the paperclip's place, and the call to
@@ -810,10 +927,11 @@ export class Attachment {
    * with what was chosen so far. */
   private async name(clip: Clip): Promise<void> {
     const { unsent } = clip;
+    this.asking = clip;
     const saved = await this.naming(
       clip.voices,
       clip.utterances,
-      clip.draft ?? drafted(labelOf(clip), clip.voices),
+      clip.draft!,
       (draft) => {
         clip.draft = draft;
         unsent.kept.mark({ draft });
@@ -822,6 +940,7 @@ export class Attachment {
       async ({ voices, title, date }) =>
         unsent.held(await api.changeRecording(unsent.row!.id, { voices, title, recorded_on: date })),
     );
+    if (this.asking === clip) this.asking = null;
     if (saved) {
       clip.saved = saved;
       unsent.kept.mark({ saved });
@@ -836,7 +955,11 @@ export class Attachment {
   clear(removed = false): void {
     const clip = this.clip;
     if (clip && removed) this.discard(clip.unsent);
-    else if (clip) this.aside.push(clip);
+    else if (clip) this.aside.unshift(clip);
+    if (!removed) {
+      this.open = false;
+      this.looks += 1;
+    }
     this.empty();
     if (removed) void this.offer();
   }
@@ -861,6 +984,8 @@ export class Attachment {
   signedOut(): void {
     for (const clip of [this.clip, this.going, ...this.aside]) clip?.unsent.leave();
     this.aside = [];
+    this.open = false;
+    this.looks += 1;
     this.empty();
     void this.device.forget();
   }
@@ -874,7 +999,10 @@ export class Attachment {
   /** Sent, or removed on another device. */
   private left(clip: Clip): void {
     clip.unsent.leave();
+    this.passed(clip.unsent);
     this.aside = this.aside.filter((one) => one !== clip);
+    this.recorder.withdraw(clip.unsent);
+    if (this.asking === clip) this.unasked();
     if (this.clip !== clip) return;
     this.empty();
     void this.offer();
@@ -925,8 +1053,8 @@ export class Attachment {
    * recording, and so does the device. */
   sent(attached: File | api.Heard | null): void {
     const clip = this.landed(attached);
-    if (!clip) return;
-    clip.unsent.leave();
+    clip?.unsent.leave();
+    if (clip) this.passed(clip.unsent);
     void this.offer();
   }
 

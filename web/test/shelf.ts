@@ -117,6 +117,10 @@ export class MemoryServer {
         unnamed_person_ids: [],
         names_heard: [],
       });
+    if (method === "GET" && id === undefined)
+      return Response.json(
+        [...this.rows.values()].filter((row) => row.bytes && row.diagram_id === Number(query.get("diagram_id"))),
+      );
     if (method === "POST") {
       const row = this.begin(Number(query.get("diagram_id")), (JSON.parse(body as string) as { file_name: string | null }).file_name);
       return Response.json(row, { status: 201 });
@@ -144,6 +148,13 @@ export class MemoryServer {
     this.rows.set(row.id, row);
     this.sound.set(row.id, "");
     return row;
+  }
+
+  /** One another device of the person's left, with this much sound. */
+  left(diagram: number, more: Partial<UnsentRecording> = {}): UnsentRecording {
+    const row = this.begin(diagram, null);
+    this.sound.set(row.id, "made");
+    return Object.assign(row, { pieces_held: 1, bytes: 4, title: "28 Dec 1:19 PM", recorded_on: "2026-12-28", ...more });
   }
 
   private piece(row: UnsentRecording, n: number, sound: string): Response {

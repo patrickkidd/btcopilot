@@ -685,7 +685,8 @@ describe("the recordings the box, the device and the server hold", () => {
     const recorder = {
       busy: () => media,
       finish: () => media && (stop(), true),
-      offer: vi.fn(async (unsent: Unsent) => ({ unsent, keep })),
+      offer: vi.fn(async (unsent: Unsent): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
+      withdraw: vi.fn(),
       record: (begin: (kind: string, started: number) => Unsent) => {
         media = true;
         const unsent = begin("audio/mp4", about().started);
@@ -695,7 +696,7 @@ describe("the recordings the box, the device and the server hold", () => {
     };
     const box = Object.assign(Object.create(Attachment.prototype), {
       device: new UnsentDevice(who, async () => shelf, tab), recorder, clip: null, aside: [], going: null, gathered: null, offering: null,
-      recording: null, leaving: new Set(), picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
+      recording: null, making: null, asking: null, open: false, looks: 0, past: new Set(), unasked: vi.fn(), leaving: new Set(), picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
       field: { parentElement: { classList } }, waits: (why: Wait | null) => page.waits.push(why),
       naming: async () => null,
     });
@@ -917,6 +918,105 @@ describe("the recordings the box, the device and the server hold", () => {
     other.box.signedOut();
     await settle();
     expect(shelf.pieces()).toBe(1);
+  });
+
+  const { Transcribing, Transcribed } = api.RecordingState;
+  const spoken = { state: Transcribed, seconds: 150, price: 0.01, utterances: new MemoryServer().utterances };
+  const empty = () => vi.spyOn(store, "current").mockReturnValue({ record: { people: [] } } as never);
+
+  // R-1057, R-1061
+  it("brings back what another device of the person's made, with the title and day given there", async () => {
+    empty();
+    server.left(7, spoken);
+    server.left(8, spoken);
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect(box.clip).toMatchObject({ made: true, stage: Stage.Naming, seconds: 150, draft: { title: "28 Dec 1:19 PM", date: "2026-12-28" } });
+    expect(box.clip.unsent.about.row).toBe(1);
+  });
+
+  // R-1061, R-1022
+  it("comes back named when its speakers were saved on another device, asking for no suggestions", async () => {
+    empty();
+    server.left(7, { ...spoken, voices: { A: { clinician: true }, B: { clinician: true, name: "Dr. Hale" } } });
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect([box.clip.stage, box.clip.voices.length]).toEqual([Stage.Named, 2]);
+    expect(box.clip.draft.chosen.get("B")).toEqual({ who: Who.Clinician, name: "Dr. Hale" });
+    expect(server.asked.some((one) => one.endsWith("/voices"))).toBe(false);
+  });
+
+  // R-1057
+  it("asks for the list until the server answers, and again when the page is shown", async () => {
+    server.left(7, { state: Transcribing });
+    server.fault = (request) => (request === "GET /recordings" ? broke() : null);
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect(box.has()).toBe(false);
+    server.fault = () => null;
+    window.dispatchEvent(new Event("online"));
+    await settle();
+    expect(box.clip.stage).toBe(Stage.Transcribing);
+  });
+
+  // R-1061
+  it("shows one chip at a time: the box's own stays, and the next follows once it is sent or removed", async () => {
+    server.left(7, { state: Transcribing });
+    server.left(7, { state: Transcribing });
+    const page = opened();
+    await kinds["a picked file"](page);
+    const row = () => page.box.clip?.unsent.about.row;
+    page.box.opened();
+    await settle();
+    expect(row()).toBe(3);
+    for (const next of [1, 2, undefined]) {
+      page.box.clear(true);
+      await settle();
+      expect(row()).toBe(next);
+    }
+    expect(server.rows.size).toBe(0);
+  });
+
+  // R-1061
+  it("lets the chip go, and the drawer open on it, once its recording was sent or removed on another device", async () => {
+    empty();
+    server.left(7, spoken);
+    const { box } = opened();
+    box.naming = () => new Promise(() => {});
+    box.opened();
+    await settle();
+    expect(box.has()).toBe(true);
+    server.rows.clear();
+    await box.look();
+    expect([box.has(), box.unasked.mock.calls.length]).toEqual([false, 1]);
+  });
+
+  // R-1055
+  it("never lets go of one whose sound is still here because the list does not hold it", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    const page = opened();
+    await kinds["a recording made in the app"](page);
+    await page.box.look();
+    expect(page.box.has()).toBe(true);
+  });
+
+  // R-1057
+  it("does not bring back one sent or removed while the list was on its way", async () => {
+    const page = opened();
+    await kinds["a picked file"](page);
+    let answer: (list: Response) => void = () => {};
+    const stale = Response.json([...server.rows.values()]);
+    server.fault = (request) => (request === "GET /recordings" ? new Promise((done) => (answer = done)) : null);
+    const looked = page.box.look();
+    await settle();
+    page.box.clear(true);
+    await settle();
+    answer(stale);
+    await looked;
+    expect(page.box.has()).toBe(false);
   });
 
   // R-1022, R-1058

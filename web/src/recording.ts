@@ -165,6 +165,15 @@ export function drafted(file: Pick<File, "name" | "lastModified">, voices: api.S
   };
 }
 
+/** The drawer of a recording saved on another device: each speaker as saved. */
+export function savedDraft({ voices, title, date }: Saved): Draft {
+  const chosen = Object.entries(voices).map(([label, one]): [string, Choice] => [
+    label,
+    "person_id" in one ? { who: Who.Person, id: one.person_id } : { who: Who.Clinician, name: one.name ?? "" },
+  ]);
+  return { chosen: new Map(chosen), suggested: new Set(), title, date, unnamed: null, heard: [] };
+}
+
 /** What a sent recording's drawer of speakers starts from: each speaker as
  * the thread names them now, lettered in the order they first speak; `ids`
  * gives each letter's speaker row back for the save. */
@@ -761,6 +770,13 @@ export class Recording {
     void this.sheet.offsetWidth;
     this.scrim.classList.add("in");
     this.sheet.classList.add("in");
+  }
+
+  /** Down with everything over it: its recording is no longer here. */
+  drop(): void {
+    this.list.lower();
+    this.thread.lower();
+    this.lower();
   }
 
   lower(): void {

@@ -96,7 +96,7 @@ export class Recorder {
   /** When each piece of sound arrived. */
   private arrivals: number[] = [];
   private ticking = 0;
-  private answer: ((made: Made) => void) | null = null;
+  private answer: ((made: Made | null) => void) | null = null;
   private media: MediaRecorder | null = null;
   private asking = false;
   private lock: WakeLockSentinel | null = null;
@@ -126,7 +126,7 @@ export class Recorder {
    * recording and whether the person keeps it. A refused microphone is the
    * browser's to say, and is thrown. `begin` is called once it is granted, for
    * what takes the sound as it comes. */
-  async record(begin: (kind: string, started: number) => Unsent): Promise<Made> {
+  async record(begin: (kind: string, started: number) => Unsent): Promise<Made | null> {
     this.asking = true;
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => (this.asking = false));
     const kind = kindFor((one) => MediaRecorder.isTypeSupported(one));
@@ -151,7 +151,7 @@ export class Recorder {
       if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended));
       else this.done(true);
     });
-    const made = new Promise<Made>((answer) => (this.answer = answer));
+    const made = new Promise<Made | null>((answer) => (this.answer = answer));
     this.arrivals.push(Date.now());
     media.start(PIECE_MS);
     await this.awake();
@@ -168,11 +168,19 @@ export class Recorder {
   }
 
   /** A recording still being made when the page reloaded, offered with Keep
-   * and Discard. */
-  offer(unsent: Unsent): Promise<Made> {
+   * and Discard; null when the offer is withdrawn. */
+  offer(unsent: Unsent): Promise<Made | null> {
     this.unsent = unsent;
     this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, Ended.Reloaded));
     return new Promise((answer) => (this.answer = answer));
+  }
+
+  /** The offer of this one goes down unanswered. */
+  withdraw(unsent: Unsent): void {
+    if (this.media || !this.sheet.up || this.unsent !== unsent) return;
+    this.sheet.lower();
+    this.answer?.(null);
+    this.answer = null;
   }
 
   private missed(): number {

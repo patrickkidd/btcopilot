@@ -564,6 +564,11 @@ export const changeRecording = (id: number, change: RecordingChange) =>
 export const unsentRecording = (id: number, signal?: AbortSignal) =>
   call<UnsentRecording>("GET", `/recordings/${id}`, undefined, undefined, signal);
 
+/** The person's own unsent recordings on a diagram, from every device of
+ * theirs, the oldest first. */
+export const unsentRecordings = (diagramId: number | null) =>
+  call<UnsentRecording[]>("GET", onDiagram("/recordings", diagramId));
+
 export const deleteRecording = (id: number) => call<void>("DELETE", `/recordings/${id}`);
 
 /** Who a speaker in a recording sent with a message is: a person in the
