@@ -19,6 +19,12 @@ SAFARI = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def asked(request):
+    if not request.config.getoption("--integration"):
+        pytest.skip("need --integration: runs the real ffmpeg")
+
+
 @pytest.fixture
 def recorded(tmp_path):
     def part(name: str, device: list[str], seconds: int):
