@@ -23,7 +23,9 @@
 # Tailscale name, with the certificate that name has in ~/btcopilot-sandbox/certs
 # (web/devcerts.sh makes it); one certificate serves every stack on that name.
 # --real puts the coach on Anthropic with the testing key from .env at
-# the main clone's root; ask Patrick before spending. With
+# the main clone's root, and transcribes recordings with ASSEMBLYAI_API_KEY from
+# the same file, on every provider; it stops when that key is missing. Ask
+# Patrick before spending. With
 # BTCOPILOT_MODEL_PROVIDER=bedrock in the shell, --real goes through Bedrock with
 # the shell's AWS sign-in and AWS_REGION instead and needs no key; AWS_PROFILE,
 # AWS_REGION, AWS_CA_BUNDLE and ANTHROPIC_BEDROCK_BASE_URL reach the server and workers.
@@ -148,6 +150,10 @@ SETTINGS
 # needs none: its calls are signed with the AWS sign-in of this shell.
 keys() {
   [ -n "$REAL" ] || return 0
+  [ -f "$DOTENV" ] || die "--real reads the transcription key from $DOTENV, which is missing"
+  ASSEMBLYAI_API_KEY=$( { grep '^ASSEMBLYAI_API_KEY=' "$DOTENV" || true; } | cut -d= -f2-)
+  [ -n "$ASSEMBLYAI_API_KEY" ] || die "--real transcribes recordings, and $DOTENV has no ASSEMBLYAI_API_KEY"
+  export ASSEMBLYAI_API_KEY
   if [ "$PROVIDER" = subscription ]; then
     command -v claude > /dev/null || die "--subscription answers Claude calls with claude -p, which is not on PATH"
     GOOGLE_GEMINI_API_KEY=$( { grep '^GOOGLE_GEMINI_API_KEY=' "$DOTENV" 2>/dev/null || true; } | cut -d= -f2-)
