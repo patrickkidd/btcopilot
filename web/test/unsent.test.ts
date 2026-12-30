@@ -182,3 +182,18 @@ it("refuses a picked file over the size taken in the server's words, before any 
   await expect(unsent.step()).rejects.toMatchObject({ status: 413, said: expect.stringContaining("over 500 MB") });
   expect(server.asked).toEqual([]);
 });
+
+// R-1055, R-1061
+it("keeps the server within ten seconds of the recording's length from the first piece on, and gives it the full length at Stop", async () => {
+  const unsent = unsentOf();
+  void sendOn(unsent, wait);
+  for (let i = 1; i <= 35; i++) {
+    say(unsent, "a", i + 0.081);
+    await settle();
+    expect(i + 0.081 - server.rows.get(1)!.seconds!).toBeLessThan(10);
+  }
+  say(unsent, "a", 35.7);
+  unsent.stop();
+  while (!unsent.settled()) await unsent.step();
+  expect(server.rows.get(1)!.seconds).toBe(35.7);
+});

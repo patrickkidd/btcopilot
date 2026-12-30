@@ -757,7 +757,7 @@ export class Attachment {
       const clip = this.aside.find((one) => this.here(one));
       if (!clip) return false;
       if (!clip.unsent.about.stopped) {
-        const made = await this.recorder.offer(clip.unsent);
+        const made = await this.recorder.offer(clip.unsent, clip.elsewhere);
         if (!made) continue;
         this.aside = this.aside.filter((one) => one !== clip);
         this.made(clip.unsent, made.keep);

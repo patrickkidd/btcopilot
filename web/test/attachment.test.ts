@@ -675,7 +675,7 @@ describe("the recordings the box, the device and the server hold", () => {
       busy: () => media,
       making: () => media,
       finish: () => media && (stop(), true),
-      offer: vi.fn(async (unsent: Unsent): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
+      offer: vi.fn(async (unsent: Unsent, _elsewhere: boolean): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
       withdraw: vi.fn(),
       record: (begin: (kind: string, started: number) => Unsent) => {
         media = true;
@@ -736,6 +736,7 @@ describe("the recordings the box, the device and the server hold", () => {
     expect(await next.box.offer()).toBe(keep);
     await settle();
     expect(next.recorder.offer).toHaveBeenCalledOnce();
+    expect(next.recorder.offer.mock.calls[0][1]).toBe(false);
     expect([server.rows.size, server.transcripts]).toEqual(keep ? [1, 1] : [0, 0]);
     if (!keep) expect(shelf.kept.size).toBe(0);
   });
@@ -1030,7 +1031,7 @@ describe("the recordings the box, the device and the server hold", () => {
     page.recorder.withdraw.mockImplementation(() => answer(null));
     page.box.opened();
     await settle();
-    expect(page.recorder.offer.mock.calls[0][0].about.seconds).toBe(65);
+    expect(page.recorder.offer.mock.calls[0]).toMatchObject([{ about: { seconds: 65 } }, true]);
     row.updated_at = new Date(server.now()).toISOString();
     await page.box.look();
     await settle();

@@ -76,10 +76,11 @@ export const optionsFor = (kind: string): MediaRecorderOptions => ({
   audioBitsPerSecond: BITS_PER_SECOND,
 });
 
-export const endedFor = (seconds: number, missed: number, why: Ended) =>
+/** `why` is null where the reason is not known: on another device. */
+export const endedFor = (seconds: number, missed: number, why: Ended | null) =>
   `<div class="cf-t">Recording</div>` +
   `<div class="rc-vals"><span class="rc-v">Recorded ${clock(seconds)}</span>` +
-  `<span class="rc-v">${esc(ENDED[why])}</span>${missedFor(missed)}</div>` +
+  `${why === null ? "" : `<span class="rc-v">${esc(ENDED[why])}</span>`}${missedFor(missed)}</div>` +
   `<div class="cf-btns"><button class="cf-go" type="button" data-act="keep">Keep</button>` +
   `<button class="cf-no" type="button" data-act="discard">Discard</button></div>`;
 
@@ -172,11 +173,12 @@ export class Recorder {
     return this.making() || this.sheet.up;
   }
 
-  /** A recording still being made when the page reloaded, offered with Keep
-   * and Discard; null when the offer is withdrawn. */
-  offer(unsent: Unsent): Promise<Made | null> {
+  /** A recording still being made when the page reloaded, or never stopped on
+   * the device `elsewhere` that made it, offered with Keep and Discard; null
+   * when the offer is withdrawn. */
+  offer(unsent: Unsent, elsewhere: boolean): Promise<Made | null> {
     this.unsent = unsent;
-    this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, Ended.Reloaded));
+    this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, elsewhere ? null : Ended.Reloaded));
     return new Promise((answer) => (this.answer = answer));
   }
 

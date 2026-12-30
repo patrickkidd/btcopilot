@@ -66,6 +66,19 @@ it("shows the running time, the time missed while hidden, and why a recording st
   expect(ENDED[Ended.Lost]).toBe("Stopped when the microphone was lost");
 });
 
+// R-1061
+it("gives no reason on a device that did not make the recording, and leaves the rest of the drawer as it is", () => {
+  const show = vi.fn();
+  const recorder: Recorder = Object.assign(Object.create(Recorder.prototype), { sheet: { show } });
+  const unsent = { about: { seconds: 65, missed: 0 } } as Unsent;
+  void recorder.offer(unsent, false);
+  void recorder.offer(unsent, true);
+  const [[here], [elsewhere]] = show.mock.calls as [[string], [string]];
+  expect(here).toContain("Stopped when the page reloaded");
+  expect(elsewhere).toBe(here.replace('<span class="rc-v">Stopped when the page reloaded</span>', ""));
+  expect(elsewhere).toContain("Recorded 1:05");
+});
+
 // R-1012
 it("offers a recording cut off by a reload with the time recorded and why", () => {
   const drawer = endedFor(12, 0, Ended.Reloaded);
