@@ -6,7 +6,7 @@ behaviour, tagged `[built]` if it is in the app today, `[drawn]` if it is approv
 but not built, and `[open]` if it is a choice Patrick has not made yet. It is rewritten as
 decisions land; the exact sizes and colours live in the internal interface spec, not here.
 
-Updated: 2026-10-27
+Updated: 2026-12-30
 
 ---
 
@@ -436,7 +436,7 @@ What it is for: what the app is, one level in from the picture.
 - It slides in over the picture the same way every other lower level does. [built] {R-0224}
 - It is words, so no hint line is drawn under it. [built]
 - Going back from it returns you to the whole line. [built]
-- Each event row carries, left of its year, the same mark its event has on the drawing above, and the arrow keys step the current event through the list: up and left to the previous, down and right to the next. [built] {R-0954, R-0955}
+- Each event row carries, left of its year, the same mark its event has on the drawing above, and the arrow keys step the current event through the list: up and left to the previous, down and right to the next; an arrow pressed with Cmd, Alt or Ctrl is left to the browser. [built] {R-0954, R-0955}
 
 ## Addresses
 
@@ -658,6 +658,7 @@ What it is for: Patrick choosing what gets coded, and everyone seeing one thing 
 - "run the meeting" opens that meeting's page: each cut with who has submitted a coding of it and who has not; a cut nobody has submitted says "No coder has submitted yet" under it, and a cut someone has submitted opens the room on it. [built] {R-0250, R-0258}
 - Each coder's state is shown as not started, coding, done or voted, with a count of who is closed out. [drawn] {R-0258}
 - "open the vote" asks for it and says nothing over the page: while a model call writes each disputed item's text on the choices, the cut's row stays on the agenda where it was, its line "the ballot is built" reading "opening the vote", and "opening the vote" also stands under the coders where the "open the vote" button was, as "building the ballot" does in both places while the ballot builds; each of those lines ends with the chat's three rising dots, which stand still when the system asks for reduced motion; there is no "review the ballot" and no "open the vote" button, and the page reads again every five seconds until the vote is open; if the opening fails, "The vote did not open." stands over the "open the vote" button, which is back. [built] {R-0994, R-0992, R-0998}
+- When the server refuses "build the ballot" or "open the vote", its sentence stands over the button it answers, and goes once the cut's ballot moves on. It reaches production with the next release. [built] {R-0963}
 - A built cut's row has "review the ballot"; once its vote is open, that button gives way to the coding task's own "vote" button, drawn by the same code as on Your coding task, which opens the same ballot; a ratified cut has neither. [built] {R-0980, R-0999}
 - One control nudges the people who are not done. [drawn] {R-0258}
 - Taking a conversation off the agenda is the cross on its row, before anyone has started; the cross first asks "Take this cut off the agenda?" with the person and the days spanned, "Take it off" or "Keep it"; a tap outside or Escape keeps it. [built] {R-0631}
@@ -703,6 +704,7 @@ What it is for: deciding as much as possible on your own phone, so the meeting o
 - Before Patrick opens the vote, only he reaches the ballot, from Next meeting's "review the ballot" on a built cut, and he checks the pairings on it, with no separate screen for them: a second bar row holds join… (the join list) and split… (every entry of the pairing on screen; the one tapped goes out into a pairing of its own); how sure the model was (sure, likely, unsure) is a chip in the title row, which a tap does not open, and the model's reason is drawn on every item with no label, under the quoted chat statement and above the first box; a third figure counts the unsure pairings; the list has unsure and agreed filters, the agreed pairings numbered after the ballot's and shown with nothing to vote on; "open the vote to the coders" is pinned at the top of the list. His taps are his own votes, and a join or a split clears his votes on the pairings it changed. [built] {R-0980, R-0963, R-0991}
 - Once the vote is open none of that is drawn for anyone, and no coder's screen ever receives the model's reason or how sure it was; the text on the choices stands where the reason stood. [built] {R-0980, R-0254, R-0992}
 - While the vote is open, Patrick's list has "close the vote to the coders" pinned where "open the vote to the coders" was, and nothing else of his. A tap says "The vote is closed" and brings back his checking of the pairings, with every vote already cast kept; once the meeting has decided an item or the cut is ratified the server refuses, and its sentence shows at the top of the list. A coder whose vote reaches the server after the closing reads the refusal at the top of the list, and the tapped box stays unlit. [built] {R-0987}
+- When the server refuses a join, a split or the reason for a vote, the list opens with the server's sentence at its top. A vote for an option no longer on the item is refused with a sentence that says to reload. It reaches production with the next release. [built] {R-0963, R-0980}
 - A version you have chosen is lit without a box drawn round its family picture. [built] {R-0337}
 - "None" is the last choice in the relationship field, as it is for the three variables. [built] {R-0337}
 - A Back button sits beside Next, so a row of the list that moved you on can be walked back. [built] {R-0337}
@@ -736,7 +738,7 @@ What it is for: closing what the vote could not, and ratifying the record.
 - The list travels to that card rather than jumping to it, so the room sees which way it moved. [built] {R-0341}
 - A choice made on an item never moves it: it stays where the sort put it, collapses to one line saying the words of the version the room kept or that it was left unresolved, and tapping that line opens the card again with the choice lit. Only the order chips in the list order the page again. [built] {R-0341}
 - Every open item must be given one of three choices: keep a version, change it, or mark it unresolved. [built] {R-0257}
-- An item every coder voted the same option on needs no choice: it is listed with the agreed ones, still opens and can still be decided otherwise, and ratify writes in the option they all picked. A missing vote, a different vote or a vote to drop leaves the item open. [built] {R-1021}
+- An item every coder voted the same option on needs no choice: it is listed with the agreed ones, still opens and can still be decided otherwise, and ratify writes in the option they all picked. A missing vote, a different vote or a vote to drop leaves the item open. It reaches production with the next release. [built] {R-1021}
 - The ratify button stays dead until every open item has a choice, and says how many still need one. [built] {R-0257}
 - Each choice made in the meeting is a decision, and only decided events feed the coding guidelines; plenty stay unresolved for a while, and that is expected. [built] {R-0309}
 - An item marked unresolved is kept as data and left out of the agreed record. [built] {R-0250}
@@ -755,9 +757,9 @@ What it is for: closing what the vote could not, and ratifying the record.
 - Under the versions are the two other choices, "change…" and "mark unresolved"; the meeting keeps its "change…". [built] {R-0339, R-1006}
 - A vote is a coder's last word: a coder who voted for an opinion stands on that version's side, whatever they wrote; a coder who voted drop is named on the "left this event out" line and on no version's side; a coder who left the item out and has not voted is counted on that line ("= 1", or "+ 1" after the names). A vote made with "change…" on the ballot does not count until its coder picks or drops. [built] {R-0252, R-1005}
 - A version row carries the initials of the coders who wrote it or voted for it, the admin's own included, and no count. [built] {R-0342}
-- Under each option, the voters who gave no reason are named in one list, then each voter who gave one has a row: the name, and the reason in full beside it. A drop voter's reason is under "left this event out" the same way. [built] {R-1019}
+- Under each option, the voters who gave no reason are named in one list, then each voter who gave one has a row: the name, and the reason in full beside it. A drop voter's reason is under "left this event out" the same way. It reaches production with the next release. [built] {R-1019}
 - A coder who wrote several entries for one item has one version row for them, one line per entry, as on the ballot, so a vote stands under one row only. [built] {R-0252, R-0970}
-- The meeting's rows for an item are the ballot's options, in the ballot's order and wording: versions the ballot merged are one row, with everyone who wrote or voted for any of them under it. Keeping the row stores the entries of the coder whose wording leads it, and an item kept with another of its versions lights the same row. An option nobody stands behind any more has no row. [built] {R-1020}
+- The meeting's rows for an item are the ballot's options, in the ballot's order and wording: versions the ballot merged are one row, with everyone who wrote or voted for any of them under it. Keeping the row stores the entries of the coder whose wording leads it, and an item kept with another of its versions lights the same row. An option nobody stands behind any more has no row. It reaches production with the next release. [built] {R-1020}
 - Structure cards are laid out like the event cards: the version rows and the family picture line up the same way. [built] {R-0338}
 - Work on the screens goes on while the meeting screen is being read; a page reloading under you is accepted. [built] {R-0338}
 - How many people and bonds the cut holds is a count on the header's line of figures. [built] {R-0326, R-0340}
