@@ -69,6 +69,30 @@ export class MemoryLocks {
   }
 }
 
+const JSON_TYPE = "application/json";
+
+/** The fields each write of an unsent recording takes, by doc/API.md. */
+const TAKES = { POST: ["file_name"], PATCH: ["state", "seconds", "voices", "title", "recorded_on"] };
+
+/** A request the contract does not take fails its test: it is a mistake in the
+ * page, not an answer the page is to live with. */
+function heed(request: string, { headers, body }: RequestInit): void {
+  const [method, path] = request.split(" ");
+  const type = (headers as Record<string, string> | undefined)?.["Content-Type"];
+  const refuse = (why: string) => {
+    throw new Error(`Against doc/API.md: ${request}: ${why}`);
+  };
+  if (method === "PUT" && (type !== "application/octet-stream" || !(body instanceof Blob))) refuse("a piece is raw bytes");
+  if (method === "POST" && path.endsWith("/parts") && body !== undefined) refuse("a new part takes no body");
+  if (!(method === "PATCH" || path === "/recordings") || method === "GET") return;
+  if (type !== JSON_TYPE || typeof body !== "string") return refuse("the body is a JSON object");
+  const sent = JSON.parse(body) as unknown;
+  if (sent === null || typeof sent !== "object" || Array.isArray(sent)) return refuse("the body is a JSON object");
+  const unknown = Object.keys(sent).filter((name) => !TAKES[method as keyof typeof TAKES].includes(name));
+  if (unknown.length) refuse(`unknown ${unknown.join(", ")}`);
+  if ("state" in sent && sent.state !== RecordingState.Stopped) refuse("a state is set only to stopped");
+}
+
 /** The server's unsent recordings, answering as doc/API.md says. */
 export class MemoryServer {
   rows = new Map<number, UnsentRecording>();
@@ -101,6 +125,7 @@ export class MemoryServer {
     this.asked.push(request);
     this.busiest = Math.max(this.busiest, ++this.busy);
     try {
+      heed(request, init);
       const fault = await this.fault(request);
       if (fault) return fault;
       const answer = await this.answer(request, new URLSearchParams(query), init.body as string | Blob);
@@ -138,6 +163,8 @@ export class MemoryServer {
       this.rows.delete(row.id);
       return new Response(null, { status: 204 });
     }
+    if (method !== "GET" && row.state === RecordingState.Expired)
+      return new Response("That recording expired on 30 December 2026.", { status: 410 });
     if (method === "PUT") return this.piece(row, Number(query.get("part")), Number(n), await (body as Blob).text());
     if (method === "POST") {
       if (row.state !== RecordingState.Recording) return new Response("It takes no more sound.", { status: 409 });

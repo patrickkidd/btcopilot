@@ -33,6 +33,7 @@ import { store } from "../src/store";
 import type { Person } from "../src/types";
 import { Unsent } from "../src/unsent";
 import { UnsentDevice } from "../src/unsentdevice";
+import { toast } from "../src/toast";
 import { MemoryLocks, MemoryServer, MemoryShelf } from "./shelf";
 
 vi.mock("../src/toast", () => ({ toast: vi.fn() }));
@@ -1331,6 +1332,28 @@ describe("the recordings the box, the device and the server hold", () => {
     Object.assign(row, { bytes: 9, updated_at: new Date(server.now()).toISOString() });
     await page.box.look();
     expect(page.recorder.withdraw).toHaveBeenCalledOnce();
+  });
+
+  // R-1055, R-1059
+  it.each(["expired", "removed"])("shows nothing when the server answers a waiting offer that its recording has %s, and the next list settles the box", async (how) => {
+    vi.mocked(toast).mockClear();
+    const row = server.left(7, { seconds: 65 }, 125_000);
+    const page = opened();
+    const offered = waiting(page);
+    page.box.opened();
+    await settle();
+    if (how === "expired") row.state = api.RecordingState.Expired;
+    else server.rows.clear();
+    offered().beat();
+    await settle();
+    offered().beat();
+    await settle();
+    expect(server.asked.filter((one) => one.startsWith("PATCH"))).toHaveLength(1);
+    expect([page.recorder.withdraw.mock.calls.length, page.box.has(), vi.mocked(toast).mock.calls]).toEqual([0, false, []]);
+    await page.box.look();
+    await settle();
+    expect(page.recorder.withdraw).toHaveBeenCalled();
+    expect(page.box.clip?.stage).toBe(how === "expired" ? Stage.Expired : undefined);
   });
 
   // R-1055, R-1057

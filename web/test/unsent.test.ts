@@ -368,3 +368,31 @@ it("tells the server of one offered here that another device made, without touch
   await settle();
   expect(server.asked).toHaveLength(1);
 });
+
+// R-1055
+it("says a recording is alive with an empty JSON object and nothing else, as the contract has it", async () => {
+  const row = server.left(7, { seconds: 65 }, 60_000);
+  const unsent = unsentOf({ row: 1, seconds: 65 }, []);
+  Object.assign(unsent, { row: { ...row }, alone: true });
+  const fetched = vi.fn(server.fetch);
+  vi.stubGlobal("fetch", fetched);
+  void sendOn(unsent, wait);
+  unsent.beat();
+  await settle();
+  expect(fetched).toHaveBeenCalledOnce();
+  const [url, init] = fetched.mock.calls[0];
+  expect([url, init.method, init.body]).toEqual(["/app/recordings/1", "PATCH", "{}"]);
+  expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+});
+
+// R-1055
+it("fails a test whose page sends what the contract does not take", async () => {
+  server.left(7);
+  const headers = { "Content-Type": "application/json" };
+  const patch = (init: RequestInit) => server.fetch("/app/recordings/1", { method: "PATCH", ...init });
+  await expect(patch({ headers })).rejects.toThrow("Against doc/API.md");
+  await expect(patch({ body: "{}" })).rejects.toThrow("Against doc/API.md");
+  await expect(patch({ headers, body: '{"alive": true}' })).rejects.toThrow("unknown alive");
+  await expect(patch({ headers, body: '{"state": "recording"}' })).rejects.toThrow("only to stopped");
+  expect((await patch({ headers, body: "{}" })).status).toBe(200);
+});
