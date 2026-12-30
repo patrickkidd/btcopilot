@@ -901,12 +901,72 @@ describe("the recordings the box, the device and the server hold", () => {
     expect([server.sound.get(1), stops > 0]).toEqual(["made", true]);
   });
 
-  // R-1055
-  it("does not sign out over a recording the server refused for good", async () => {
-    server.fault = (request) => (request.startsWith("PUT") ? new Response("over 500 MB", { status: 413 }) : null);
+  // R-1055, R-1056
+  it.each([403, 413, 0, 500])("signs out over sound the server does not take (%s), and keeps it on the phone for that person alone", async (status) => {
+    vi.mocked(toast).mockClear();
+    server.fault = (request) =>
+      !request.startsWith("PUT") ? null : status ? new Response("Forbidden", { status }) : silent();
     const page = opened();
     await page.record();
-    await expect(page.box.signingOut()).rejects.toMatchObject({ status: 413 });
+    page.box.clear();
+    diagram = 8;
+    await page.box.signingOut();
+    page.box.signedOut();
+    await settle();
+    expect(page.box.has()).toBe(false);
+    expect(shelf.pieces()).toBe(1);
+    const other = opened("bob");
+    diagram = 7;
+    other.box.opened();
+    await settle();
+    expect([other.box.has(), other.recorder.offer.mock.calls.length]).toEqual([false, 0]);
+    const asked = server.asked.length;
+    await other.box.signingOut();
+    other.box.signedOut();
+    await settle();
+    expect([shelf.pieces(), server.asked.length]).toEqual([1, asked]);
+    server.fault = () => null;
+    const back = opened();
+    back.box.opened();
+    await settle();
+    expect(back.box.clip.stage).toBe(Stage.Transcribing);
+    expect([server.sound.get(1), server.transcripts, shelf.pieces()]).toEqual(["made", 1, 0]);
+  });
+
+  // R-1055
+  it("shows a refused one again, with its arrow, when the same person signs in again and it is still refused", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? new Response("Forbidden", { status: 403 }) : null);
+    const page = opened();
+    await page.record();
+    await page.box.signingOut();
+    page.box.signedOut();
+    await settle();
+    const back = opened();
+    back.box.opened();
+    await settle();
+    expect(lookOf(back.box.clip)).toMatchObject({ out: true, again: true });
+  });
+
+  // R-1055, R-1056
+  it("leaves at sign-out what another tab still holds the only copy of, and what is still to be deleted on the server", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    await opened().record();
+    const second = opened("ann", true, true);
+    server.fault = (request) => (/PUT|DELETE/.test(request) ? silent() : null);
+    second.box.pick(wav());
+    await settle();
+    second.box.clear(true);
+    await settle();
+    await second.box.signingOut();
+    second.box.signedOut();
+    await settle();
+    expect(shelf.pieces()).toBe(1);
+    server.fault = () => null;
+    pages[0].close();
+    diagram = 8;
+    void opened().box.offer();
+    await settle();
+    expect([...server.rows.keys()]).toEqual([1]);
   });
 
   // R-1055, R-1061
@@ -919,17 +979,7 @@ describe("the recordings the box, the device and the server hold", () => {
     await settle();
     expect(second.recorder.offer).toHaveBeenCalledOnce();
     expect([second.box.has(), server.rows.size]).toEqual([true, 1]);
-  });
-
-  // R-1055
-  it("does not sign out while sound is only on the phone and cannot be sent", async () => {
-    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
-    const page = opened();
-    await page.record();
-    await expect(page.box.signingOut()).rejects.toBeInstanceOf(api.Failed);
-    expect(page.box.has()).toBe(true);
-    expect(shelf.pieces()).toBe(1);
-  });
+  });;
 
   // R-1056
   it("never shows a person what another left on the same phone", async () => {
@@ -1141,6 +1191,45 @@ describe("the recordings the box, the device and the server hold", () => {
     box.clear(true);
     await settle();
     expect([box.has(), server.rows.size]).toEqual([false, 0]);
+  });
+
+  // R-1059
+  it.each(["stopped", "still being made"])("shows Expired for one %s whose sound is still here, takes any offer of it down, and signs out over it", async (how) => {
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    const first = opened();
+    await first.record();
+    if (how === "stopped") await first.stop();
+    server.rows.get(1)!.state = api.RecordingState.Expired;
+    server.rows.get(1)!.bytes = 1;
+    server.fault = () => null;
+    server.asked = [];
+    const page = opened();
+    page.recorder.offer.mockImplementation(() => new Promise((done) => page.recorder.withdraw.mockImplementation(() => done(null))));
+    page.box.opened();
+    await settle();
+    expect([page.box.clip?.stage, server.rows.size]).toEqual([Stage.Expired, 1]);
+    expect(server.asked.some((one) => /PUT|parts/.test(one))).toBe(false);
+    expect(page.box.holding()).toBe(false);
+    await page.box.signingOut();
+    page.box.clear(true);
+    await settle();
+    expect([page.box.has(), server.rows.size, shelf.kept.size]).toEqual([false, 0, 0]);
+  });
+
+  // R-1059
+  it("lets an expired one go once it was removed on another device, though its sound is still here", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    await kinds["a recording made in the app"](opened());
+    Object.assign(server.rows.get(1)!, { state: api.RecordingState.Expired, bytes: 1 });
+    server.fault = () => null;
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect(box.clip.stage).toBe(Stage.Expired);
+    server.rows.clear();
+    await box.look();
+    await settle();
+    expect([box.has(), shelf.kept.size]).toEqual([false, 0]);
   });
 
   // R-1059

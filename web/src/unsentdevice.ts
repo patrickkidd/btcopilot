@@ -112,12 +112,10 @@ export class UnsentDevice {
     return found.sort((a, b) => a.about.started - b.about.started);
   }
 
-  /** Signed out: nothing of the person's stays on the device. */
-  async forget(): Promise<void> {
-    try {
-      await (await this.shelf()).clear([this.who]);
-    } catch (why) {
-      noStorage(why);
-    }
+  /** Signed out: what is known of the person's recordings goes, but for `kept`
+   * and for what another tab still has to send or to delete on the server. */
+  async clear(kept: Set<string>): Promise<void> {
+    for (const one of await this.all())
+      if (!kept.has(one.id) && !one.about.removed && !(await one.sound()).some((part) => part.length)) one.forget();
   }
 }

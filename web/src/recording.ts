@@ -371,6 +371,12 @@ export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance
   );
 }
 
+/** The longest title the server takes. */
+const TITLE_CHARS = 255;
+
+export const titleField = (title: string): string =>
+  `<input class="rwhen said" type="text" maxlength="${TITLE_CHARS}" data-name="title" aria-label="Title" value="${esc(title)}">`;
+
 export class Recording {
   private scrim = el("div", "fs-scrim");
   private sheet = el(
@@ -627,8 +633,7 @@ export class Recording {
       `<input class="rwhen said" type="date" data-name="date" aria-label="Date" ` +
       `value="${esc(this.draft.date)}"></div>` +
       `<div class="row side"><div class="rmain"><div class="r1 rtitle">Title</div></div>` +
-      `<input class="rwhen said" type="text" data-name="title" aria-label="Title" ` +
-      `value="${esc(this.draft.title)}"></div>`
+      `${titleField(this.draft.title)}</div>`
     );
   }
 

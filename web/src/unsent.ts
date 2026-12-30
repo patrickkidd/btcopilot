@@ -57,6 +57,8 @@ export class Unsent {
   row: api.UnsentRecording | null = null;
   /** Discarded, removed, or its person signed out. */
   removed = false;
+  /** Recorded into on this page: it never expires here, whatever its row does. */
+  fresh = false;
   /** The server refused its sound for good, until it is tried again. */
   refused = false;
   private runs: Run[];
@@ -125,6 +127,7 @@ export class Unsent {
   add(piece: Blob, seconds: number, missed: number, kind: string): void {
     this.full ||= piece.size > this.room();
     if (this.full) return;
+    this.fresh = true;
     const run = this.runs.at(-1)!;
     run.sound.push(piece);
     run.size += piece.size;
@@ -214,8 +217,14 @@ export class Unsent {
     return !!this.row && this.row.state !== api.RecordingState.Recording && this.row.state !== api.RecordingState.Stopped;
   }
 
+  /** Kept too long: the server takes nothing of it any more. */
+  expired(): boolean {
+    return this.row?.state === api.RecordingState.Expired && !this.fresh;
+  }
+
   /** Nothing to tell the server until more sound comes. */
   idle(): boolean {
+    if (this.expired()) return true;
     // before its first sound the server need not hear of it
     if (!this.size && !this.due && this.runs.every((run) => run.part !== null)) return true;
     return !!this.row && this.up() && !this.untold(this.row);
@@ -235,6 +244,11 @@ export class Unsent {
 
   private async next(): Promise<void> {
     const { about, row } = this;
+    if (row?.state === api.RecordingState.Expired) {
+      // what was recorded since goes up with the rest that is here, as a new one
+      if (this.fresh) this.anew();
+      return;
+    }
     try {
       if (!row) await this.read(about.row);
       else if (this.untold(row))
@@ -244,7 +258,10 @@ export class Unsent {
       // it may have been written all the same
       if (row && error instanceof api.Failed && error.silent) this.wrote = Infinity;
       // gone from the server while its sound is still here: it goes up as a new one
-      if (error instanceof api.Failed && (error.status === 404 || error.status === 410) && (this.whole() || !this.up())) this.anew();
+      const status = error instanceof api.Failed ? error.status : null;
+      if ((status === 404 && (this.whole() || !this.up())) || (status === 410 && this.fresh)) this.anew();
+      // expired: its row, read again, says so
+      else if (status === 410) this.reread();
       throw error;
     }
   }
@@ -351,24 +368,23 @@ export class Unsent {
   held(row: api.UnsentRecording): void {
     this.row = row;
     if (this.settled() && row.state !== api.RecordingState.Failed) this.giveUp();
-    if (this.about.title === undefined) this.fit();
+    if (this.about.title === undefined && !this.settled()) this.fit();
     if (this.about.row !== row.id) this.kept.mark({ row: row.id, diagram: row.diagram_id });
     if (!this.about.stopped || !this.size || !this.up()) return;
     this.empty();
     this.kept.silence();
   }
 
-  /** All the sound that is here goes to the server now, or it says why not.
-   * Stop then goes too, and its answer, which waits on AssemblyAI, is not
-   * waited for. */
+  /** The sound that is here goes to the server now, for as long as the server
+   * takes it. Once it has all, Stop goes too, and its answer, which waits on
+   * AssemblyAI, is not waited for. */
   async finish(): Promise<void> {
     while (!this.risen())
       try {
         await this.step();
       } catch (error) {
-        // sent, or removed on another device: nothing of it is left to keep
-        if (error instanceof api.Failed && error.status === 404 && !this.whole()) return;
-        throw error;
+        if (!(error instanceof api.Failed)) throw error;
+        return console.warn(error.message);
       }
     const { row } = this;
     if (!this.about.stopped || !row || this.settled() || this.missing()) return;
@@ -379,15 +395,25 @@ export class Unsent {
   }
 
   private risen(): boolean {
-    if (!this.about.stopped) return this.idle();
+    if (!this.about.stopped || this.expired()) return this.idle();
     return this.missing() || (!!this.row && this.up() && !this.untold(this.row));
   }
 
   /** Nothing of it is kept here any more. */
   leave(): void {
+    this.rest();
+    this.kept.forget();
+  }
+
+  /** This page does nothing more for it; what the device keeps of it stays. */
+  rest(): void {
     this.removed = true;
     this.wake();
-    this.kept.forget();
+  }
+
+  /** Some of its sound is nowhere but on this device. */
+  only(): boolean {
+    return this.whole() && !this.up();
   }
 
   /** The person discarded or removed it: its sound goes from here at once.

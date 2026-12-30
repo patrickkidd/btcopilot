@@ -344,7 +344,7 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
         return null;
       }
       // it has expired, and its row says so
-      if (error.status === EXPIRED && !unsent.whole()) {
+      if (error.status === EXPIRED && !unsent.fresh) {
         unsent.reread();
         continue;
       }
@@ -919,13 +919,13 @@ export class Attachment {
       const { unsent } = clip;
       const row = rows.find((one) => one.id === unsent.about.row);
       if (!row) {
-        if (unsent.about.row !== undefined && known.has(unsent.about.row) && !unsent.whole()) this.left(clip);
+        if (unsent.about.row !== undefined && known.has(unsent.about.row) && (!unsent.whole() || unsent.expired())) this.left(clip);
       } else if (!unsent.about.stopped && row.state !== api.RecordingState.Recording) {
         // kept on another device while it was offered here
         unsent.stop();
         this.recorder.withdraw(unsent);
         void this.transcribe(clip);
-      } else if (row.state === api.RecordingState.Expired && clip.stage !== Stage.Expired && !unsent.whole()) {
+      } else if (row.state === api.RecordingState.Expired && clip.stage !== Stage.Expired && !unsent.fresh) {
         unsent.held(row);
         if (this.asking === clip) this.unasked();
         void this.transcribe(clip);
@@ -1075,29 +1075,36 @@ export class Attachment {
   }
 
   /** Signing out keeps every recording not sent: one being made is stopped,
-   * and all of its sound goes to the server while the session still holds, as
-   * does what the person removed from it. When that cannot be done, there is no signing out. */
+   * and its sound goes to the server while the session still holds, as does
+   * what the person removed from it. What the server does not take is no reason
+   * to stay signed in. */
   async signingOut(): Promise<void> {
     if (this.recorder.finish()) await Promise.all([this.recording, this.offering]);
     await (this.gathered ??= this.gather());
-    try {
-      for (const clip of [this.clip, ...this.aside]) await clip?.unsent.finish();
-      for (const unsent of this.leaving) await unsent.remove();
-    } catch (error) {
-      toast(api.whatFailed(error, (words) => words), true);
-      throw error;
-    }
+    for (const clip of [this.clip, ...this.aside]) await clip?.unsent.finish();
+    for (const unsent of this.leaving)
+      try {
+        await unsent.remove();
+      } catch (error) {
+        if (!(error instanceof api.Failed)) throw error;
+        console.warn(error.message);
+      }
   }
 
-  /** Signed out: nothing of what was not sent stays on the device or in the
-   * box. */
+  /** Signed out: nothing of the person's stays in the box, and on the device
+   * only sound that is nowhere else, and that a recording is still to be deleted
+   * on the server, each for when the same person signs in again (R-1055). */
   signedOut(): void {
-    for (const clip of [this.clip, this.going, ...this.aside]) clip?.unsent.leave();
+    const ours = this.hand();
+    for (const unsent of ours)
+      if (unsent.only() || this.leaving.has(unsent)) unsent.rest();
+      else unsent.leave();
     this.aside = [];
+    this.leaving.clear();
     this.open = false;
     this.looks += 1;
     this.empty();
-    void this.device.forget();
+    void this.device.clear(new Set(ours.map((one) => one.kept.id)));
   }
 
   private empty(): void {
@@ -1124,7 +1131,7 @@ export class Attachment {
   holding(): boolean {
     return (
       this.recorder.making() ||
-      this.hand().some((one) => one.whole() && !one.up() && !(one.refused && one.kept.safe && one !== this.clip?.unsent))
+      this.hand().some((one) => one.only() && !one.expired() && !(one.refused && one.kept.safe && one !== this.clip?.unsent))
     );
   }
 

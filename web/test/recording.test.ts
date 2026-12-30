@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { saveSpeakers, SuggestedWho, type Suggested } from "../src/api";
 import {
   dayOf,
+  titleField,
   drafted,
   guessed,
   namedFor,
@@ -218,6 +219,11 @@ it("reopens a sent recording's speakers as the thread names them, lettered by wh
   expect(asked[0][1]).toMatch(/\/sessions\/9$/);
   expect(asked[0][2]).toEqual({ speakers });
   vi.unstubAllGlobals();
+});
+
+// R-1010
+it("takes no more than 255 characters in the title field", () => {
+  expect(titleField("Talk")).toContain('type="text" maxlength="255" data-name="title"');
 });
 
 // R-1031

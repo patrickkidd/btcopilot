@@ -396,3 +396,32 @@ it("fails a test whose page sends what the contract does not take", async () => 
   await expect(patch({ headers, body: '{"state": "recording"}' })).rejects.toThrow("only to stopped");
   expect((await patch({ headers, body: "{}" })).status).toBe(200);
 });
+
+// R-1059
+it("sends nothing more for one that has expired while its sound is still here, and nothing breaks", async () => {
+  server.left(7, { state: RecordingState.Expired });
+  const cut = unsentOf({ row: 1, seconds: 4 }, [new Blob(["made"]), new Blob([" more"])]);
+  let broke: unknown = null;
+  void sendOn(cut, wait).catch((error: unknown) => (broke = error));
+  await settle();
+  cut.beat();
+  await settle();
+  expect([broke, server.asked]).toEqual([null, ["GET /recordings/1"]]);
+  const stopped = unsentOf({ row: 1, seconds: 4, stopped: true }, [new Blob(["made"]), new Blob([" more"])]);
+  await stopped.finish();
+  expect([stopped.settled(), server.asked.filter((one) => !one.startsWith("GET"))]).toEqual([true, []]);
+});
+
+// R-1055, R-1059
+it("sends what is recorded into an expired one, with the sound here before it, as a recording of its own", async () => {
+  server.left(7, { state: RecordingState.Expired });
+  const unsent = unsentOf({ row: 1, seconds: 4 }, [new Blob(["made"])]);
+  const sending = sendOn(unsent, wait);
+  await settle();
+  unsent.goOn();
+  say(unsent, " then", 5);
+  await settle();
+  unsent.stop();
+  await sending;
+  expect([server.sound.get(2), unsent.about.row]).toEqual(["made then", 2]);
+});

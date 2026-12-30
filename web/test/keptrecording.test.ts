@@ -46,8 +46,11 @@ it("keeps several apart, the oldest first, and never one person's among another'
   await recorded({ started: 2000 }).written();
   await recorded({}, device("bob")).written();
   expect((await device().all()).map((one) => one.about.started)).toEqual([2000, 3000]);
-  await device().forget();
-  expect(await device().all()).toEqual([]);
+  const [older, newer] = await device().all();
+  older.silence();
+  await older.written();
+  await device().clear(new Set());
+  expect((await device().all()).map((one) => one.id)).toEqual([newer.id]);
   expect(await text(await (await device("bob").all())[0].sound())).toBe(ALL);
 });
 

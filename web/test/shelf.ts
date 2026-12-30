@@ -184,6 +184,7 @@ export class MemoryServer {
     const row: UnsentRecording = {
       get parts() {
         const held = (what: "pieces_held" | "bytes") => this[what] - later.reduce((all, one) => all + one[what], 0);
+        if (this.state === RecordingState.Expired) return [];
         return [{ part: 1, pieces_held: held("pieces_held"), bytes: held("bytes") }, ...later];
       },
       id: ++this.made, diagram_id: diagram, state: RecordingState.Recording, file_name, pieces_held: 0, bytes: 0,
