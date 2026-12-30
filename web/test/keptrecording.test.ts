@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { About } from "../src/keptrecording";
-import { UnsentDevice } from "../src/unsentdevice";
-import { MemoryShelf } from "./shelf";
+import { deviceShelf, UnsentDevice } from "../src/unsentdevice";
+import { MemoryLocks, MemoryShelf } from "./shelf";
 
 const about: About = { kind: "audio/mp4", started: 1000, seconds: 0, missed: 0, diagram: 7 };
 const WORDS = ["one ", "two ", "three ", "four ", "five ", "six ", "seven ", "eight ", "nine ", "ten ", "eleven ", "twelve"];
@@ -9,7 +9,7 @@ const ALL = WORDS.join("");
 
 let memory: MemoryShelf;
 let warn: ReturnType<typeof vi.spyOn>;
-const device = (who = "ann") => new UnsentDevice(who, async () => memory);
+const device = (who = "ann") => new UnsentDevice(who, async () => memory, new MemoryLocks().page());
 const text = (pieces: Blob[]) => new Blob(pieces).text();
 
 beforeEach(() => {
@@ -102,7 +102,22 @@ it("goes on recording in memory when the device will not store it, and says so i
   expect(warn.mock.calls[0][0]).toContain("The device does not keep the recording");
   const none = new UnsentDevice("ann", async () => {
     throw new DOMException("No storage on this device", "NotSupportedError");
-  });
+  }, new MemoryLocks().page());
   await recorded({}, none).written();
   expect(await none.all()).toEqual([]);
+});
+
+// R-1056
+it("deletes the storage an earlier build of the page left its recordings in", async () => {
+  const deleted: string[] = [];
+  const refusal = new DOMException("Private browsing", "InvalidStateError");
+  vi.stubGlobal("indexedDB", {
+    deleteDatabase: (name: string) => void deleted.push(name),
+    open: () => {
+      throw refusal;
+    },
+  });
+  await expect(deviceShelf()).rejects.toBe(refusal);
+  expect(deleted).toEqual(["recording"]);
+  vi.unstubAllGlobals();
 });

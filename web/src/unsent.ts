@@ -43,6 +43,8 @@ export class Unsent {
   private going: Promise<void> | null = null;
   private wake: () => void = () => {};
   private most = PIECE_BYTES;
+  /** Stop got no answer: how the sending went is known only from the row. */
+  private unanswered = false;
 
   /** `sound` is what this page holds of it, from its start. */
   constructor(
@@ -124,7 +126,7 @@ export class Unsent {
   private async next(): Promise<void> {
     const { about, row } = this;
     try {
-      if (!row) this.held(await (about.row === undefined ? this.begun() : api.unsentRecording(about.row)));
+      if (!row) await this.read(about.row);
       else if (this.untold(row))
         this.held(await api.changeRecording(row.id, { title: bare(this.name), recorded_on: dayOf({ lastModified: about.started }), ...this.length() }));
       else if (!this.up()) await this.piece(row);
@@ -134,6 +136,17 @@ export class Unsent {
       if (error instanceof api.Failed && (error.status === 404 || error.status === 410) && this.whole()) this.anew();
       throw error;
     }
+  }
+
+  private async read(id: number | undefined): Promise<void> {
+    const row = await (id === undefined ? this.begun() : api.unsentRecording(id));
+    this.held(row);
+    if (!this.unanswered) return;
+    this.unanswered = false;
+    if (row.state !== api.RecordingState.Failed) return;
+    // what Stop would have answered, so it is asked again as after that answer
+    this.row = { ...row, state: api.RecordingState.Stopped };
+    throw new api.Failed(503, `PATCH /recordings/${row.id}`, "The sending to AssemblyAI failed");
   }
 
   private begun(): Promise<api.UnsentRecording> {
@@ -162,14 +175,20 @@ export class Unsent {
   }
 
   private async end(row: api.UnsentRecording): Promise<void> {
-    const first = row.state === api.RecordingState.Recording;
     try {
-      this.held(await api.changeRecording(row.id, { state: api.RecordingState.Stopped, ...(first ? this.length() : {}) }));
+      this.held(await api.changeRecording(row.id, this.ending(row)));
     } catch (error) {
+      if (!(error instanceof api.Failed)) throw error;
       // unanswered, it may still be on its way to AssemblyAI: the row says so
-      if (error instanceof api.Failed) this.row = error.silent ? null : { ...row, state: api.RecordingState.Stopped };
+      this.unanswered = error.silent;
+      this.row = error.silent ? null : { ...row, state: api.RecordingState.Stopped };
       throw error;
     }
+  }
+
+  private ending(row: api.UnsentRecording): api.RecordingChange {
+    const first = row.state === api.RecordingState.Recording;
+    return { state: api.RecordingState.Stopped, ...(first ? this.length() : {}) };
   }
 
   /** The server's answer. Once it holds all of a stopped recording, the sound
@@ -183,16 +202,29 @@ export class Unsent {
     this.kept.silence();
   }
 
-  /** All that is here goes to the server now, or it says why not. */
+  /** All the sound that is here goes to the server now, or it says why not.
+   * Stop then goes too, and its answer, which waits on AssemblyAI, is not
+   * waited for. */
   async finish(): Promise<void> {
-    const done = () => (this.about.stopped ? !!this.row && this.row.state !== api.RecordingState.Recording : this.idle());
-    while (!done() && !this.missing())
+    while (!this.risen())
       try {
         await this.step();
       } catch (error) {
-        // AssemblyAI would not take it, but the server holds all of it
-        if (this.row?.state !== api.RecordingState.Stopped) throw error;
+        // sent, or removed on another device: nothing of it is left to keep
+        if (error instanceof api.Failed && error.status === 404 && !this.whole()) return;
+        throw error;
       }
+    const { row } = this;
+    if (!this.about.stopped || !row || this.settled() || this.missing()) return;
+    api.changeRecording(row.id, this.ending(row)).catch((error) => {
+      if (!(error instanceof api.Failed)) throw error;
+      console.warn(error.message);
+    });
+  }
+
+  private risen(): boolean {
+    if (!this.about.stopped) return this.idle();
+    return this.missing() || (!!this.row && this.up() && !this.untold(this.row));
   }
 
   /** Nothing of it is kept here any more. */

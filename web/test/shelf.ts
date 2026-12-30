@@ -37,6 +37,38 @@ export class MemoryShelf implements Shelf {
   }
 }
 
+/** The browser's locks among the pages of one device: each is a page's until
+ * that page closes. */
+export class MemoryLocks {
+  private holders = new Map<string, object>();
+  private queue: { name: string; page: object; take: () => void }[] = [];
+
+  /** The locks as one page sees them. */
+  page() {
+    const page = {
+      request: (name: string, options: LockOptions, held: (lock: Lock | null) => unknown) => {
+        const take = () => {
+          this.holders.set(name, page);
+          held({ name, mode: "exclusive" });
+        };
+        if (!this.holders.has(name)) take();
+        else if (options.ifAvailable) held(null);
+        else this.queue.push({ name, page, take });
+      },
+      close: () => {
+        this.queue = this.queue.filter((one) => one.page !== page);
+        for (const [name, holder] of [...this.holders]) {
+          if (holder !== page) continue;
+          this.holders.delete(name);
+          const next = this.queue.findIndex((one) => one.name === name);
+          if (next >= 0) this.queue.splice(next, 1)[0].take();
+        }
+      },
+    };
+    return page as unknown as LockManager & { close: () => void };
+  }
+}
+
 /** The server's unsent recordings, answering as doc/API.md says. */
 export class MemoryServer {
   rows = new Map<number, UnsentRecording>();
@@ -47,7 +79,7 @@ export class MemoryServer {
   transcripts = 0;
   /** Answers in the place of the server's own, given the request: a status
    * and its words, or a lost connection. */
-  fault: (request: string) => Response | null = () => null;
+  fault: (request: string) => Response | Promise<Response> | null = () => null;
   /** The server does what is asked, and its answer never arrives. */
   mute: (request: string) => boolean = () => false;
   /** Where a stopped recording has got by the next read. */
@@ -67,7 +99,7 @@ export class MemoryServer {
     this.asked.push(request);
     this.busiest = Math.max(this.busiest, ++this.busy);
     try {
-      const fault = this.fault(request);
+      const fault = await this.fault(request);
       if (fault) return fault;
       const answer = await this.answer(request, new URLSearchParams(query), init.body as string | Blob);
       if (this.mute(request)) throw new TypeError("Load failed");

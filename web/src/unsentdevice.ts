@@ -1,6 +1,8 @@
 import { type About, type Key, KeptRecording, Part, type Shelf } from "./keptrecording";
 
 const DATABASE = "recordings";
+/** Where a build of the page that was never released kept them. */
+const EARLIER = "recording";
 const SHELF = "kept";
 
 /** How many pieces are read back at once: a phone need never hold all of a
@@ -22,6 +24,7 @@ const below = (under: Key) => IDBKeyRange.bound(under, [...under, []]);
  * with a DOMException. */
 export async function deviceShelf(): Promise<Shelf> {
   if (typeof indexedDB === "undefined") throw new DOMException("No storage on this device", "NotSupportedError");
+  indexedDB.deleteDatabase(EARLIER);
   const opening = indexedDB.open(DATABASE, 1);
   opening.addEventListener("upgradeneeded", () => opening.result.createObjectStore(SHELF));
   await done(opening);
@@ -57,6 +60,7 @@ export class UnsentDevice {
   constructor(
     private readonly who: string,
     private readonly open: () => Promise<Shelf> = deviceShelf,
+    private readonly locks: Pick<LockManager, "request"> = navigator.locks,
   ) {}
 
   private shelf = (): Promise<Shelf> =>
@@ -65,8 +69,21 @@ export class UnsentDevice {
       throw why;
     }));
 
+  /** A recording is one page's until that page closes, however it closes:
+   * another tab leaves it alone. True once it is this page's; false when
+   * another has it, unless it is to `wait` for that one to close. */
+  hold(id: string, wait = false): Promise<boolean> {
+    return new Promise((held) => {
+      void this.locks.request(`recording ${id}`, { ifAvailable: !wait }, (lock) => {
+        held(!!lock);
+        return lock && new Promise<never>(() => {});
+      });
+    });
+  }
+
   begin(about: About): KeptRecording {
     const kept = new KeptRecording(this.shelf, this.who, crypto.randomUUID(), about);
+    void this.hold(kept.id);
     kept.mark({});
     return kept;
   }

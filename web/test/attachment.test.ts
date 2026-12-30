@@ -34,7 +34,7 @@ import { store } from "../src/store";
 import type { Person } from "../src/types";
 import { Unsent } from "../src/unsent";
 import { UnsentDevice } from "../src/unsentdevice";
-import { MemoryServer, MemoryShelf } from "./shelf";
+import { MemoryLocks, MemoryServer, MemoryShelf } from "./shelf";
 
 const pdf = () => new File(["%PDF"], "Mom's letter.pdf", { type: "application/pdf" });
 
@@ -411,6 +411,21 @@ describe("a stopped recording on its way to its transcript", () => {
   });
 
   // R-1022
+  it("tries again by itself, with no round arrow, when Stop's answer was lost and the sending then failed", async () => {
+    const clip = clipFor(null);
+    let stops = 0;
+    server.mute = (request) => {
+      if (!request.startsWith("PATCH") || ++stops !== 2) return false;
+      server.rows.get(1)!.state = api.RecordingState.Failed;
+      return true;
+    };
+    const means = new Stand(clip);
+    expect(await transcript(clip, means)).not.toBeNull();
+    expect(means.said).not.toContain("Could not be transcribed");
+    expect([server.transcripts, means.waits.length]).toEqual([2, 2]);
+  });
+
+  // R-1022
   it("waits while the server is still sending it on, begun by a Stop that got no answer", async () => {
     const clip = clipFor(null, { row: 1 }, []);
     server.begin(7, null).state = api.RecordingState.Stopped;
@@ -560,10 +575,11 @@ describe("a transcribed recording after the page reloads", () => {
   /** What a page opened anew finds of what this one kept, its sound gone. */
   async function reloaded(more: Partial<About>): Promise<Clip> {
     const shelf = new MemoryShelf();
-    const before = new UnsentDevice("ann", async () => shelf).begin(about({ row: 9 }));
+    const locks = new MemoryLocks().page();
+    const before = new UnsentDevice("ann", async () => shelf, locks).begin(about({ row: 9 }));
     before.mark(more);
     await before.written();
-    const [found] = await new UnsentDevice("ann", async () => shelf).all();
+    const [found] = await new UnsentDevice("ann", async () => shelf, locks).all();
     return clipOf(new Unsent(found, await found.sound()));
   }
 
@@ -630,17 +646,24 @@ describe("a transcribed recording after the page reloads", () => {
 describe("the recordings the box, the device and the server hold", () => {
   let server: MemoryServer;
   let shelf: MemoryShelf;
+  let locks: MemoryLocks;
+  let pages: { close: () => void }[];
   let diagram: number;
+  const boxes: { signedOut: () => void }[] = [];
 
   beforeEach(() => {
-    [server, shelf, diagram] = [new MemoryServer(), new MemoryShelf(), 7];
+    [server, shelf, locks, pages, diagram] = [new MemoryServer(), new MemoryShelf(), new MemoryLocks(), [], 7];
     server.transcribed = false;
     serve(server);
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(store, "id").mockImplementation(() => diagram);
     vi.spyOn(store, "refresh").mockResolvedValue(true);
   });
-  afterEach(() => {
+  afterEach(async () => {
+    // every page lets go, and whatever waits wakes to find it so
+    for (const box of boxes.splice(0)) box.signedOut();
+    window.dispatchEvent(new Event("online"));
+    await settle();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -648,8 +671,12 @@ describe("the recordings the box, the device and the server hold", () => {
   const settle = () => new Promise((wait) => setTimeout(wait, 20));
 
   /** The box of a page just opened, on the same device. Its recorder records
-   * until `stop`; an offer is answered with `keep`. */
-  function opened(who = "ann", keep = true) {
+   * until `stop`; an offer is answered with `keep`. The page before it is
+   * closed, unless it is `beside` it. */
+  function opened(who = "ann", keep = true, beside = false) {
+    if (!beside) for (const page of pages.splice(0)) page.close();
+    const tab = locks.page();
+    pages.push(tab);
     const bar = new Set<string>();
     const classList = { toggle: (name: string, on: boolean) => (on ? bar.add(name) : bar.delete(name)) };
     const page = { button: { hidden: false }, bar, waits: [] as (Wait | null)[] };
@@ -667,11 +694,12 @@ describe("the recordings the box, the device and the server hold", () => {
       },
     };
     const box = Object.assign(Object.create(Attachment.prototype), {
-      device: new UnsentDevice(who, async () => shelf), recorder, clip: null, aside: [], going: null, gathered: null, offering: null,
+      device: new UnsentDevice(who, async () => shelf, tab), recorder, clip: null, aside: [], going: null, gathered: null, offering: null,
       recording: null, leaving: new Set(), picked: new Picked(), row: { draw: () => {}, clear: () => {} }, button: page.button,
       field: { parentElement: { classList } }, waits: (why: Wait | null) => page.waits.push(why),
       naming: async () => null,
     });
+    boxes.push(box);
     const record = async () => {
       box.recording = box.record();
       await settle();
@@ -836,6 +864,37 @@ describe("the recordings the box, the device and the server hold", () => {
     expect(server.asked.some((one) => one.startsWith("DELETE"))).toBe(false);
     expect([server.sound.get(1), server.transcripts]).toEqual(["made", 1]);
     expect([shelf.kept.size, page.box.has()]).toEqual([0, false]);
+  });
+
+  // R-1055
+  it("signs out once the server holds all the sound, without waiting for Stop to be answered", async () => {
+    let stops = 0;
+    const page = opened();
+    await page.record();
+    server.fault = (request) => (request.startsWith("PATCH") ? (stops++, new Promise(() => {})) : null);
+    await page.box.signingOut();
+    expect([server.sound.get(1), stops > 0]).toEqual(["made", true]);
+  });
+
+  // R-1055
+  it("does not sign out over a recording the server refused for good", async () => {
+    vi.stubGlobal("document", Object.assign(document, { querySelector: () => null, createElement: () => ({ classList: { add() {}, remove() {} }, append() {} }) }));
+    server.fault = (request) => (request.startsWith("PUT") ? new Response("over 500 MB", { status: 413 }) : null);
+    const page = opened();
+    await page.record();
+    await expect(page.box.signingOut()).rejects.toMatchObject({ status: 413 });
+  });
+
+  // R-1055, R-1061
+  it("shows and offers nothing in a second tab of a recording the first is making, and offers it once the first is closed", async () => {
+    await opened().record();
+    const second = opened("ann", true, true);
+    expect(await second.box.offer()).toBe(false);
+    expect(second.recorder.offer).not.toHaveBeenCalled();
+    pages[0].close();
+    await settle();
+    expect(second.recorder.offer).toHaveBeenCalledOnce();
+    expect([second.box.has(), server.rows.size]).toEqual([true, 1]);
   });
 
   // R-1055

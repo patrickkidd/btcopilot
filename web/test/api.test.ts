@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  call, cut, Dropped, Failed, join, openVote, PATIENCE_MS, say, scribe, split, turnId, unsentRecording, unvote,
+  call, changeRecording, cut, Dropped, Failed, join, openVote, PATIENCE_MS, RecordingState, say, scribe, split, turnId, unsentRecording, unvote,
 } from "../src/api";
 import { BallotState } from "../src/types";
 
@@ -143,4 +143,14 @@ it("asks for the vote to open and reads back a cut whose vote is opening, and on
   const read = await cut(2);
   expect([read.ballot, read.vote_open_failed]).toEqual([BallotState.Built, true]);
   expect(sent[0]).toBe(`PATCH /review/cuts/2 ${JSON.stringify({ vote_opened_at: true })}`);
+});
+
+// R-1055
+it("sends Stop so that it outlives the page", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+  const fetched = vi.fn(async (_url: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", fetched);
+  await changeRecording(1, { state: RecordingState.Stopped });
+  await changeRecording(1, { seconds: 20 });
+  expect(fetched.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false]);
 });

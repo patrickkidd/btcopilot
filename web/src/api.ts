@@ -555,9 +555,9 @@ export interface RecordingChange {
 /** How long the server may take to send a recording on once it has it all. */
 const SENDING_ON_MS = 300_000;
 
-/** Stop answers only once AssemblyAI has the sound. */
+/** Stop answers only once AssemblyAI has the sound, and outlives the page. */
 export const changeRecording = (id: number, change: RecordingChange) =>
-  call<UnsentRecording>("PATCH", `/recordings/${id}`, change, change.state ? SENDING_ON_MS : undefined);
+  send<UnsentRecording>("PATCH", `${ROOT}/recordings/${id}`, change, !!change.state, change.state ? SENDING_ON_MS : undefined);
 
 /** The unsent recording as the server has it; read while it is transcribing,
  * it says how far the transcript has got. */

@@ -2,6 +2,7 @@ import * as api from "./api";
 import { AttachedRow, Kind, kindMark, lengthOf, type Look, UNNAMED, Wait } from "./attachedrow";
 import { closeX, esc } from "./dom";
 import { dragScroll } from "./drag";
+import type { KeptRecording } from "./keptrecording";
 import { Recorder } from "./recorder";
 import { bare, type Draft, drafted, fullName, respoken, type Saved, spokenDraft, stands } from "./recording";
 import { Sheet } from "./sheet";
@@ -694,24 +695,33 @@ export class Attachment {
     return !!this.clip;
   }
 
-  /** Every recording the device kept, taken up again: each goes on to the
-   * server from the bytes held there, whichever diagram is open. */
+  /** Every recording the device kept, taken up again, but for one another tab
+   * has: that one only once the tab is closed. */
   private async gather(): Promise<void> {
-    for (const kept of await this.device.all()) {
-      const sound = await kept.sound();
-      const { row, stopped } = kept.about;
-      if (!sound.length && row === undefined) {
-        kept.forget();
-        continue;
-      }
-      const clip = clipOf(new Unsent(kept, sound));
-      if (kept.about.removed) {
-        this.discard(clip.unsent);
-        continue;
-      }
-      this.aside.push(clip);
-      void (stopped ? this.transcribe(clip) : sendOn(clip.unsent));
-    }
+    for (const kept of await this.device.all())
+      if (await this.device.hold(kept.id)) await this.resume(kept);
+      else void this.inherit(kept.id);
+  }
+
+  private async inherit(id: string): Promise<void> {
+    await this.device.hold(id, true);
+    // as the other tab left it, unless it was sent or removed there
+    const kept = (await this.device.all()).find((one) => one.id === id);
+    if (!kept) return;
+    await this.resume(kept);
+    await this.offer();
+  }
+
+  /** It goes on to the server from the bytes held there, whichever diagram is
+   * open. */
+  private async resume(kept: KeptRecording): Promise<void> {
+    const sound = await kept.sound();
+    const { row, stopped, removed } = kept.about;
+    if (!sound.length && row === undefined) return kept.forget();
+    const clip = clipOf(new Unsent(kept, sound));
+    if (removed) return this.discard(clip.unsent);
+    this.aside.push(clip);
+    void (stopped ? this.transcribe(clip) : sendOn(clip.unsent));
   }
 
   private async record(): Promise<void> {
