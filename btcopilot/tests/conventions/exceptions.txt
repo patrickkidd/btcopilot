@@ -239,3 +239,6 @@ R-0903 | TEST OWED | not built: the coach coding dialog shown once after an impo
 R-0934 | TEST OWED | the page's sheet that asks which person you are is its test, with the page (FD-377)
 R-0937 | TEST OWED | the page's events, people and questions lists updating in place; their tests come with the page builder's in-place work (FD-377)
 R-0948 | TEST OWED | not built: the baseline entry on a pair and the scribe's prompt rule for when to write one, with its live eval (FD-392)
+R-1070 | WAIVED | a process ruling on when work on the meeting view resumes; no product behaviour to test (FD-393)
+R-1071 | WAIVED | a process ruling on the stage the reliability study is at; no product behaviour to test (FD-393)
+R-1072 | WAIVED | a process ruling on how answers about study features are reasoned; no product behaviour to test (FD-393)

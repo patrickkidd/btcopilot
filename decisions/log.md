@@ -2302,3 +2302,38 @@ Not ruled by Patrick; the coordinator's call, and it can be reversed.
   the two How to vote lines of R-0983 are its first case. The reason: the oracle guard forbids a
   ruling's words in the public repo and has no exemption for screen text. Reversible by moving the
   text into the rulings store and having the page read it from there.
+
+## 2026-12-30: FD-393 — the calls made without Patrick between 2026-12-22 and the merge
+
+Not ruled by Patrick; each can be reversed. Each says what was not taken.
+
+The meeting:
+- A coder's several entries for one item are one option at the meeting, as on the ballot. Not taken:
+  one option per entry, which put a voter under two options.
+- The meeting never lists an option no voter or coder stands behind. Not taken: list every ballot option.
+- An item every voter dropped still needs a choice. Not taken: settle it as left out.
+- An item every voter picked the same option on is stored with the existing status "agreed" and the
+  kept version. Not taken: a new status value, with a migration.
+- Items with votes made with "change…" are never settled without the room, since such a vote counts as none.
+- The faults the checks found on the meeting are parked until the vote is in [Oracle: R-1070]. Not
+  taken: fix them now.
+
+The review and the merge:
+- The two migrations became one that keeps the second's revision id, 1b00000000c8, because production
+  is already there. Not taken: ship two, or a new id that production would have to be stamped with.
+- Of the review's ten findings, two are tracked in doc/KNOWN_DEFECTS.md and not fixed: a coder's
+  second cut of the same case, and the third person of a triangle not compared on the ballot. The
+  vote is open and both are design questions for a later cut.
+- A date in 1970 is kept when words about when are stored, decided by doc/specs/DATA_MODEL.md. Not
+  taken: put it to Patrick.
+- The ballot's own wording of a 1 January 1970 date was left as it is, so that nothing changes for
+  voters in the middle of a vote.
+- The failing "GitGuardian Security Checks" was diagnosed: a false match on encrypted text in the
+  rulings store at an old commit (incident 39186771). It is not required for a merge. Not taken: rewrite
+  the branch's history, or exclude the folder from the scan.
+
+The rulings store:
+- The 90-day audit was decided by Claude under Patrick's statement of 2026-10-18 rather than put to
+  him item by item, which is what the store's README asks for. Six rulings are marked superseded,
+  nine more were left because tests cite them, and none was found to need him. The calls and how to
+  reverse them are in private/oracle/AUDIT_2026-12-28.md.
