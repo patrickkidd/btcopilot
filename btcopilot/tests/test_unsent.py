@@ -12,8 +12,13 @@ import io
 import pathlib
 import wave
 
+import pytest
+import requests
+from celery.schedules import crontab
+from celery.signals import beat_init
+
 import btcopilot
-from btcopilot import transcription, unsent
+from btcopilot import transcription, turns, unsent
 from btcopilot import extensions
 from btcopilot.extensions import db
 from btcopilot.models import (
@@ -21,6 +26,7 @@ from btcopilot.models import (
     ModelCall,
     Observation,
     ObservationKind,
+    RecordingState,
     Statement,
     UnsentRecording,
 )
@@ -86,7 +92,7 @@ def test_a_recording_is_made_on_the_diagram_and_listed_for_its_maker(
         0,
         0,
     )
-    assert row["bytes_left"] == transcription.MAX_BYTES
+    assert row["bytes_left"] == 500_000_000
     listed = web.get(f"/app/recordings?diagram_id={family.id}").get_json()
     assert [r["id"] for r in listed] == [kept_id(family), row["id"]]
 
@@ -141,6 +147,220 @@ def test_stop_joins_the_pieces_into_one_file_a_decoder_reads_and_starts_one_tran
     assert len(service.asked()) == 1
     assert service.asked()[0]["speech_models"] == [transcription.MODEL]
     assert service.asked()[0]["disfluencies"] is False
+
+
+@pytest.fixture
+def laptop(flask_app, test_user):
+    """The same person on a second device."""
+    flask_app.config["WTF_CSRF_METHODS"] = []
+    return other_client(flask_app, test_user)
+
+
+def held(web, token) -> dict:
+    row = made(web, token)
+    piece(web, token, row["id"], 1, b"sound")
+    return row
+
+
+def uploading(monkeypatch, service, during):
+    """What happens elsewhere while the audio is on its way to AssemblyAI."""
+    post = service.post
+
+    def slow(url, **sent):
+        if url.endswith("/upload"):
+            monkeypatch.setattr(transcription.requests, "post", post)
+            during()
+        return post(url, **sent)
+
+    monkeypatch.setattr(transcription.requests, "post", slow)
+
+
+def test_a_second_stop_while_the_audio_is_sent_starts_no_second_transcript(
+    web, laptop, token, family, service, monkeypatch
+):
+    # R-1055
+    row = held(web, token)
+    second = []
+    uploading(
+        monkeypatch,
+        service,
+        lambda: second.append(patched(laptop, token, row["id"], state="stopped")),
+    )
+    first = patched(web, token, row["id"], state="stopped")
+    assert [a.get_json()["state"] for a in (*second, first)] == [
+        "stopped",
+        "transcribing",
+    ]
+    assert len(service.asked()) == 1
+
+
+def test_a_stop_left_by_a_server_that_died_is_taken_up_after_ten_minutes(
+    web, token, family, service, monkeypatch
+):
+    # R-1055, R-1057
+    row = held(web, token)
+    left = db.session.get(UnsentRecording, row["id"])
+    left.state = RecordingState.Stopped
+    left.updated_at = began = datetime.datetime.utcnow()
+    db.session.commit()
+    monkeypatch.setattr(unsent, "now", lambda: began + datetime.timedelta(minutes=9))
+    early = patched(web, token, row["id"], state="stopped", title="Kitchen talk")
+    assert early.get_json()["state"] == "stopped"
+    assert service.asked() == []
+    monkeypatch.setattr(unsent, "now", lambda: began + datetime.timedelta(minutes=11))
+    late = patched(web, token, row["id"], state="stopped")
+    assert late.get_json()["state"] == "transcribing"
+    assert len(service.asked()) == 1
+
+
+def test_a_recording_removed_while_its_audio_is_sent_stays_removed(
+    web, laptop, token, family, service, monkeypatch
+):
+    # R-1055, R-1058
+    row = held(web, token)
+    uploading(
+        monkeypatch,
+        service,
+        lambda: laptop.delete(f"/app/recordings/{row['id']}"),
+    )
+    assert patched(web, token, row["id"], state="stopped").status_code == 404
+    assert db.session.get(UnsentRecording, row["id"]) is None
+    assert service.calls[-1][:2] == ("delete", transcription.SERVICE + "/transcript/t1")
+
+
+def test_a_stop_whose_sending_failed_is_failed_and_starts_again(
+    web, token, family, service, monkeypatch
+):
+    # R-1055
+    row = held(web, token)
+
+    def unreachable():
+        raise requests.ConnectionError("no answer")
+
+    uploading(monkeypatch, service, unreachable)
+    assert patched(web, token, row["id"], state="stopped").status_code == 500
+    read = web.get(f"/app/recordings/{row['id']}").get_json()
+    assert read["state"] == "failed"
+    again = patched(web, token, row["id"], state="stopped")
+    assert again.get_json()["state"] == "transcribing"
+
+
+def test_a_piece_written_before_a_crash_and_not_counted_is_not_doubled(
+    web, token, family
+):
+    # R-1055
+    row = held(web, token)
+    with sound(row["id"]).open("ab") as crashed:
+        crashed.write(b"-and more")
+    piece(web, token, row["id"], 2, b"-and more")
+    assert sound(row["id"]).read_bytes() == b"sound-and more"
+
+
+def test_a_piece_is_never_joined_to_sound_the_disk_has_lost(web, token, family):
+    # R-1055
+    row = db.session.get(UnsentRecording, held(web, token)["id"])
+    unsent.audio(row).write_bytes(b"so")
+    with pytest.raises(RuntimeError):
+        unsent.appended(row, 2, b"more")
+    assert (row.pieces_held, unsent.audio(row).read_bytes()) == (1, b"so")
+
+
+def test_stop_on_a_failed_transcription_starts_it_again(web, token, family, service):
+    # R-1055
+    row = held(web, token)
+    patched(web, token, row["id"], state="stopped", title="Kitchen talk")
+    done = service.body
+    service.body = {
+        "status": "error",
+        "error": "audio unreadable",
+        "audio_duration": None,
+    }
+    web.get(f"/app/recordings/{row['id']}")
+    patched(web, token, row["id"], voices={"A": {"clinician": True}})
+    again = patched(web, token, row["id"], state="stopped").get_json()
+    assert (again["state"], again["voices"], again["title"]) == (
+        "transcribing",
+        None,
+        "Kitchen talk",
+    )
+    assert len(service.asked()) == 2
+    assert (
+        "delete",
+        transcription.SERVICE + "/transcript/t1",
+        KEY,
+        None,
+    ) in service.calls
+    service.body = done
+    read = web.get(f"/app/recordings/{row['id']}").get_json()
+    assert read["state"] == "transcribed"
+
+
+def test_a_transcript_assemblyai_lost_is_started_once_more_then_failed(
+    web, laptop, token, family, service, monkeypatch
+):
+    # R-1055
+    row = held(web, token)
+    patched(web, token, row["id"], state="stopped")
+    service.status_code = 400
+    service.body = {"error": transcription.UNKNOWN}
+    meanwhile = []
+    uploading(
+        monkeypatch,
+        service,
+        lambda: meanwhile.append(laptop.get(f"/app/recordings/{row['id']}")),
+    )
+    first = web.get(f"/app/recordings/{row['id']}")
+    assert [(a.status_code, a.get_json()["state"]) for a in (*meanwhile, first)] == [
+        (200, "stopped"),
+        (200, "transcribing"),
+    ]
+    second = web.get(f"/app/recordings/{row['id']}")
+    assert (second.status_code, second.get_json()["state"]) == (200, "failed")
+    assert len(service.asked()) == 2
+
+
+def test_a_recording_that_expires_while_its_transcript_is_read_stays_expired(
+    web, token, family, service, monkeypatch
+):
+    # R-1059
+    row = held(web, token)
+    patched(web, token, row["id"], state="stopped")
+    get = service.get
+
+    def slow(url, **sent):
+        answer = get(url, **sent)
+        later = datetime.datetime.utcnow() + datetime.timedelta(days=31)
+        monkeypatch.setattr(unsent, "now", lambda: later)
+        unsent.expire()
+        return answer
+
+    monkeypatch.setattr(transcription.requests, "get", slow)
+    read = web.get(f"/app/recordings/{row['id']}").get_json()
+    assert (read["state"], read["utterances"]) == ("expired", None)
+
+
+def test_the_row_says_what_its_transcription_cost_once_transcribed(
+    web, token, family, service
+):
+    # R-1011
+    row = held(web, token)
+    stopped = patched(web, token, row["id"], state="stopped", seconds=1790)
+    assert stopped.get_json()["price"] is None
+    read = web.get(f"/app/recordings/{row['id']}").get_json()
+    assert read["price"] == pytest.approx(0.115)
+
+
+def test_the_rows_times_carry_their_zone_and_its_last_write(
+    web, token, family, monkeypatch
+):
+    # R-1057, R-1059
+    row = made(web, token)
+    assert row["updated_at"] == row["created_at"]
+    wrote = datetime.datetime(2026, 12, 30, 2, 50)
+    monkeypatch.setattr(unsent, "now", lambda: wrote)
+    after = piece(web, token, row["id"], 1, b"sound").get_json()
+    assert after["updated_at"] == "2026-12-30T02:50:00+00:00"
+    assert [after[at][-6:] for at in ("created_at", "expires_at")] == ["+00:00"] * 2
 
 
 def test_a_stopped_recording_takes_no_more_sound(web, token, family, service):
@@ -265,6 +485,30 @@ def test_the_send_deletes_the_sound_the_transcript_and_the_row(
     assert UnsentRecording.query.count() == 0
 
 
+def test_a_server_that_dies_during_the_send_leaves_no_unsent_recording(
+    web, token, service, family, monkeypatch
+):
+    # R-1058, R-1016
+    coach(monkeypatch, Model(said("Thank you.")))
+    row = db.session.get(UnsentRecording, kept_id(family))
+    row.voices = {
+        "A": {"clinician": True},
+        "B": {"person_id": 1},
+        "C": {"person_id": 2},
+    }
+    db.session.commit()
+
+    def died(*_, **__):
+        raise SystemExit
+
+    monkeypatch.setattr(turns, "enqueue", died)
+    with pytest.raises(SystemExit):
+        send(web, token, {"statement": "", "recording": str(row.id)})
+    db.session.rollback()
+    assert Statement.query.filter_by(attachment_name="First meeting").count() == 1
+    assert UnsentRecording.query.count() == 0
+
+
 def test_an_unsent_recording_expires_after_30_days_and_stays_until_removed(
     web, token, family, service, monkeypatch
 ):
@@ -273,12 +517,17 @@ def test_an_unsent_recording_expires_after_30_days_and_stays_until_removed(
     piece(web, token, row["id"], 1, b"sound")
     patched(web, token, row["id"], state="stopped")
     web.get(f"/app/recordings/{row['id']}")
+    patched(web, token, row["id"], voices={"A": {"clinician": True, "name": "Dr. Vane"}})
     held = sound(row["id"])
     later = datetime.datetime.utcnow() + datetime.timedelta(days=31)
     monkeypatch.setattr(unsent, "now", lambda: later)
     assert unsent.expire() == 2
     read = web.get(f"/app/recordings/{row['id']}").get_json()
-    assert (read["state"], read["utterances"]) == ("expired", None)
+    assert (read["state"], read["utterances"], read["voices"]) == (
+        "expired",
+        None,
+        None,
+    )
     assert not held.exists()
     assert (
         "delete",
@@ -306,24 +555,28 @@ def test_an_unsent_recording_younger_than_30_days_is_kept(web, token, family):
     assert web.get(f"/app/recordings/{row['id']}").get_json()["state"] == "recording"
 
 
-def test_the_expiry_job_runs_once_a_day_on_celery_beat(flask_app, monkeypatch):
+def test_the_expiry_job_runs_at_a_time_of_day_and_when_beat_starts(
+    flask_app, monkeypatch
+):
     # R-1059
     monkeypatch.setattr(extensions, "celery", None)
     ORIGINALS["init_celery"](flask_app)
     assert extensions.celery.conf.beat_schedule[unsent.TASK] == {
         "task": unsent.TASK,
-        "schedule": 24 * 3600,
+        "schedule": crontab(hour=10, minute=0),
     }
+    asked = []
+    monkeypatch.setattr(extensions.celery, "send_task", asked.append)
+    beat_init.send(sender=None)
+    assert asked == [unsent.TASK]
 
 
 def test_a_second_device_of_the_same_person_lists_and_continues_it(
-    flask_app, web, token, family, test_user
+    web, laptop, token, family
 ):
     # R-1057, R-1061
     row = made(web, token)
     piece(web, token, row["id"], 1, b"phone-")
-    flask_app.config["WTF_CSRF_METHODS"] = []
-    laptop = other_client(flask_app, test_user)
     listed = laptop.get(f"/app/recordings?diagram_id={family.id}").get_json()
     assert row["id"] in [r["id"] for r in listed]
     assert (

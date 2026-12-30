@@ -210,21 +210,23 @@ def _start(
     went when it was stored, and the stored words are handed back (R-0182)."""
     require_write_access(discussion.diagram)
     heard = attached if isinstance(attached, transcription.Recording) else None
-    if heard and turn_id and turns.sent(discussion, turn_id):
-        heard = attached = None
-    if heard:
-        attached = heard.read(discussion.diagram, auth.current_user().id)
     sync_chat_speakers(discussion)
     if zone and discussion.user.timezone != zone:
         discussion.user.timezone = zone
     db.session.commit()
+    if heard:
+        heard.hold()
+        if turn_id and turns.sent(discussion, turn_id):
+            heard = attached = None
+        else:
+            attached = heard.read(discussion.diagram, auth.current_user().id)
     try:
         started = turns.start(discussion, statement, zone, attached, turn_id)
     except (turns.Busy, turns.Unfinished) as refused:
         abort(409, description=str(refused))
     if heard:
         heard.done(discussion.diagram_id, started["turn_id"])
-        unsent.removed(heard.row, started["turn_id"])
+        unsent.cleared(heard.row, started["turn_id"])
     return jsonify(started), 202
 
 

@@ -9,16 +9,22 @@ import datetime
 import uuid
 from pathlib import Path
 
+from celery.schedules import crontab
 from flask import abort, current_app, jsonify, make_response
 from werkzeug.exceptions import Conflict, Gone, RequestEntityTooLarge
 
 from btcopilot import auth, transcription
+from btcopilot.discussions import utc_iso
 from btcopilot.extensions import db
-from btcopilot.models import Diagram, RecordingState, UnsentRecording
+from btcopilot.models import Diagram, Observation, RecordingState, UnsentRecording
 from btcopilot.models.unsentrecording import KEPT
+from btcopilot.pricing import heard
 
 TASK = "unsent_expire"
-EVERY_S = 24 * 3600
+# A fixed time, UTC: an interval starts again with every deploy.
+DAILY = crontab(hour=10, minute=0)
+# How long a sending to AssemblyAI may take before its server is held dead.
+SENDING = datetime.timedelta(minutes=10)
 FIELDS = {"state", "seconds", "voices", "title", "recorded_on"}
 
 
@@ -46,12 +52,18 @@ def payload(row: UnsentRecording) -> dict:
         "bytes": row.bytes,
         "bytes_left": transcription.MAX_BYTES - row.bytes,
         "seconds": row.seconds,
+        "price": (
+            float(heard(transcription.MODEL, row.seconds))
+            if row.state == RecordingState.Transcribed
+            else None
+        ),
         "utterances": row.utterances,
         "voices": row.voices,
         "title": row.title,
         "recorded_on": row.recorded_on.isoformat() if row.recorded_on else None,
-        "created_at": row.created_at.isoformat(),
-        "expires_at": row.expires_at.isoformat(),
+        "created_at": utc_iso(row.created_at),
+        "updated_at": utc_iso(row.updated_at or row.created_at),
+        "expires_at": utc_iso(row.expires_at),
     }
 
 
@@ -76,10 +88,12 @@ def made(user_id: int, diagram: Diagram, file_name: str | None) -> UnsentRecordi
 
 
 def mine(row_id: int, lock: bool = False) -> UnsentRecording:
-    """The user's own row, locked for a write so two writers take turns;
-    anyone else's is a 404."""
-    query = UnsentRecording.query.filter_by(id=row_id)
-    row = (query.with_for_update() if lock else query).first()
+    """The user's own row; anyone else's is a 404."""
+    row = (
+        UnsentRecording.locked(row_id)
+        if lock
+        else UnsentRecording.query.filter_by(id=row_id).first()
+    )
     if row is None or row.user_id != auth.current_user().id:
         abort(404)
     return row
@@ -103,6 +117,10 @@ def appended(row: UnsentRecording, number: int, data: bytes) -> UnsentRecording:
     if row.bytes + len(data) > transcription.MAX_BYTES:
         raise RequestEntityTooLarge(transcription.TOO_BIG)
     with audio(row).open("ab") as held:
+        if held.tell() < row.bytes:
+            raise RuntimeError(f"{row} has only {held.tell()} bytes on disk")
+        # a crash before the commit leaves a piece written and not counted
+        held.truncate(row.bytes)
         held.write(data)
     row.pieces_held += 1
     row.bytes += len(data)
@@ -118,6 +136,9 @@ def changed(row: UnsentRecording, body: dict) -> UnsentRecording:
     unknown = set(body) - FIELDS
     if unknown:
         raise ValueError(f"Unknown recording field(s): {', '.join(sorted(unknown))}")
+    stop = "state" in body
+    if stop and RecordingState(body["state"]) != RecordingState.Stopped:
+        raise ValueError("A recording's state is set only to stopped")
     for name in ("seconds", "voices", "title"):
         if name in body:
             setattr(row, name, body[name])
@@ -127,53 +148,115 @@ def changed(row: UnsentRecording, body: dict) -> UnsentRecording:
             if body["recorded_on"]
             else None
         )
-    row.updated_at = now()
-    db.session.commit()
-    if "state" in body:
-        if RecordingState(body["state"]) != RecordingState.Stopped:
-            raise ValueError("A recording's state is set only to stopped")
+    # a stopped row's is the time its sending began
+    if row.state != RecordingState.Stopped:
+        row.updated_at = now()
+    row_id = row.id
+    if stop:
         stopped(row)
-    return row
+    db.session.commit()
+    return mine(row_id)
 
 
 def stopped(row: UnsentRecording) -> None:
     """No more sound; the audio as one file goes to AssemblyAI. Sent again
-    once it has its transcript, nothing starts twice (R-1022)."""
-    if row.transcript_id:
+    while that is under way or done, nothing starts twice (R-1022); a sending
+    left by a server that died is taken up, and a failed one starts again."""
+    if row.state in (RecordingState.Transcribing, RecordingState.Transcribed):
+        return
+    if row.state == RecordingState.Stopped and now() - row.updated_at < SENDING:
         return
     if row.pieces_held == 0:
         raise ValueError("A recording with no sound cannot be stopped")
+    old = row.transcript_id
+    claim(row)
+    db.session.commit()
+    if old:
+        transcription.removed(old, row.diagram_id, old)
+    begin(row)
+
+
+def claim(row: UnsentRecording) -> None:
+    """Marks the row as this request's to send; committed before the upload,
+    which holds no lock, so a second request sees it taken."""
     row.state = RecordingState.Stopped
-    db.session.commit()
-    with audio(row).open("rb") as held:
-        row.transcript_id = transcription.start(held)
-    row.state = RecordingState.Transcribing
-    db.session.commit()
+    row.transcript_id = None
+    row.utterances = None
+    row.voices = None
+    row.updated_at = now()
+
+
+def begin(row: UnsentRecording) -> None:
+    """The claimed row's audio sent to AssemblyAI. A row removed, expired or
+    taken up by another request meanwhile is left as it is, and the transcript
+    made here is deleted there."""
+    row_id, diagram_id, claimed_at = row.id, row.diagram_id, row.updated_at
+    transcript_id = None
+    try:
+        with audio(row).open("rb") as held:
+            transcript_id = transcription.start(held)
+    finally:
+        row = UnsentRecording.locked(row_id)
+        ours = (
+            row is not None
+            and row.state == RecordingState.Stopped
+            and row.updated_at == claimed_at
+        )
+        if ours:
+            row.transcript_id = transcript_id
+            row.state = (
+                RecordingState.Transcribing if transcript_id else RecordingState.Failed
+            )
+            row.updated_at = now()
+        db.session.commit()
+        if transcript_id and not ours:
+            transcription.removed(transcript_id, diagram_id, transcript_id)
 
 
 def read(row: UnsentRecording) -> UnsentRecording:
     """While transcribing, AssemblyAI asked once: done stores the words and
-    the length, an error sets failed and is written down once."""
+    the length, an error sets failed and is written down once, and a
+    transcript it no longer has is started once more."""
     if row.state != RecordingState.Transcribing:
         return row
-    data = transcription.fetched(row.transcript_id, row.user_id, row.diagram_id)
+    row_id, transcript_id = row.id, row.transcript_id
+    lost = False
+    try:
+        data = transcription.fetched(transcript_id, row.user_id, row.diagram_id)
+    except transcription.Lost as error:
+        lost = True
+        data = {"status": transcription.Status.Error, "error": str(error)}
+    row = mine(row_id, lock=True)
+    if row.state != RecordingState.Transcribing or row.transcript_id != transcript_id:
+        return row
     if data["status"] == transcription.Status.Completed:
         row.utterances = data.get("utterances") or []
         row.seconds = data["audio_duration"]
         row.state = RecordingState.Transcribed
+        row.updated_at = now()
         db.session.commit()
     elif data["status"] == transcription.Status.Error:
-        row.state = RecordingState.Failed
-        db.session.commit()
+        # a transcript lost is written under the audio's name, which tells a
+        # second loss from the first
+        under = row.audio_path if lost else transcript_id
+        again = lost and not Observation.query.filter_by(turn_id=under).first()
+        if again:
+            claim(row)
+        else:
+            row.state = RecordingState.Failed
+            row.updated_at = now()
         transcription.recorded(
             row.diagram_id,
-            row.transcript_id,
+            under,
             {
                 "outcome": transcription.Outcome.Untranscribed,
-                "transcript": row.transcript_id,
+                "transcript": transcript_id,
                 "error": data.get("error"),
             },
         )
+        if again:
+            begin(row)
+            return mine(row_id)
     return row
 
 
@@ -185,15 +268,15 @@ def cleared(row: UnsentRecording, turn_id: str) -> None:
         transcription.removed(row.transcript_id, row.diagram_id, turn_id)
 
 
-def removed(row: UnsentRecording, turn_id: str | None = None) -> None:
-    cleared(row, turn_id or row.transcript_id or row.audio_path)
+def removed(row: UnsentRecording) -> None:
+    cleared(row, row.transcript_id or row.audio_path)
     db.session.delete(row)
     db.session.commit()
 
 
 def expire() -> int:
-    """Every row past its time loses its audio and its words and is marked
-    expired; the row stays until the person removes it."""
+    """Every row past its time loses its audio, its words and its speakers
+    and is marked expired; the row stays until the person removes it."""
     due = UnsentRecording.query.filter(
         UnsentRecording.expires_at < now(),
         UnsentRecording.state != RecordingState.Expired,
@@ -203,11 +286,12 @@ def expire() -> int:
         row.state = RecordingState.Expired
         row.transcript_id = None
         row.utterances = None
+        row.voices = None
         row.updated_at = now()
         db.session.commit()
     return len(due)
 
 
 def run():
-    """The Celery beat job, once a day."""
+    """The Celery beat job, once a day and when beat starts."""
     expire()

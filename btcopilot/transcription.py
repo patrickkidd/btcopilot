@@ -40,7 +40,7 @@ DELETED = "Deleted by user."
 UNKNOWN = "transcript id not found"
 # Names another address, such as a stand-in for AssemblyAI on a sandbox.
 ADDRESS = "ASSEMBLYAI_URL"
-MAX_BYTES = 500 * 1024 * 1024
+MAX_BYTES = 500_000_000
 TOO_BIG = "That recording is over 500 MB; the app takes recordings up to 500 MB."
 UNFINISHED = "That recording is not transcribed yet."
 GONE = "AssemblyAI no longer has that recording's transcript."
@@ -51,6 +51,10 @@ CLINICIAN = "The clinician"
 
 class NotConfigured(ValueError):
     """No transcription key on this server, said where the reader can see it."""
+
+
+class Lost(Exception):
+    """AssemblyAI no longer has the transcript."""
 
 
 class Outcome(enum.StrEnum):
@@ -108,18 +112,18 @@ def fetched(transcript_id: str, user_id: int, diagram_id: int) -> dict:
     """AssemblyAI's transcript as it stands. A completed one is charged to
     `user_id` once, however often it is read back, at the price of the model
     asked for; one that names another model is handed over all the same, and
-    an import record says so (R-1022). One AssemblyAI no longer has is Gone."""
+    an import record says so (R-1022). One AssemblyAI no longer has is Lost."""
     answer = requests.get(
         f"{_service()}/transcript/{transcript_id}", headers=_headers(), timeout=WAIT_S
     )
     if answer.status_code == 400 and UNKNOWN in answer.json()["error"]:
-        raise Gone(GONE)
+        raise Lost(GONE)
     answer.raise_for_status()
     data = answer.json()
     if data["status"] != Status.Completed:
         return data
     if data.get("text") == DELETED and not data.get("utterances"):
-        raise Gone(GONE)
+        raise Lost(GONE)
     if not ModelCall.query.filter_by(
         turn_id=transcript_id, purpose=Purpose.Transcribe
     ).first():
@@ -278,8 +282,8 @@ def written(talk: list[tuple], named: dict, title: str, date: datetime.date) -> 
 
 class Transcript(Written):
     """A recording's transcript as the message's attachment, which also keeps
-    the recording's turns of talk as a session of their own once the message
-    is stored (R-1017)."""
+    the recording's turns of talk as a session of their own, and deletes the
+    unsent row, in the commit that stores the message (R-1017, R-1058)."""
 
     def __init__(self, recording: "Recording", text: str):
         super().__init__(recording.title, text)
@@ -287,6 +291,7 @@ class Transcript(Written):
 
     def keep(self, discussion: Discussion, said: Statement) -> None:
         db.session.add(self.recording.session(discussion, said))
+        db.session.delete(self.recording.row)
 
 
 class Recording:
@@ -297,11 +302,16 @@ class Recording:
     def __init__(self, form):
         self.id = int(form["recording"])
 
+    def hold(self) -> None:
+        """Its row locked until the message is stored, so two sends of one
+        recording take turns."""
+        self.row = UnsentRecording.locked(self.id)
+
     def read(self, diagram: Diagram, user_id: int) -> Written:
         """The finished transcript as the message's attachment; one not
         finished, expired or not this user's on this diagram is refused
         before anything is stored."""
-        row = db.session.get(UnsentRecording, self.id)
+        row = self.row
         if row is None or row.user_id != user_id or row.diagram_id != diagram.id:
             raise NotFound("No such recording")
         if row.state == RecordingState.Expired:
@@ -310,7 +320,6 @@ class Recording:
             )
         if row.state != RecordingState.Transcribed:
             raise Conflict(UNFINISHED)
-        self.row = row
         self.voices = row.voices or {}
         self.title = (row.title or "").strip()
         if not self.title:

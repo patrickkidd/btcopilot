@@ -58,5 +58,16 @@ class UnsentRecording(db.Model, ModelMixin):
 
     diagram = relationship("Diagram")
 
+    @classmethod
+    def locked(cls, row_id: int) -> "UnsentRecording | None":
+        """The row as it stands now, held until the commit so two writers take
+        turns."""
+        return (
+            cls.query.filter_by(id=row_id)
+            .with_for_update()
+            .populate_existing()
+            .first()
+        )
+
     def __repr__(self):
         return f"<UnsentRecording {self.id}: {self.state} {self.bytes} bytes>"
