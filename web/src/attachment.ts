@@ -53,7 +53,8 @@ const UNREADY_MS = 60_000;
 /** The server's answers that asking again cannot change: AssemblyAI no longer
  * has the transcript, and the file is over the size taken. */
 const GONE = 410;
-const TOO_BIG = 413;
+/** The refusals that mean try again later; every other one in the 400s is final. */
+const LATER = new Set([408, 429]);
 
 /** The file a message carries: its mark and its name as a chip on one line,
  * dimmed while the server reads it, and once read a tap shows what the coach
@@ -229,6 +230,8 @@ export interface Means {
   ask(clip: Clip): Promise<api.Transcription>;
   /** AssemblyAI refused the file or no longer has its transcript. */
   dead(clip: Clip): void;
+  /** The server refused the upload or the transcript for good, in these words. */
+  refused(error: api.Failed): void;
   /** Its message turned out to be stored, so it leaves the box. */
   sent(clip: Clip): void;
   /** Waits, less when the page is shown again or the connection returns. */
@@ -241,9 +244,10 @@ export interface Means {
  * the box says it could not be transcribed or no longer holds it. It asks for
  * the transcript it has, and uploads only when it has none. A failed request
  * is made again, the upload under the same id; the box shows a failure only
- * when AssemblyAI refused the file, when the server refused its size or
- * answered nothing but errors for GIVE_UP_MS, or when there is no transcript
- * and no sound to upload (R-1022). */
+ * when AssemblyAI refused the file, when the server refused it for good (any
+ * answer in the 400s but 408 and 429, its size among them) or answered nothing
+ * but errors for GIVE_UP_MS, or when there is no transcript and no sound to
+ * upload (R-1022). */
 export async function transcript(clip: Clip, means: Means): Promise<api.Transcription | null> {
   const patience = new Patience();
   const show = (stage: Stage) => {
@@ -301,7 +305,11 @@ export async function transcript(clip: Clip, means: Means): Promise<api.Transcri
         clip.held = false;
         continue;
       }
-      if (error.status === TOO_BIG) return failed();
+      // refused for good, its size or a server not set up for it: said at once, never asked again
+      if (error.status >= 400 && error.status < 500 && !LATER.has(error.status)) {
+        means.refused(error);
+        return failed();
+      }
       // a whole upload is not repeated every half minute at a server that refuses it
       const wait = patience.failed(error, Date.now(), clip.id || error.silent ? LONGEST_MS : Infinity);
       if (wait === null) return failed();
@@ -314,7 +322,6 @@ export async function transcript(clip: Clip, means: Means): Promise<api.Transcri
   return null;
 }
 
-/** Each speaker with the first thing they said and no one suggested. */
 /** Every speaker under a stand-in, "Person 1", "Person 2" in the order they
  * first talk, skipping a number a person of the diagram already goes by: as
  * the server's stand-ins are, for when its suggestions fail or never come. */
@@ -446,7 +453,9 @@ export function lookOf(clip: Clip): Look {
   const look = { kind: Kind.Recording, name, held: clip.held, ...(clip.made ? { instead: "" } : {}) };
   const speakers = clip.voices.length;
   const say = (words: string) => (clip.held ? "Waiting for a connection" : words);
-  const doing = (words: string) => (clip.made ? { doing: `${clip.held ? "Waiting" : words}\u2026` } : {});
+  // waiting to try again shows for a picked file too, so the ring never stands still with nothing beside it
+  const doing = (words: string) =>
+    clip.held ? { doing: "Waiting\u2026" } : clip.made ? { doing: `${words}\u2026` } : {};
   if (clip.stage === Stage.Uploading)
     return { ...look, sent: clip.sent, ...doing("Uploading"), say: say("Uploading") };
   if (clip.stage === Stage.Transcribing) return { ...look, sent: 1, ...doing("Transcribing"), say: say("Transcribing") };
@@ -760,6 +769,7 @@ export class Attachment {
       accepted: () => this.accepted(clip, live),
       ask,
       dead: () => this.dead(clip),
+      refused: (error) => toast(api.whatFailed(error, (words) => words), true),
       sent: () => {
         if (this.kept.last(clip.upload)) this.kept.forget();
         this.empty();

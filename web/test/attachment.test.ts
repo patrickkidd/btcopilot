@@ -105,7 +105,6 @@ it("draws where a picked recording has got under its own name: one ring, the spe
   expect(lookOf(clip)).toMatchObject({ sent: 1, held: false, say: "Transcribing" });
   clip.held = true;
   expect(lookOf(clip)).toMatchObject({ sent: 1, held: true, say: "Waiting for a connection" });
-  expect(lookOf(clip).doing).toBeUndefined();
   Object.assign(clip, { stage: Stage.Naming, held: false, seconds: 46 * 60 + 10, voices: [{}, {}] });
   expect(lookOf(clip).values).toBe(UNNAMED);
   expect(lookOf(clip).opens).toBe("Recording, 2 speakers not named yet. Say who each speaker is");
@@ -136,6 +135,16 @@ it("greys the chip's outline with its mark when the recording is refused or has 
   const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
   expect(theme).toContain(".field > .attached.out { border-color: var(--line); }");
   expect(theme).toContain(".att-kind { width: 20px; height: 20px;");
+});
+
+// R-1025, R-1022
+it("says Waiting beside the ring while a recording waits to try again, a picked file too, so the ring never stands alone", () => {
+  for (const made of [true, false]) {
+    const clip = Object.assign(clipOf(memo(), null, made), { held: true });
+    expect(lookOf(clip).doing).toBe("Waiting\u2026");
+    clip.stage = Stage.Transcribing;
+    expect(lookOf(clip).doing).toBe("Waiting\u2026");
+  }
 });
 
 // R-1034
@@ -292,6 +301,8 @@ class Stand implements Means {
     return Stand.next<api.Transcription>(this.answers);
   };
   dead = erred;
+  refusals: string[] = [];
+  refused = (error: api.Failed) => void this.refusals.push(error.said);
   sent = () => {
     this.arrived = true;
     this.open = false;
@@ -510,6 +521,26 @@ describe("a recording on its way to its transcript", () => {
   });
 
   // R-1022
+  // R-1022, R-1025
+  it("takes a refusal in the 400s as final at once, with the server's words, and tries again only after 408, 429 or an error", async () => {
+    const off = () => new api.Failed(400, "POST /transcriptions", "Transcription is not configured on this server");
+    const upload = clipOf(memo());
+    const refusedUpload = new Stand(upload, [done], [off]);
+    expect(await transcript(upload, refusedUpload)).toBeNull();
+    expect([refusedUpload.uploads.length, refusedUpload.waits, refusedUpload.refusals]).toEqual([1, [], ["Transcription is not configured on this server"]]);
+    expect(lookOf(upload)).toMatchObject({ out: true });
+    const asked = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
+    const refusedAsk = new Stand(asked, [() => new api.Failed(403, "GET /transcriptions/t9", "Not yours")]);
+    expect(await transcript(asked, refusedAsk)).toBeNull();
+    expect([refusedAsk.asks.length, refusedAsk.refusals]).toEqual([1, ["Not yours"]]);
+    for (const status of [408, 429, 503]) {
+      const later = clipOf(memo());
+      const busy = new Stand(later, [done], [() => new api.Failed(status, "POST /transcriptions", "later"), () => "t1"]);
+      expect(await transcript(later, busy)).toEqual(done());
+      expect([busy.uploads.length, busy.refusals]).toEqual([2, []]);
+    }
+  });
+
   it("offers Try again only while there is a transcript to ask for or sound to upload", async () => {
     const named = clipOf(new File([], "Uncle.m4a"), about({ title: "Uncle.m4a", transcript: "t9" }));
     expect(await transcript(named, new Stand(named, [broke]))).toBeNull();
