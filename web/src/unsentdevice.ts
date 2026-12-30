@@ -20,6 +20,11 @@ const done = (request: IDBRequest | IDBTransaction) =>
 /** Every key under a path: an array sorts after any word or number. */
 const below = (under: Key) => IDBKeyRange.bound(under, [...under, []]);
 
+function noStorage(why: unknown): void {
+  if (!(why instanceof DOMException)) throw why;
+  console.warn(`This device keeps no recordings: ${why.message}`);
+}
+
 /** The device's IndexedDB. Private browsing or no storage at all refuses it
  * with a DOMException. */
 export async function deviceShelf(): Promise<Shelf> {
@@ -102,8 +107,7 @@ export class UnsentDevice {
       for await (const [key, about] of (await this.shelf()).entries([this.who, Part.About]))
         found.push(new KeptRecording(this.shelf, this.who, key[2] as string, about as About));
     } catch (why) {
-      if (!(why instanceof DOMException)) throw why;
-      console.warn(`This device keeps no recordings: ${why.message}`);
+      noStorage(why);
     }
     return found.sort((a, b) => a.about.started - b.about.started);
   }
@@ -113,8 +117,7 @@ export class UnsentDevice {
     try {
       await (await this.shelf()).clear([this.who]);
     } catch (why) {
-      if (!(why instanceof DOMException)) throw why;
-      console.warn(`This device keeps no recordings: ${why.message}`);
+      noStorage(why);
     }
   }
 }

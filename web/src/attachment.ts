@@ -66,6 +66,19 @@ const LATER = new Set([408, 429]);
 /** Refused for good: asking again cannot change it. */
 const final = ({ status }: api.Failed) => status >= 400 && status < 500 && !LATER.has(status);
 
+/** Waits out a failed request before it is made again; true when the refusal is final. */
+async function backOff(
+  error: unknown,
+  patience: Patience,
+  wait: (ms: number) => Promise<void>,
+): Promise<boolean> {
+  if (!(error instanceof api.Failed)) throw error;
+  console.warn(error.message);
+  if (final(error)) return true;
+  await wait(patience.failed(error, Date.now()) ?? LONGEST_MS);
+  return false;
+}
+
 /** The file a message carries: its mark and its name as a chip on one line,
  * dimmed while the server reads it, and once read a tap shows what the coach
  * was given. One its turn could not take stays dimmed, no longer said to be
@@ -238,10 +251,7 @@ export async function letGo(unsent: Unsent, wait: (ms: number) => Promise<void> 
     try {
       return await unsent.remove();
     } catch (error) {
-      if (!(error instanceof api.Failed)) throw error;
-      console.warn(error.message);
-      if (final(error)) return;
-      await wait(patience.failed(error, Date.now()) ?? LONGEST_MS);
+      if (await backOff(error, patience, wait)) return;
     }
 }
 
@@ -522,6 +532,12 @@ export const nameOf = (attached: File | api.Heard) => (attached instanceof File 
 export const kindSent = (attached: File | api.Heard): Kind =>
   attached instanceof File ? kindOf(attached) : Kind.Recording;
 
+/** The menu's buttons, by the mark each carries. */
+enum Act {
+  Record = "record",
+  File = "file",
+}
+
 /** What the paperclip offers: recording in the app first, the fewest steps
  * for a person on their own (R-1015), then a file already made. */
 export const MENU =
@@ -621,8 +637,8 @@ export class Attachment {
     this.menu.panel.addEventListener("click", (e) => {
       const target = e.target as Element;
       const chosen = target.closest<HTMLElement>("[data-act]")?.dataset.act;
-      if (chosen === "file") this.browse(KINDS);
-      if (chosen === "record") {
+      if (chosen === Act.File) this.browse(KINDS);
+      if (chosen === Act.Record) {
         this.menu.lower();
         this.recording = this.record();
       }
@@ -849,10 +865,7 @@ export class Attachment {
         this.match(rows, known);
         return void this.offer();
       } catch (error) {
-        if (!(error instanceof api.Failed)) throw error;
-        console.warn(error.message);
-        if (final(error)) return;
-        await pause(patience.failed(error, Date.now()) ?? LONGEST_MS);
+        if (await backOff(error, patience, pause)) return;
       }
     }
   }

@@ -153,7 +153,6 @@ def test_stop_joins_the_pieces_into_one_file_a_decoder_reads_and_starts_one_tran
 
 @pytest.fixture
 def laptop(flask_app, test_user):
-    """The same person on a second device."""
     flask_app.config["WTF_CSRF_METHODS"] = []
     return other_client(flask_app, test_user)
 
@@ -560,7 +559,9 @@ def test_an_unsent_recording_expires_after_30_days_and_stays_until_removed(
     piece(web, token, row["id"], 1, b"sound")
     patched(web, token, row["id"], state="stopped")
     web.get(f"/app/recordings/{row['id']}")
-    patched(web, token, row["id"], voices={"A": {"clinician": True, "name": "Dr. Vane"}})
+    patched(
+        web, token, row["id"], voices={"A": {"clinician": True, "name": "Dr. Vane"}}
+    )
     held = sound(row["id"])
     later = datetime.datetime.utcnow() + datetime.timedelta(days=31)
     monkeypatch.setattr(unsent, "now", lambda: later)
