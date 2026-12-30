@@ -1194,11 +1194,14 @@ describe("the recordings the box, the device and the server hold", () => {
   });
 
   // R-1059
-  it.each(["stopped", "still being made"])("shows Expired for one %s whose sound is still here, takes any offer of it down, and signs out over it", async (how) => {
+  it.each([
+    ["stopped", true],
+    ["still being made", false],
+  ])("shows Expired for one %s whose sound is still here, takes any offer of it down, and signs out over it", async (_how, stopped) => {
     server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
     const first = opened();
     await first.record();
-    if (how === "stopped") await first.stop();
+    if (stopped) await first.stop();
     server.rows.get(1)!.state = api.RecordingState.Expired;
     server.rows.get(1)!.bytes = 1;
     server.fault = () => null;

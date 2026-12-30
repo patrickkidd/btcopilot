@@ -76,7 +76,9 @@ def planned(diagram_id: int | None, plans: pathlib.Path | None) -> list[dict]:
     measured = fd381catchup.per_call()
     cost = float(measured.cost_usd) if measured else None
     made = fd381catchup.stamp()
-    rows = [entry(diagram, cost) for diagram in fd381catchup.living(found) if every(diagram)]
+    rows = [
+        entry(diagram, cost) for diagram in fd381catchup.living(found) if every(diagram)
+    ]
     path = fd381catchup.save(
         rows,
         made,
@@ -168,7 +170,11 @@ def regroup(diagram_id, apply, by_name, every, path, plans, undo, yes):
     for diagram in fd381catchup.living(found):
         if by_name:
             data = diagram.get_diagram_data()
-            if diagram.scratch or profile.named(diagram, data) is None or not data.clusters:
+            if (
+                diagram.scratch
+                or profile.named(diagram, data) is None
+                or not data.clusters
+            ):
                 continue
             reason = Why.ByName
         else:

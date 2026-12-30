@@ -232,8 +232,8 @@ def said_to(as_json: bool, *lines: str) -> None:
 )
 @click.option("--json", "as_json", is_flag=True, help="Print JSON, not a table.")
 def plan(deployed, diagram_id, plans, as_json):
-    """Decide, for every record but the scratch copies and the deleted, whether the catch-up
-    regroups it (its grouping cache key differs from the stored one) and
+    """Decide, for every record but the scratch copies and the deleted, whether
+    the catch-up regroups it (its grouping cache key differs from the stored one) and
     whether it marks its case report out of date (a card on it was last
     written before the deploy),
     with the grouping's cost estimated from the last grouping call in the
