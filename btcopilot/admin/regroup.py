@@ -67,6 +67,22 @@ def entry(diagram: Diagram, cost: float | None) -> dict:
     }
 
 
+def kept(diagrams: list[Diagram]) -> list[Diagram]:
+    """Those their owner has not deleted; a deleted one is only hidden, and a
+    regroup would pay to change what nobody sees."""
+    return [diagram for diagram in diagrams if diagram.deleted_at is None]
+
+
+def applied(path: pathlib.Path, diagram_id: int | None) -> tuple[list[dict], list[str]]:
+    """The plan written, without the diagrams deleted since it was made."""
+    entries = fd381catchup.touched(fd381catchup.loaded(path), diagram_id)
+    rows, lines = [], []
+    for diagram in kept([find(entry["diagram"]) for entry in entries]):
+        done, lines = fd381catchup.applied(path, diagram.id, None)
+        rows += done
+    return rows, lines
+
+
 def planned(diagram_id: int | None, plans: pathlib.Path | None) -> list[dict]:
     found = (
         [find(diagram_id)]
@@ -76,7 +92,7 @@ def planned(diagram_id: int | None, plans: pathlib.Path | None) -> list[dict]:
     measured = fd381catchup.per_call()
     cost = float(measured.cost_usd) if measured else None
     made = fd381catchup.stamp()
-    rows = [entry(diagram, cost) for diagram in found if every(diagram)]
+    rows = [entry(diagram, cost) for diagram in kept(found) if every(diagram)]
     path = fd381catchup.save(
         rows,
         made,
@@ -153,7 +169,7 @@ def regroup(diagram_id, apply, by_name, every, path, plans, undo, yes):
     if path:
         if not apply:
             raise click.ClickException("--plan is written with --apply or taken back with --undo")
-        rows, lines = fd381catchup.applied(path, diagram_id, None)
+        rows, lines = applied(path, diagram_id)
         for line in lines:
             click.echo(line, err=True)
         return fd381catchup.APPLIED, rows
@@ -165,11 +181,10 @@ def regroup(diagram_id, apply, by_name, every, path, plans, undo, yes):
     found = [find(diagram_id)] if diagram_id else Diagram.query.order_by(Diagram.id).all()
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S")
     rows = []
-    for diagram in found:
+    for diagram in kept(found):
         if by_name:
             data = diagram.get_diagram_data()
-            hidden = diagram.scratch or diagram.deleted_at is not None
-            if hidden or profile.named(diagram, data) is None or not data.clusters:
+            if diagram.scratch or profile.named(diagram, data) is None or not data.clusters:
                 continue
             reason = Why.ByName
         else:

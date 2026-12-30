@@ -1,6 +1,7 @@
 """The regroup command catches up records whose clusters are behind their
 events, without waiting for the person's next turn."""
 
+import datetime
 import json
 
 from mock import patch
@@ -68,9 +69,10 @@ def grouped_now(diagram) -> None:
 
 
 def test_the_dry_run_lists_records_behind_their_events_and_calls_no_model(
-    flask_app, family
+    flask_app, family, test_user_2
 ):
     # R-0772, R-0844
+    deleted(twin(test_user_2, family))
     with patch("btcopilot.metered.gemini_structured_sync") as asked:
         rows = regroup(flask_app)
     assert [(r["diagram"], r["why"], r["groups"]) for r in rows] == [
@@ -354,11 +356,18 @@ def titles(diagram) -> list[str]:
     return [c["title"] for c in db.session.get(Diagram, diagram.id).get_diagram_data().drawn_clusters()]
 
 
+def deleted(diagram) -> None:
+    diagram.deleted_at = datetime.datetime.utcnow()
+    db.session.commit()
+
+
 def test_every_dry_run_saves_a_plan_of_each_record_with_clusters_and_calls_no_model(
-    flask_app, tmp_path, family
+    flask_app, tmp_path, family, test_user_2
 ):
     # R-0772
-    grouped(family)
+    hidden = twin(test_user_2, family)
+    grouped(family, hidden)
+    deleted(hidden)
     changes = Change.query.count()
     rows = every(flask_app, tmp_path)
     assert [r["diagram"] for r in rows] == [family.id]
@@ -372,8 +381,10 @@ def test_every_apply_regroups_the_plans_records_once_and_undo_puts_them_back(
     flask_app, tmp_path, family, test_user_2
 ):
     # R-0772
-    grouped(family)
+    hidden = twin(test_user_2, family)
+    grouped(family, hidden)
     plan = every(flask_app, tmp_path)[0]["plan"]
+    deleted(hidden)
     later = twin(test_user_2, family)
     grouped(later)
 
@@ -387,6 +398,7 @@ def test_every_apply_regroups_the_plans_records_once_and_undo_puts_them_back(
     ]
     assert titles(family) == ["A harder year, 1994"]
     assert titles(later) == ["A hard year, 1994"]
+    assert titles(hidden) == ["A hard year, 1994"]
 
     with patch("btcopilot.metered.gemini_structured_sync") as asked:
         again = regroup(flask_app, "--apply", "--plan", plan)
