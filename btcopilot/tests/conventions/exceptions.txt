@@ -249,3 +249,6 @@ R-1051 | TEST OWED | the speaker call's first guess at a name for each voice is 
 R-1052 | TEST OWED | his check of the build with 5b on his recording; the speakers' test does not cite this ruling yet (FD-395)
 R-1053 | TEST OWED | not built: a pause button while recording in the app (FD-395)
 R-1054 | TEST OWED | not fixed yet: choosing a person in the name field of a speaker marked clinician (FD-395)
+R-1063 | TEST OWED | his approval of the changed mockup of the message box, which was then built; no test cites the approval yet (FD-395)
+R-1064 | TEST OWED | fixed in cb7ca8b6 and ba4c06af: a refused upload shows at once; no test cites this ruling yet (FD-395)
+R-1065 | TEST OWED | what he saw on his walk, answered by the first guess at a name for each voice (R-1051); no test cites this ruling yet (FD-395)

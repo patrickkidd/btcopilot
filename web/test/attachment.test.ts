@@ -95,7 +95,7 @@ it("takes a recording through the same picker as any other document", () => {
   expect(isAudio(pdf())).toBe(false);
 });
 
-// R-1010, R-1024
+// R-1010, R-1024, R-1062
 it("draws where a picked recording has got under its own name: one ring, the speakers to name, then its length", () => {
   const clip = clipOf(memo(), null, false);
   clip.sent = 0.4;
@@ -338,7 +338,7 @@ describe("a recording on its way to its transcript", () => {
     vi.restoreAllMocks();
   });
 
-  // R-1022
+  // R-1022, R-1062
   it("holds the ring where it stood while the upload waits, and lets it go once the upload is taken", async () => {
     const clip = clipOf(memo());
     const cut = () => {
