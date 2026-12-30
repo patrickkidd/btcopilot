@@ -60,21 +60,24 @@ class GroundTruth:
         """The decision on one pairing: its first entry under the pairing's
         number, any further entry of the same coder's box under new ones, and
         whatever an earlier decision on it added beyond that taken off."""
-        for number in extras(item, self.taken()):
-            self.deltas.append(
-                {
-                    "item_kind": item.item_kind.value,
-                    "item_id": int(number),
-                    "field": None,
-                    "after": None,
-                }
-            )
+        self.take_off_extras(item)
         if item.item_id is None:
             item.item_id = str(self.take())
         (coding_id, first), *rest = values
         self.put(item.item_kind, int(item.item_id), coding_id, first)
         for coding_id, value in rest:
             self.put(item.item_kind, self.take(), coding_id, value)
+
+    def take_off_extras(self, item: Item):
+        self.deltas += [
+            {
+                "item_kind": item.item_kind.value,
+                "item_id": int(number),
+                "field": None,
+                "after": None,
+            }
+            for number in extras(item, self.taken())
+        ]
 
     def taken(self) -> set[str]:
         return {str(i.item_id) for i in self.cut.items if i.item_id is not None}

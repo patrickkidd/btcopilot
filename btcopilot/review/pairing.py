@@ -91,7 +91,6 @@ PARTNER_KINDS = {
     EventKind.Divorced.value,
 }
 GUESSED = {DateCertainty.Approximate.value, DateCertainty.Unknown.value}
-STAND_IN = re.compile(r"^(1900-|0001-|1970-01-01)")
 MONTHS = (
     "Jan",
     "Feb",
@@ -527,15 +526,19 @@ def moved(
 ) -> tuple[list[Item], list[int]]:
     """Patrick's join or split: the entries named go into `target`, or into a
     new pairing when there is none, out of whatever pairing held them; a
-    pairing left empty is deleted. Every pairing touched is his, sure, and
-    every vote on them is taken back, his and, once a vote was opened and
-    closed again, the coders', since what they voted on is no longer there;
-    every pairing is then agreed or disputed again [Oracle: R-0980, R-0987]."""
+    pairing left empty is deleted. The page never receives the coach's versions
+    (R-0254), so they are never his to name: a pairing keeps its own, and one
+    left with no coder's version gives them to `target`. Every pairing touched
+    is his, sure, and every vote on them is taken back, his and, once a vote
+    was opened and closed again, the coders', since what they voted on is no
+    longer there; every pairing is then agreed or disputed again [Oracle:
+    R-0980, R-0987]."""
     if ballot(cut) is not Ballot.Built:
         raise ValueError("pairings change only on a built ballot before the vote opens")
     keys = [(int(o["coding_id"]), int(o["item_id"])) for o in named]
     if not keys or len(set(keys)) != len(keys):
         raise ValueError("name each version once")
+    voters = voter_ids(cut)
     holder, whole = {}, {}
     for item in cut.items:
         for o in item.opinions or []:
@@ -549,10 +552,11 @@ def moved(
         if target.cut_id != cut.id:
             raise ValueError("that pairing is not on this ballot")
         own = {(o["coding_id"], o["item_id"]) for o in target.opinions or []}
-        if not own <= set(keys):
+        if not {k for k in own if k[0] in voters} <= set(keys):
             raise ValueError(
                 "a join keeps the pairing's own versions; split them off instead"
             )
+        keys = [*keys, *(own - set(keys))]
     if target is None:
         target = Item(
             cut_id=cut.id,
@@ -565,12 +569,12 @@ def moved(
     for item in {id(holder[k]): holder[k] for k in keys}.values():
         if item is target:
             continue
-        item.opinions = [
-            o for o in item.opinions if (o["coding_id"], o["item_id"]) not in keys
-        ]
-        if item.opinions:
+        left = [o for o in item.opinions if (o["coding_id"], o["item_id"]) not in keys]
+        if any(o["coding_id"] in voters for o in left):
+            item.opinions = left
             touched[id(item)] = item
         else:
+            keys += [(o["coding_id"], o["item_id"]) for o in left]
             deleted.append(item.id)
             db.session.delete(item)
     target.opinions = [whole[k] for k in sorted(keys)]
@@ -953,7 +957,7 @@ def when(date: str, precision: str) -> str:
 def written_date(entry: Shown) -> str:
     """The date as the coder wrote it, only as far as they said it; a
     stand-in, which nobody said, as no date (R-0855, R-0956)."""
-    if not entry.date or STAND_IN.match(entry.date):
+    if not entry.date or adapter.standin_day(entry.date):
         return NO_DATE
     start = entry.date[:4] if entry.cert in GUESSED else when(entry.date, entry.prec)
     end = when(entry.end, DatePrecision.Year) if entry.end else ""

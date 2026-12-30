@@ -270,7 +270,7 @@ def item_patch(item_id: int):
     # item says nothing of this decision until its own write has gone in, and
     # a refused one leaves it as it was [Oracle: R-0986].
     if choice is Decision.Reopen:
-        item.decision_change_id = None
+        decision.reopen(item, user)
     elif choice is not Decision.Unresolved:
         decision.write(item, decision.values_of(item, given), user)
     item.status = DECISION_STATUS[choice]

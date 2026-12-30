@@ -7,8 +7,7 @@ from mock import Mock, patch
 from btcopilot import extensions, llmutil, turnlog
 from btcopilot.extensions import db
 from btcopilot.metered import Metered
-from btcopilot.models import Observation, ObservationKind, Purpose
-from btcopilot.models import Diagram
+from btcopilot.models import Diagram, Observation, ObservationKind, Purpose, User
 from btcopilot.review import adapter, pairing, routes, snapshot
 from btcopilot.review.routes import items
 from btcopilot.review.models import Cut, Item, ReviewStatus, Vote, VoteChoice
@@ -1148,3 +1147,144 @@ def test_every_opinion_carries_its_box_and_the_item_its_left_out_box(
     assert moved["opinions"][0]["box"] == "A"
     assert moved["left_out_box"] == "B"
     assert "choices_description" not in moved
+
+
+def test_real_dates_in_1900_are_dates_and_only_the_stand_in_days_are_none(flask_app):
+    # R-0956, R-0995
+    said = dict(MOVED, datePrecision="day", dateCertainty="certain")
+    apart = drawn(
+        3,
+        ItemKind.Event,
+        [
+            (1, 1, dict(said, dateTime="1900-05-12")),
+            (2, 2, dict(said, dateTime="1900-09-01")),
+            (3, 3, dict(said, dateTime=None)),
+        ],
+    )
+    assert len(apart.versions) == 3
+    undated = drawn(
+        3,
+        ItemKind.Event,
+        [
+            (at, at, dict(said, dateTime=day))
+            for at, day in enumerate(
+                (None, "0001-01-01", "1900-01-01", "1970-01-01"), start=1
+            )
+        ],
+    )
+    assert len(undated.versions) == 1
+
+
+def test_a_join_keeps_the_coachs_versions_the_page_never_named(
+    patrick, test_user, test_user_2, cut, flask_app
+):
+    # R-0963, R-0254
+    a, b = two_codings(test_user, test_user_2, cut)
+    coach = User(username="coach@fd362.invalid", roles="subscriber")
+    db.session.add(coach)
+    db.session.commit()
+    c = coded(
+        coach,
+        cut,
+        {
+            "people": [person(1, "Ann")],
+            "events": [shift(30, 1, "worried"), shift(31, 1, "moved", "2021-06-01")],
+        },
+        agent={"model": "claude-test", "prompt_version": 3},
+    )
+    build(patrick, cut)
+    worried, moved = event_of(cut, 10), event_of(cut, 21)
+    shown = patrick.get(f"/review/items?cut_id={cut.id}").get_json()
+    named = [
+        {"coding_id": o["coding_id"], "item_id": o["item_id"]}
+        for row in shown
+        if row["id"] in (worried.id, moved.id)
+        for o in row["opinions"]
+    ]
+    assert c.id not in {o["coding_id"] for o in named}
+
+    joined = patrick.patch(f"/review/items/{worried.id}", json={"opinions": named})
+    assert joined.status_code == 200
+    assert joined.get_json()["deleted"] == [moved.id]
+    assert {
+        (o["coding_id"], o["item_id"])
+        for o in db.session.get(Item, worried.id).opinions
+    } == {(a.id, 10), (b.id, 20), (b.id, 21), (c.id, 30), (c.id, 31)}
+
+    split = patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 21}]},
+    )
+    assert split.status_code == 201
+    assert {
+        (o["coding_id"], o["item_id"])
+        for o in db.session.get(Item, worried.id).opinions
+    } == {(a.id, 10), (b.id, 20), (c.id, 30), (c.id, 31)}
+
+
+def test_a_vote_for_a_version_split_off_the_item_is_refused(
+    patrick, coder, test_user, test_user_2, cut
+):
+    # R-0987, R-0980
+    a, b = two_codings(test_user, test_user_2, cut)
+    open_vote(patrick, cut)
+    worried = event_of(cut, 10)
+    close_vote(patrick, cut)
+    patrick.post(
+        "/review/items",
+        json={"cut_id": cut.id, "opinions": [{"coding_id": b.id, "item_id": 20}]},
+    )
+    patrick.patch(f"/review/cuts/{cut.id}", json={"vote_opened_at": True})
+
+    stale = coder.put(
+        f"/review/items/{worried.id}/vote",
+        json={"choice": "opinion", "value": {"coding_id": b.id}},
+    )
+    assert stale.status_code == 400
+    assert stale.get_data(as_text=True) == (
+        "The ballot has changed since this page was loaded, and that option is no "
+        "longer on this item. Reload the page and vote again."
+    )
+    own = {"choice": "opinion", "value": {"coding_id": a.id}}
+    for voter in (coder, patrick):
+        assert voter.put(f"/review/items/{worried.id}/vote", json=own).status_code == 200
+    assert patrick.get(f"/review/tallies?cut_id={cut.id}").status_code == 200
+
+
+def test_deciding_a_reopened_item_again_takes_off_what_the_first_decision_wrote(
+    patrick, test_user, test_user_2, case, cut
+):
+    # R-0986, R-0341
+    a = coded(
+        test_user,
+        cut,
+        {"people": [person(1, "Ann")], "events": [shift(10, 1, "moved")]},
+    )
+    b = coded(
+        test_user_2,
+        cut,
+        {
+            "people": [person(1, "Ann")],
+            "events": [
+                dict(shift(20, 1, "moved"), kind="noted", symptom=None),
+                shift(21, 1, "moved"),
+            ],
+        },
+    )
+    open_vote(patrick, cut)
+    url = f"/review/items/{event_of(cut, 10).id}"
+
+    def keep(coding):
+        return {"choice": "keep", "value": {"coding_id": coding.id}}
+
+    patrick.patch(url, json=keep(b))
+    assert len(ground_truth(case.id)["events"]) == 2
+
+    patrick.patch(url, json={"choice": "reopen"})
+    assert len(ground_truth(case.id)["events"]) == 1
+    patrick.patch(url, json=keep(b))
+    assert sorted(e["kind"] for e in ground_truth(case.id)["events"]) == ["noted", "shift"]
+
+    patrick.patch(url, json={"choice": "reopen"})
+    patrick.patch(url, json=keep(a))
+    assert [e["kind"] for e in ground_truth(case.id)["events"]] == ["shift"]

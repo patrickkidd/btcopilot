@@ -68,3 +68,10 @@ Cause unknown, predates FD-381, no fix attempted.
 | — | At the meeting, on a phone, the one-line row of a decided or agreed item still runs past the screen when a person's name is about 40 characters with no space. | not fixed: every style that wraps it also moves rows with ordinary names |
 | R-0342 | At the meeting the admin read as "you" where their vote counts and as initials where they wrote an entry and have no counted vote: the votes and the entries were named by two different rules. | Fixed on the branch FD-393, not yet on production: initials everywhere. |
 | R-0986 | At the meeting, keeping one coder's three pair-bonds (item 40 of the first cut) is refused with "Those two already had a pair-bond." The coder wrote three different partners; the ballot holds those three people in one item, and the ground truth diagram gives every link to that item the one number of its first entry, so the three bonds become the same couple. | a decision from Patrick: whether people paired in one item stay one person in the ground truth diagram |
+
+## Found 2026-12-29 by the review of pull request 168
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0267, R-0961 | On a coder's second cut of the same case the vote can never open, and entries from the earlier cut land on the ballot: the second coding reuses the coder's diagram, so the ballot lists everything in it, and the text for an earlier entry looks for its line among this cut's lines. No second cut of a case exists yet. | a design, after the first cut is ratified: how entries carried over from an earlier cut relate to the ground truth diagram |
+| R-0995 | Two coders whose relationship shifts differ only in the third person of the triangle are counted as agreeing: that person is neither compared nor drawn on the ballot. Not changed while the first cut's vote is open, because it would change what voters see. | a ballot design change for a later cut |

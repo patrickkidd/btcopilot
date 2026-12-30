@@ -19,7 +19,7 @@ from btcopilot import diagramjson
 from btcopilot.extensions import db
 from btcopilot import observer, proactive, profile, prompts, push, record, turnstore
 from btcopilot import turnlog
-from btcopilot.record import Invalid, no_person
+from btcopilot.record import Invalid, no_person, standin_day
 from btcopilot.coachmodel import COACH_EFFORT, CoachModel, model_for
 from btcopilot.coachturn import CoachTurn
 from btcopilot.discussions import utc_iso
@@ -108,6 +108,7 @@ __all__ = [
     "coding_diagram",
     "commit",
     "Invalid",
+    "standin_day",
     "grant_write",
     "given",
     "give",

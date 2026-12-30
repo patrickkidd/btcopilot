@@ -326,7 +326,13 @@ def test_a_coder_reads_only_their_own_votes(
     two_codings(test_user, test_user_2, cut)
     open_vote(patrick, cut)
     item = disputed_event(cut)
-    patrick.put(f"/review/items/{item.id}/vote", json={"choice": "opinion"})
+    patrick.put(
+        f"/review/items/{item.id}/vote",
+        json={
+            "choice": "opinion",
+            "value": {"coding_id": item.opinions[0]["coding_id"]},
+        },
+    )
 
     assert coder.get(f"/review/votes?cut_id={cut.id}").get_json() == []
     tallies = patrick.get(f"/review/tallies?cut_id={cut.id}").get_json()
