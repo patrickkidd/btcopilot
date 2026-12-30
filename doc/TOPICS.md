@@ -707,7 +707,10 @@ private/oracle/AUDIT_2026-12-28.md); (4) [ruling] the store's README says an aud
 by item, and the one of 2026-12-28 was decided by Claude under his later statement of 2026-10-18: should
 the README say that from now on; (5) [verify] the secret scan on a pull request can fail on a chance match
 in the store's encrypted text, as it did on PR 168 (incident 39186771, a false match; the scan is not
-required for a merge).
+required for a merge); (6) [build] The three pages (the topics page, the dashboard and the screens page)
+were not refreshed by the flush of 2026-12-30: the publishing tool now requires the whole generated file
+to be read first, the dashboard is about 5 MB, and the screens page's generator writes one external link
+(under "The play-by-play") without target="_blank" rel="noopener".
 **Lives in:** .claude/skills/two-clocks/; doc/{TOPICS.md,HISTORY.md}; private/oracle/
 (encrypted); the private corpus's HANDOVER_2026-09-25-FD363.md (with the session list),
 RULINGS_TO_APPEND_2026-09-25.md and session-dc02180f/MIGRATION_PLAN.md.
