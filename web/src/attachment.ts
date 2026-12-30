@@ -19,11 +19,14 @@ export const AUDIO = [
   ".m4a", ".mp3", ".wav", ".aac", ".flac", ".ogg", ".opus", ".wma", ".amr", ".aif", ".aiff", ".caf", ".qta", ".webm",
 ];
 
+/** What it offers for the rest of a recording that was cut off. */
+const SOUNDS = [...AUDIO, "audio/*"].join(",");
+
 /** What the picker offers; the server says what it takes and refuses the rest
  * in its own words. A recording is one more kind of document (R-1011). */
 export const KINDS =
   ".pdf,.jpg,.jpeg,.png,.heic,.heif,.txt,.text,.md,.markdown,application/pdf,image/jpeg,image/png,image/heic,image/heif,text/plain,text/markdown," +
-  [...AUDIO, "audio/*"].join(",");
+  SOUNDS;
 
 /** What a file is, by its name. */
 export function kindOf(file: Pick<File, "name" | "type">): Kind {
@@ -157,9 +160,9 @@ export const clipOf = (unsent: Unsent): Clip => ({
   saved: unsent.about.saved ?? null,
 });
 
-/** Made on another device and never stopped: only the person's answer here,
- * or that device, takes it further. */
-const waits = ({ elsewhere, unsent }: Clip) => elsewhere && !unsent.about.stopped;
+/** Made or picked on another device and not all on the server: only the
+ * person's answer here, or that device, takes it further. */
+const waits = ({ elsewhere, unsent }: Clip) => elsewhere && (!unsent.about.stopped || unsent.missing());
 
 /** The next transcript may tell the speakers apart otherwise, so who they are
  * goes with the one that failed. */
@@ -260,7 +263,8 @@ export interface Means {
  * in. A failed request is made again; the box shows a failure only when the
  * transcription failed, when the server refused it for good (any answer in the
  * 400s but 408 and 429, its size among them) or answered nothing but errors
- * for GIVE_UP_MS, or when part of a picked file is nowhere to be had (R-1022). */
+ * for GIVE_UP_MS, or when part of a picked file is nowhere here, and is to be
+ * picked again (R-1022, R-1057). */
 export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRecording | null> {
   const { unsent } = clip;
   const patience = new Patience();
@@ -471,7 +475,7 @@ const SAY_WHO = "Say who each speaker is";
  * wait, with one ring. One made in the app is called Recording, and while it
  * waits says what it is doing; it is named only once it is sent. Only what
  * the person can do something about is amber: speakers not named, and a
- * failure to try again, while its sound is on the server or here. */
+ * failure to try again. */
 export function lookOf(clip: Clip): Look {
   const name = clip.made ? "Recording" : (clip.saved?.title ?? bare(clip.unsent.name));
   const look = { kind: Kind.Recording, name, held: clip.held, ...(clip.made ? { instead: "" } : {}) };
@@ -484,7 +488,7 @@ export function lookOf(clip: Clip): Look {
     return { ...look, sent: clip.unsent.share(), ...doing("Uploading"), say: say("Uploading") };
   if (clip.stage === Stage.Transcribing) return { ...look, sent: 1, ...doing("Transcribing"), say: say("Transcribing") };
   if (clip.stage === Stage.Failed)
-    return { ...look, out: true, again: !clip.unsent.missing(), say: "Could not be transcribed" };
+    return { ...look, out: true, again: true, say: "Could not be transcribed" };
   if (clip.stage === Stage.Silent) return { ...look, out: true, instead: "No speech", say: "No speech found" };
   if (clip.stage === Stage.Naming)
     return {
@@ -598,7 +602,6 @@ export class Attachment {
   ) {
     onReturn(() => this.open && void this.look(), new AbortController().signal);
     this.input.type = "file";
-    this.input.accept = KINDS;
     this.input.hidden = true;
     this.input.setAttribute("aria-label", "Attach a file");
     button.after(this.input);
@@ -608,10 +611,7 @@ export class Attachment {
     this.menu.panel.addEventListener("click", (e) => {
       const target = e.target as Element;
       const chosen = target.closest<HTMLElement>("[data-act]")?.dataset.act;
-      if (chosen === "file") {
-        this.input.value = "";
-        this.input.click();
-      }
+      if (chosen === "file") this.browse(KINDS);
       if (chosen === "record") {
         this.menu.lower();
         this.recording = this.record();
@@ -623,13 +623,17 @@ export class Attachment {
     // the drawer stays up behind the device's own picker, and goes down over the
     // box as the file goes into it
     this.input.addEventListener("change", () => {
-      this.pick(this.input.files![0]);
+      // the file that was cut off goes up from the start, in the place of its part
+      const [file] = this.input.files!;
+      if (this.clip?.unsent.missing()) this.refill(this.clip, file);
+      else this.pick(file);
       this.menu.lower();
     });
     this.input.addEventListener("cancel", () => this.menu.lower());
     this.row = new AttachedRow(field, {
       open: () => this.askWho(),
       again: () => {
+        if (this.clip!.unsent.missing()) return this.browse(SOUNDS);
         this.clip!.unsent.again();
         void this.transcribe(this.clip!);
       },
@@ -659,6 +663,13 @@ export class Attachment {
     });
   }
 
+  /** The device's own picker. */
+  private browse(accept: string): void {
+    this.input.accept = accept;
+    this.input.value = "";
+    this.input.click();
+  }
+
   /** Whether the box takes an attachment. Nothing takes the place of one that
    * is in it, or of a recording being made: only the cross takes it out. */
   private vacant(): boolean {
@@ -674,7 +685,15 @@ export class Attachment {
 
   /** A picked recording, kept from now on as one made in the app is (R-1022). */
   private async choose(file: File): Promise<void> {
-    if (!(await this.free())) return;
+    if (await this.free()) this.start(file);
+  }
+
+  private refill(cut: Clip, file: File): void {
+    this.discard(cut.unsent);
+    this.start(file);
+  }
+
+  private start(file: File): void {
     const kept = this.device.begin({
       kind: file.type,
       started: file.lastModified,
@@ -846,6 +865,7 @@ export class Attachment {
         // the device that made it is back, and goes on
         this.aside = this.aside.filter((one) => one !== clip);
         this.recorder.withdraw(unsent);
+        if (this.clip === clip) this.empty();
       }
     }
     const here = new Set(this.hand().map((one) => one.about.row));
@@ -861,7 +881,8 @@ export class Attachment {
         missed: 0,
         diagram: row.diagram_id,
         row: row.id,
-        stopped: row.state !== api.RecordingState.Recording,
+        // a picked file was never being made: it belongs in the box as it is
+        stopped: row.state !== api.RecordingState.Recording || row.file_name !== null,
         ...(row.file_name === null ? {} : { title: row.file_name }),
       }),
     );

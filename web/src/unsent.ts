@@ -97,10 +97,11 @@ export class Unsent {
     return this.size > 0;
   }
 
-  /** Part of a picked file is on the server, and the rest is nowhere here. */
+  /** Part of a picked file is on the server, and the rest is nowhere here. How
+   * large it is, only the device it was picked on knows. */
   missing(): boolean {
-    const { size = 0 } = this.about;
-    return !!this.row && !this.settled() && this.row.bytes < size && this.size < size;
+    const { title, size = Infinity } = this.about;
+    return title !== undefined && this.row?.state === api.RecordingState.Recording && this.row.bytes < size && this.size < size;
   }
 
   /** Stop has reached AssemblyAI: the server alone takes it from here. */

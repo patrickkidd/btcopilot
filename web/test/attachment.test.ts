@@ -124,11 +124,6 @@ it("draws where a picked recording has got under its own name: one ring, the spe
   expect(lookOf(clip).values).toBe('<span class="att-v">46 min</span>');
   clip.stage = Stage.Failed;
   expect(lookOf(clip)).toMatchObject({ out: true, again: true });
-  // part of the file went up, and the rest is nowhere here
-  const cut = clipFor(memo(), {}, []);
-  Object.assign(cut, { stage: Stage.Failed });
-  cut.unsent.row = rowOf({ bytes: 2 });
-  expect(lookOf(cut)).toMatchObject({ out: true, again: false });
   clip.stage = Stage.Silent;
   expect(lookOf(clip)).toMatchObject({ out: true, instead: "No speech", name: "Talk with Uncle Gerald" });
   expect(lookOf(clip).again).toBeUndefined();
@@ -1071,6 +1066,40 @@ describe("the recordings the box, the device and the server hold", () => {
     await settle();
     await first.stop();
     expect([...server.sound.values()]).toEqual(["made", "made more"]);
+  });
+
+  // R-1057, R-1061
+  it("shows a picked file cut off on its way, once two minutes are past, with the arrow that picks it again from the start", async () => {
+    const row = server.left(7, { file_name: "Uncle.wav", title: "Uncle" }, 60_000);
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect(box.has()).toBe(false);
+    row.updated_at = new Date(server.now() - 125_000).toISOString();
+    await box.look();
+    await settle();
+    expect(lookOf(box.clip)).toMatchObject({ name: "Uncle", out: true, again: true });
+    expect(server.transcripts).toBe(0);
+    server.left(7, { state: Transcribing });
+    box.refill(box.clip, wav());
+    await settle();
+    expect([[...server.rows.keys()], server.sound.get(3), server.transcripts]).toEqual([[2, 3], "picked", 1]);
+    expect(box.clip.unsent.about.row).toBe(3);
+  });
+
+  // R-1057
+  it("shows the same after a reload when the device kept only part of the file", async () => {
+    const put = shelf.put.bind(shelf);
+    shelf.put = (key, value) => put(key, key[1] === "about" ? { ...(value as About), size: 9 } : value);
+    server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
+    await kinds["a picked file"](opened());
+    Object.assign(server.rows.get(1)!, { bytes: 2, pieces_held: 1 });
+    server.fault = () => null;
+    const { box } = opened();
+    box.opened();
+    await settle();
+    expect(lookOf(box.clip)).toMatchObject({ out: true, again: true });
+    expect(server.transcripts).toBe(0);
   });
 
   // R-1022, R-1058
