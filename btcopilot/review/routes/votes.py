@@ -14,6 +14,7 @@ from btcopilot.review.routes import (
     checks_ballot,
     coder,
     cut_or_404,
+    human_codings,
     item_or_404,
     open_items,
 )
@@ -49,6 +50,11 @@ def vote_put(item_id: int):
     choice = VoteChoice(body.get("choice"))
     if choice is VoteChoice.Change:
         raise ValueError("The ballot takes no opinion of your own: pick the closest option.")
+    if choice is VoteChoice.Opinion and not _on_item(item, body.get("value")):
+        raise ValueError(
+            "The ballot has changed since this page was loaded, and that option is no "
+            "longer on this item. Reload the page and vote again."
+        )
 
     vote = Vote.query.filter_by(review_item_id=item.id, user_id=user.id).first()
     if vote is None:
@@ -71,6 +77,15 @@ def vote_delete(item_id: int):
     Vote.query.filter_by(review_item_id=item.id, user_id=user.id).delete()
     db.session.commit()
     return "", 204
+
+
+def _on_item(item: Item, value) -> bool:
+    """Whether a coder's version by that coding is still on the item: a join or
+    a split may have moved it since the coder's page was loaded."""
+    coding_id = (value or {}).get("coding_id")
+    return coding_id in human_codings(item.cut) and any(
+        o["coding_id"] == coding_id for o in item.opinions or []
+    )
 
 
 def _votes_open(cut, user) -> bool:

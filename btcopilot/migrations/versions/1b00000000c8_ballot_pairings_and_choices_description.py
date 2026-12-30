@@ -5,7 +5,11 @@ call for pairings is its own purpose, and a failed fixed check its own
 observation kind. An original diagram keeps the id of its ground truth
 diagram, where the coding meeting writes what it ratifies.
 
-Revision ID: 1b00000000c7
+The open vote's text on the choices: each review item keeps the text one
+model call writes when the vote opens, and that call is its own purpose in the
+model-calls ledger [Oracle: R-0993, R-0994].
+
+Revision ID: 1b00000000c8
 Revises: 1b00000000c6
 """
 
@@ -13,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "1b00000000c7"
+revision = "1b00000000c8"
 down_revision = "1b00000000c6"
 branch_labels = None
 depends_on = None
@@ -53,13 +57,20 @@ def upgrade():
             op.execute(
                 "ALTER TYPE observationkind ADD VALUE IF NOT EXISTS 'pairing_check'"
             )
+    op.add_column(
+        "review_items", sa.Column("choices_description", sa.Text(), nullable=True)
+    )
+    if bind.dialect.name == "postgresql":
+        with op.get_context().autocommit_block():
+            op.execute("ALTER TYPE purpose ADD VALUE IF NOT EXISTS 'choices'")
 
 
 def downgrade():
+    op.drop_column("review_items", "choices_description")
     with op.batch_alter_table("diagrams") as diagrams:
         diagrams.drop_column("ground_truth_diagram_id")
     op.drop_column("review_cuts", "pairing_agent")
     op.drop_column("review_items", "pairing_confidence")
     op.drop_column("review_items", "pairing_reason")
     CONFIDENCE.drop(op.get_bind(), checkfirst=True)
-    # Postgres cannot drop an enum label; both stay, unused.
+    # Postgres cannot drop an enum label; all three stay, unused.

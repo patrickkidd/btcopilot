@@ -68,6 +68,8 @@ const BALLOT_WORDS: Record<BallotState, string> = {
 /** A model call runs in the background on the cut (R-0992). */
 const WORKING = [BallotState.Building, BallotState.Opening];
 
+const NOT_OPENED = "The vote did not open.";
+
 const CROSS = "&#10005;";
 /** A coder who has submitted a coding of a cut, whether or not they voted. */
 const SUBMITTED = [CoderState.Done, CoderState.Voted];
@@ -86,6 +88,9 @@ export class Agenda {
   /** The cut the question is about while it is up. */
   private asking: number | null = null;
   private again = 0;
+  /** Why the server refused the last build or opening, over the coders' button
+   * until the agenda is next asked for anything. */
+  private refused = "";
 
   constructor(
     private body: HTMLElement,
@@ -109,7 +114,10 @@ export class Agenda {
     this.body.addEventListener("change", (e) => void this.onDate(e));
   }
 
-  async load(): Promise<void> {
+  async load(refused = ""): Promise<void> {
+    this.refused = refused;
+    // read before the agenda is, which takes seconds
+    if (refused) this.render();
     const [cuts, coders, next, every] = await Promise.all([
       api.onAgenda(),
       api.coders(),
@@ -127,7 +135,7 @@ export class Agenda {
     // them until done
     window.clearTimeout(this.again);
     if (cuts.some((cut) => WORKING.includes(cut.ballot)))
-      this.again = window.setTimeout(() => void this.load(), BUILDING_MS);
+      this.again = window.setTimeout(() => void this.load(this.refused), BUILDING_MS);
   }
 
   /** The days from the sitting of a cut's first line to the sitting of its
@@ -169,8 +177,12 @@ export class Agenda {
     const field = (e.target as Element).closest<HTMLInputElement>(".tb-date");
     if (!field?.value) return;
     const was = field.dataset.was || null;
-    for (const cut of this.cuts.filter((one) => one.meeting_date === was))
-      await api.setMeetingDate(cut.id, field.value);
+    try {
+      for (const cut of this.cuts.filter((one) => one.meeting_date === was))
+        await api.setMeetingDate(cut.id, field.value);
+    } catch (error) {
+      toast(api.refusedWith(error, "The meeting date did not change"), true);
+    }
     await this.load();
   }
 
@@ -231,7 +243,12 @@ export class Agenda {
     }
     const close = target.closest<HTMLElement>(".agx");
     if (close) {
-      await api.flagRule(Number(close.dataset.rule), false);
+      try {
+        await api.flagRule(Number(close.dataset.rule), false);
+      } catch (error) {
+        toast(api.refusedWith(error, "That did not come off the agenda"), true);
+        return;
+      }
       await this.load();
     }
   }
@@ -279,20 +296,26 @@ export class Agenda {
   }
 
   private async nudge(): Promise<void> {
-    const sent = await api.nudge();
-    toast(
-      sent.nudged.length
-        ? `Nudged ${sent.nudged.length}`
-        : "Nobody is waiting to be nudged",
-    );
+    try {
+      const { nudged } = await api.nudge();
+      toast(nudged.length ? `Nudged ${nudged.length}` : "Nobody is waiting to be nudged");
+    } catch (error) {
+      toast(api.refusedWith(error, "Nobody was nudged"), true);
+      return;
+    }
     await this.load();
   }
 
   /** Opening is two steps: the pairings are built by a model call and checked
    * on the ballot, then the vote opens on them (R-0963, R-0980). */
   private async build(): Promise<void> {
-    for (const cut of this.toBuild()) await api.buildPairings(cut.id);
-    await this.load();
+    let refused = "";
+    try {
+      for (const cut of this.toBuild()) await api.buildPairings(cut.id);
+    } catch (error) {
+      refused = api.refusedWith(error, "The ballot did not build.");
+    }
+    await this.load(refused);
   }
 
   private toBuild(): Cut[] {
@@ -302,9 +325,14 @@ export class Agenda {
   }
 
   private async openVote(): Promise<void> {
-    for (const cut of this.cuts)
-      if (cut.ballot === BallotState.Built) await api.openVote(cut.id);
-    await this.load();
+    let refused = "";
+    try {
+      for (const cut of this.cuts)
+        if (cut.ballot === BallotState.Built) await api.openVote(cut.id);
+    } catch (error) {
+      refused = api.refusedWith(error, NOT_OPENED);
+    }
+    await this.load(refused);
   }
 
   /** The one button under the coders: build the ballots, then once every one
@@ -321,8 +349,8 @@ export class Agenda {
     if (this.cuts.some((cut) => cut.ballot === BallotState.Opening))
       return `<div class="plnote dots3">opening the vote</div>`;
     return (
-      (this.cuts.some((cut) => cut.vote_open_failed)
-        ? `<div class="plnote">The vote did not open.</div>`
+      (!this.refused && this.cuts.some((cut) => cut.vote_open_failed)
+        ? `<div class="plnote">${NOT_OPENED}</div>`
         : "") + `<button class="nudge tb-vote" type="button">open the vote</button>`
     );
   }
@@ -350,6 +378,7 @@ export class Agenda {
         ? `<button class="nudge tb-nudge" type="button">nudge the ${behind} ` +
           `who ${behind === 1 ? "is" : "are"} not done</button>`
         : "") +
+      (this.refused ? `<div class="plnote">${esc(this.refused)}</div>` : "") +
       (this.cuts.length ? this.step() : "") +
       this.agendaBox();
   }

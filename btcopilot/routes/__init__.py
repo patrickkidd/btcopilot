@@ -23,6 +23,7 @@ from btcopilot.discussions import (  # noqa: F401  routes import them from here
     sitting,
     utc_iso,
 )
+from btcopilot.refused import refused
 from btcopilot.review.freeze import frozen
 from btcopilot.schema import ItemKind
 from btcopilot.theorypages import TheoryPages
@@ -156,13 +157,7 @@ def _submitted(e):
     return e.description, 409
 
 
-@bp.errorhandler(HTTPException)
-def _refused(e):
-    """A refusal is answered with its own words, never the HTML error page:
-    the page shows the person those words as they are."""
-    if not 400 <= (e.code or 0) < 500:
-        return e
-    return e.description, e.code
+bp.register_error_handler(HTTPException, refused)
 
 
 @bp.errorhandler(ValueError)

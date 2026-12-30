@@ -410,9 +410,9 @@ export interface Pairing {
 const ARROWS: Record<string, string> = { up: "↑", down: "↓", same: "=" };
 const SHIFTS = ["symptom", "anxiety", "functioning"] as const;
 
-/** A year of 1900, year one, or the first of January 1970 is what a copy holds
- * when nobody said a date (R-0956). */
-const STAND_IN = /^(1900-|0001-|1970-01-01)/;
+/** Year one, or the first of January 1900 or 1970, is what a copy holds when
+ * nobody said a date (R-0956). */
+const STAND_IN = /^(0001|(1900|1970)-01-01)/;
 
 /** The date as the coder wrote it, only as far as they said it: an estimate
  * or a date not sure at all as its year, as the timeline says it (R-0855); a
@@ -1901,7 +1901,11 @@ export class Ballot {
     const item = this.pairing()?.item;
     const vote = item ? this.mine.get(item.id) : null;
     if (!item || !vote) return;
-    this.mine.set(item.id, await api.castVote(item.id, vote.choice, vote.value, reason || null));
+    try {
+      this.mine.set(item.id, await api.castVote(item.id, vote.choice, vote.value, reason || null));
+    } catch (error) {
+      this.showList("all", api.refusedWith(error, "Your reason was not saved."));
+    }
   }
 
   /** Next steps to the next open item; on the last one it is Done, which
@@ -2028,7 +2032,12 @@ export class Ballot {
     this.sheet.close();
     const picked = entries(pairing).filter((one) => keys.includes(entryKey(one)));
     tap(Feature.PairingSplitPick);
-    await api.split(this.cutId, picked);
+    try {
+      await api.split(this.cutId, picked);
+    } catch (error) {
+      this.showList("all", api.refusedWith(error, "The split did not go through."));
+      return;
+    }
     await this.reread(pairing.item.id);
   }
 
@@ -2037,7 +2046,12 @@ export class Ballot {
     const other = this.all().find((one) => one.item.id === otherId)!;
     tap(from === Section.Near ? Feature.PairingJoinNear : Feature.PairingJoinAll);
     this.sheet.close();
-    await api.join(pairing.item.id, [...entries(pairing), ...entries(other)]);
+    try {
+      await api.join(pairing.item.id, [...entries(pairing), ...entries(other)]);
+    } catch (error) {
+      this.showList("all", api.refusedWith(error, "The join did not go through."));
+      return;
+    }
     await this.reread(pairing.item.id);
   }
 

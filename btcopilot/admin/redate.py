@@ -146,12 +146,13 @@ def made_in(diagram_id: int, event_id) -> Change | None:
 
 def origin(diagram: Diagram, change: Change) -> tuple[Statement, Cut | None, Coding | None]:
     """The message the event was written from and, on a coder's copy, its cut
-    and coding."""
+    and the coder's coding of that cut: a coder's codings of a case share one
+    copy."""
     last = db.session.get(Statement, change.statement_id)
     if last.discussion.diagram_id == diagram.id:
         return last, None, None
-    coding = Coding.query.filter_by(diagram_id=diagram.id).first()
-    return last, coding.cut if coding else cut_of(last), coding
+    cut = cut_of(last)
+    return last, cut, Coding.query.filter_by(diagram_id=diagram.id, cut_id=cut.id).first()
 
 
 def born(copy: Diagram, cut: Cut, event: dict) -> str | None:
@@ -349,6 +350,7 @@ def kept(event: dict, args: dict) -> Cleared | None:
     after = {
         "dateTime": _new(args)["new"] or event.get("dateTime"),
         "dateCertainty": args.get("date_certainty") or event.get("dateCertainty"),
+        "dateEvidence": args.get("date_evidence") or event.get("dateEvidence"),
     }
     if not record.standin(after):
         return None
@@ -427,10 +429,10 @@ def plan(diagram_id, plans, fresh):
             key = (diagram.id, str(event["id"]))
             if key in held and not failed(held[key]):
                 continue
-            why = chosen(diagram, event, writes)
-            if why is None:
+            entry = attempted(diagram, event, saved["made"], writes)
+            if entry is None:
                 continue
-            held[key] = attempted(diagram, event, saved["made"], why)
+            held[key] = entry
             saved["events"] = list(held.values())
             path.write_text(json.dumps(saved, indent=2, ensure_ascii=False))
     rows = saved["events"]
@@ -458,15 +460,18 @@ def unapplied(folder: pathlib.Path) -> pathlib.Path | None:
     return plans[-1] if plans and not done_at(plans[-1]).exists() else None
 
 
-def attempted(diagram: Diagram, event: dict, made: str, why: Why) -> dict:
-    """The planned call, or the event with the error its call failed on: one
-    event's failure never loses the rest of the plan."""
+def attempted(diagram: Diagram, event: dict, made: str, writes: tuple | None) -> dict | None:
+    """The planned call, or the event with the error that choosing it or its
+    call failed on, or None for an event not reread: one event's failure never
+    loses the rest of the plan."""
+    why = None
     try:
-        return planned(diagram, event, made, why)
+        why = chosen(diagram, event, writes)
+        return why and planned(diagram, event, made, why)
     except Exception as e:  # the plan's error boundary: kept per event, never retried
         db.session.rollback()
         traceback.print_exc()
-        return dict(blank(diagram, event), why=why.value, left=f"{FAILED}{type(e).__name__}: {e}")
+        return dict(blank(diagram, event), why=why and why.value, left=f"{FAILED}{type(e).__name__}: {e}")
 
 
 plan = writes(plan)

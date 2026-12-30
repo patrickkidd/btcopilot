@@ -805,12 +805,15 @@ def standin_day(value) -> bool:
 
 def standin(event: dict) -> bool:
     """An event the catch-up re-dates: year 1, 1 January 1900, or 1 January
-    1970 marked unknown; a 1970 date marked surer is somebody's estimate
-    [Oracle: R-0960]."""
+    1970 marked unknown with no words about when; a 1970 date marked surer, or
+    resting on such words, is somebody's estimate [Oracle: R-0956, R-0960]."""
     on = day(event.get("dateTime"))
     if not standin_day(on):
         return False
-    return on != "1970-01-01" or _val(event.get("dateCertainty")) == DateCertainty.Unknown.value
+    return on != "1970-01-01" or (
+        _val(event.get("dateCertainty")) == DateCertainty.Unknown.value
+        and not event.get("dateEvidence")
+    )
 
 
 def _values(data: dict, deltas: list[dict]):

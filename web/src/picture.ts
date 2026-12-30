@@ -1253,13 +1253,21 @@ export class Picture {
    * scrolls its row into view (R-0954). */
   private arrow = (e: KeyboardEvent): void => {
     const by = STEPS.get(e.key);
-    if (!by || !this.focus || typing(document.activeElement)) return;
+    if (!by || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (!this.focus || typing(document.activeElement) || this.covered()) return;
     e.preventDefault();
     const id = stepped(this.chosen, membersOf(this.focus, this.data?.events ?? []).map((ev) => ev.id), by);
     this.chosen = [id];
     this.mark();
     this.host.querySelector(`.ab-list li[data-event="${id}"]`)?.scrollIntoView({ block: "nearest" });
   };
+
+  /** Whether the page is hidden, or lies under another screen or a sheet. */
+  private covered(): boolean {
+    const box = this.host.getBoundingClientRect();
+    const middle = (Math.max(box.top, 0) + Math.min(box.bottom, window.innerHeight)) / 2;
+    return !this.host.contains(document.elementFromPoint(box.left + box.width / 2, middle));
+  }
 
   private choose(id: number, via: Via): void {
     this.chosen = chosen(this.chosen, id, via, this.focus ? membersOf(this.focus, this.data?.events ?? []) : []);

@@ -74,3 +74,10 @@ Cause unknown, predates FD-381, no fix attempted.
 | Ruling | What is wrong today | What it needs |
 |---|---|---|
 | — | In phone Chrome a drag up from the message bar does not open the sessions drawer: the browser takes the vertical pan (the page's root rule hands vertical pans to the browser) and cancels the drag. The gesture is ruled in doc/UI_SPEC.md ("Sheet open / close gestures"). It works in phone Safari since FD-395 and never worked on any phone before; the button on the bar opens the drawer in every browser. | a fix; not fixed in FD-395 |
+
+## Found 2026-12-29 by the review of pull request 168
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| R-0267, R-0961 | On a coder's second cut of the same case the vote can never open, and entries from the earlier cut land on the ballot: the second coding reuses the coder's diagram, so the ballot lists everything in it, and the text for an earlier entry looks for its line among this cut's lines. No second cut of a case exists yet. | a design, after the first cut is ratified: how entries carried over from an earlier cut relate to the ground truth diagram |
+| R-0995 | Two coders whose relationship shifts differ only in the third person of the triangle are counted as agreeing: that person is neither compared nor drawn on the ballot. Not changed while the first cut's vote is open, because it would change what voters see. | a ballot design change for a later cut |

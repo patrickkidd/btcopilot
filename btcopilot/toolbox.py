@@ -1422,7 +1422,7 @@ class Toolbox:
         dated = {**was, **fields}
         if (
             {"dateTime", "dateCertainty"} & set(fields)
-            and record.standin_day(dated.get("dateTime"))
+            and record.standin(dated)
             and dated.get("dateCertainty") == DateCertainty.Unknown.value
         ):
             raise ToolError(

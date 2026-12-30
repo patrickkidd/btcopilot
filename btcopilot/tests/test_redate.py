@@ -175,6 +175,27 @@ def test_a_date_marked_surer_than_unknown_on_1970_is_not_a_stand_in():
     assert not record.standin({"dateTime": "1971-01-01", "dateCertainty": "unknown"})
 
 
+def test_a_1970_estimate_with_words_is_left_alone(flask_app, test_user, tmp_path):
+    # R-0956, R-0960
+    family(test_user, event=dict(STANDIN, dateTime="1970-01-01", dateEvidence=WORDS))
+    model = Answer()
+    with patch.object(REDATE, "model_for", return_value=model):
+        rows = redate(flask_app, "plan", "--plans", str(tmp_path))
+    assert (rows, model.asked) == ([], [])
+
+
+def test_a_stand_in_reread_to_1970_with_words_is_written_not_cleared(flask_app, test_user, tmp_path):
+    # R-0956, R-0960
+    diagram, _ = family(test_user)
+    model = Answer(
+        {"id": 2, "date": "1970", "date_certainty": "unknown", "date_evidence": WORDS, "kind_of_date": "a"}
+    )
+    with patch.object(REDATE, "model_for", return_value=model):
+        (row,) = redate(flask_app, "plan", "--plans", str(tmp_path))
+    redate(flask_app, "apply", row["plan"])
+    assert dated(diagram) == ("1970-01-01", "unknown", WORDS)
+
+
 def test_a_coders_copy_is_reread_from_the_case_and_the_coders_own_words(
     flask_app, test_user, tmp_path
 ):
@@ -561,3 +582,54 @@ def test_a_deleted_coders_copy_is_left_to_the_stand_in_rule(flask_app, test_user
     with patch.object(REDATE, "model_for", return_value=model):
         rows = redate(flask_app, "plan", "--diagram", str(copy.id), "--plans", str(tmp_path))
     assert (rows, model.asked) == ([], [])
+
+
+def second_cut(user, copy: Diagram, note: str | None) -> None:
+    """The coder's coding of the next cut of the same case, on the same copy,
+    with an event the scribe wrote there from the later line."""
+    first = Coding.query.filter_by(diagram_id=copy.id).one()
+    line = Statement.query.filter_by(text=LATER).one()
+    cut = Cut(
+        diagram_id=first.cut.diagram_id, start_statement_id=line.id, end_statement_id=line.id, user_id=user.id
+    )
+    db.session.add(cut)
+    db.session.flush()
+    coding = Coding(cut_id=cut.id, user_id=user.id, diagram_id=copy.id)
+    db.session.add(coding)
+    db.session.flush()
+    db.session.add(Note(coding_id=coding.id, statement_id=line.id, text=note or "another note", turn_id="s2" if note else "s3"))
+    db.session.commit()
+    record.apply(
+        copy.id,
+        [
+            {"item_kind": "event", "item_id": 4, "field": f, "after": v}
+            for f, v in dict(MOVED, title="Lost her mother", description="Lost her mother", dateTime="1985-01-01").items()
+        ],
+        author=Author.Review,
+        turn_id="s2",
+        statement_id=line.id,
+    )
+
+
+def test_an_event_of_a_coders_second_cut_is_reread_from_that_cut(flask_app, test_user, tmp_path):
+    # R-0979, R-0960
+    copy = coded(test_user, MOVED, note="Ann moved away in 1978")
+    second_cut(test_user, copy, "Ann lost her mother")
+    model = Answer({"id": 4, "date": "2001", "date_certainty": "unknown", "date_evidence": "in 2001", "kind_of_date": "a"})
+    with patch.object(REDATE, "model_for", return_value=model):
+        rows = redate(flask_app, "plan", "--diagram", str(copy.id), "--plans", str(tmp_path))
+    assert [(r["event"], r["new"], r["left"]) for r in rows] == [(4, "2001-01-01", None)]
+    assert "Ann lost her mother" in model.asked[0] and AGED not in model.asked[0]
+
+
+def test_a_write_with_no_saved_note_is_failed_and_the_plan_goes_on(flask_app, test_user, tmp_path):
+    # R-0960, R-0979
+    copy = coded(test_user, MOVED)
+    second_cut(test_user, copy, None)
+    model = Answer({"id": 2, "date": "2002", "date_certainty": "unknown", "date_evidence": "when she was 22", "kind_of_date": "a"})
+    with patch.object(REDATE, "model_for", return_value=model):
+        rows = redate(flask_app, "plan", "--diagram", str(copy.id), "--plans", str(tmp_path))
+    assert [(r["event"], r["new"], (r["left"] or "")[:7]) for r in rows] == [
+        (2, "2002-01-01", ""),
+        (4, None, "failed:"),
+    ]

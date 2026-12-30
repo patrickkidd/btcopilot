@@ -81,6 +81,19 @@ def _write(item: Item, values: list[tuple[int, dict]], user):
     return change
 
 
+def reopen(item: Item, user):
+    """The entries a decision added beyond the pairing's own come off here, while
+    the item still names the change that wrote them; its own entry stays until
+    the next decision writes over it [Oracle: R-0986]."""
+    if item.decision_change_id is None:
+        return
+    truth = GroundTruth(item.cut, _diagram(item.cut, user), _voters(item.cut))
+    truth.take_off_extras(item)
+    if truth.deltas:
+        truth.commit(user, f"review-reopen-{item.id}")
+    item.decision_change_id = None
+
+
 def _diagram(cut, user):
     return adapter.ground_truth(adapter.diagram_of(cut.diagram_id), user)
 

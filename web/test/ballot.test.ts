@@ -10,6 +10,7 @@ vi.mock("../src/api", async (real) => ({
     reason,
   })),
   split: vi.fn(async () => ({ items: [], deleted: [] })),
+  join: vi.fn(),
   openVote: vi.fn(),
   closeVote: vi.fn(),
   cut: vi.fn(),
@@ -281,6 +282,7 @@ describe("a pairing on the vote", () => {
     for (const date of ["1900-01-01", "0001-01-01", "1970-01-01"])
       expect(writtenDate({ ...entry, date })).toBe("no date yet");
     expect(writtenDate({ ...entry, date: "" })).toBe("no date yet");
+    expect(writtenDate({ ...entry, date: "1900-06-15", prec: "day", cert: "certain" })).toBe("15 Jun 1900");
     expect(writtenDate({ ...entry, date: "1990-01-01", prec: "day", cert: "approximate" })).toBe("1990");
     expect(writtenDate({ ...entry, date: "1930-01-01", prec: "", cert: "unknown" })).toBe("1930");
     expect(writtenDate({ ...entry, date: "1970-09-01", prec: "month", cert: "certain" })).toBe("Sep 1970");
@@ -1220,6 +1222,22 @@ describe("the ballot without the dots", () => {
     expect(opened.at(-1)!.note).toBe("The vote is not open.");
     expect(board.mine.has(56)).toBe(false);
     expect(lit(screen.body.innerHTML)).toBe(false);
+  });
+
+  // R-0980, R-0974
+  it("shows why a join, a split or a vote's reason was refused at the top of the list", async () => {
+    const { board, opened } = ballot([split2(57), split2(58)], true, [voted(57)]);
+    const refusal = (said: string) => new api.Failed(400, "", said);
+    vi.mocked(api.join).mockRejectedValueOnce(refusal("a pairing holds one kind of item"));
+    await board.join(58, Section.All);
+    expect(opened.at(-1)!.note).toBe("a pairing holds one kind of item");
+    vi.mocked(api.split).mockRejectedValueOnce(refusal("that version is not on this ballot"));
+    await board.split(["1:570"]);
+    expect(opened.at(-1)!.note).toBe("that version is not on this ballot");
+    vi.mocked(api.castVote).mockRejectedValueOnce(refusal("The vote is not open."));
+    await board.say("clearer");
+    expect(opened.at(-1)!.note).toBe("The vote is not open.");
+    expect(opened).toHaveLength(3);
   });
 
   // R-0980
