@@ -346,10 +346,14 @@ def deployed_of(saved: dict) -> datetime.datetime:
     return datetime.datetime.fromisoformat(saved["deployed"])
 
 
+def deleted(diagram: Diagram) -> Skipped | None:
+    """A diagram its owner deleted is only hidden, and a catch-up would pay to
+    change what nobody sees."""
+    return None if diagram.deleted_at is None else Skipped.Deleted
+
+
 def living(diagrams: list[Diagram]) -> list[Diagram]:
-    """Those their owner has not deleted; a deleted one is only hidden, and a
-    catch-up would pay to change what nobody sees."""
-    return [diagram for diagram in diagrams if diagram.deleted_at is None]
+    return [diagram for diagram in diagrams if not deleted(diagram)]
 
 
 def unowned(entry: dict, diagram: Diagram | None) -> Skipped | None:
@@ -358,7 +362,7 @@ def unowned(entry: dict, diagram: Diagram | None) -> Skipped | None:
     another database."""
     if diagram is None:
         return Skipped.Gone
-    if diagram.deleted_at is not None:
+    if deleted(diagram):
         return Skipped.Deleted
     if owner_of(diagram) != entry["owner"]:
         return Skipped.Owner

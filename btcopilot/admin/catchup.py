@@ -19,7 +19,7 @@ import pathlib
 import click
 
 from btcopilot import clock, coverage, profile, record
-from btcopilot.admin import setting
+from btcopilot.admin import fd381catchup, setting
 from btcopilot.admin.diagrams import find
 from btcopilot.admin.guard import writes
 from btcopilot.admin.output import rows_option
@@ -47,7 +47,6 @@ TURN = "catch-up:{}"
 SAID = 120
 STORIES = 8
 TODOS = 3
-DELETED = "its owner deleted the diagram"
 # What must still hold of a question for its move to be written.
 MATCHED = ("text", "state", "outcome", "fact", "item_kind", "item_id")
 FIELDS = ("text", "kind", "state", "outcome", "answer", "item_kind", "item_id", "fact", "count")
@@ -388,13 +387,9 @@ def order(name: str, args: dict) -> int:
 def real() -> list[Diagram]:
     """Every record but the scratch copies, the deleted and the claude-test
     accounts'."""
-    return (
+    return fd381catchup.living(
         Diagram.query.join(User, Diagram.user_id == User.id)
-        .filter(
-            Diagram.scratch.is_(False),
-            Diagram.deleted_at.is_(None),
-            User.username.notlike(TEST_ACCOUNTS),
-        )
+        .filter(Diagram.scratch.is_(False), User.username.notlike(TEST_ACCOUNTS))
         .order_by(Diagram.id)
         .all()
     )
@@ -655,8 +650,9 @@ def applied(path: pathlib.Path) -> list[dict]:
     plan = json.loads(path.read_text())
     diagram = find(plan["diagram"])
     written = {**plan, "left_as_is": [], "dropped": []}
-    if diagram.deleted_at is not None:
-        return [{**row, "refused": DELETED} for row in shown(written)]
+    deleted = fd381catchup.deleted(diagram)
+    if deleted:
+        return [{**row, "refused": deleted.value} for row in shown(written)]
     for one in plan["moved"]:
         one["reason"] = move(diagram, one)
     for one in plan["facts"] + plan["stories"] + plan["todos"]:

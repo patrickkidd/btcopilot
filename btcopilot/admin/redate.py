@@ -29,6 +29,7 @@ import click
 from flask import current_app
 
 from btcopilot import clock, profile, record
+from btcopilot.admin import fd381catchup
 from btcopilot.admin.guard import writes
 from btcopilot.admin.output import rows_option
 from btcopilot.coachmodel import model_for
@@ -76,7 +77,6 @@ class Why(enum.StrEnum):
 class Left(enum.StrEnum):
     Failed = "failed when planned"
     Moved = "its date changed since the plan"
-    Deleted = "its owner deleted the diagram"
     Unchanged = "the reread gives no better date"
 
 
@@ -413,9 +413,7 @@ def plan(diagram_id, plans, fresh):
     error and is never applied. A rerun continues the newest plan not yet applied and calls
     the model again only for its failed events and the events it does not hold;
     an event planned without a failure is never called again."""
-    query = Diagram.query.filter(
-        Diagram.scratch.is_(False), Diagram.deleted_at.is_(None)
-    )
+    query = Diagram.query.filter(Diagram.scratch.is_(False))
     if diagram_id:
         query = query.filter(Diagram.id == diagram_id)
     folder = plans or pathlib.Path(current_app.instance_path) / PLANS
@@ -428,7 +426,7 @@ def plan(diagram_id, plans, fresh):
     else:
         saved = loaded(path)
     held = {(e["diagram"], str(e["event"])): e for e in saved["events"]}
-    for diagram in query.order_by(Diagram.id):
+    for diagram in fd381catchup.living(query.order_by(Diagram.id).all()):
         writes = scribed(diagram.id)
         for event in diagram.get_diagram_data().events:
             key = (diagram.id, str(event["id"]))
@@ -525,8 +523,9 @@ def applied(entry: dict, made: str) -> dict:
     if entry["left"]:
         return entry
     diagram = db.session.get(Diagram, entry["diagram"])
-    if diagram.deleted_at is not None:
-        return dict(entry, left=Left.Deleted.value)
+    deleted = fd381catchup.deleted(diagram)
+    if deleted:
+        return dict(entry, left=deleted.value)
     event = next(
         (e for e in diagram.get_diagram_data().events if e["id"] == entry["event"]), None
     )
