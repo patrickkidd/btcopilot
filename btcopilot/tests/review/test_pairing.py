@@ -205,11 +205,15 @@ def test_the_ballot_is_never_rebuilt_over_votes(
     )
     db.session.commit()
 
-    assert build(patrick, cut).status_code == 409
+    refused = build(patrick, cut)
+    assert refused.status_code == 409
+    assert refused.get_data(as_text=True) == "the ballot is open"
     cut_row = db.session.get(Cut, cut.id)
     cut_row.vote_opened_at = None
     db.session.commit()
-    assert build(patrick, cut).status_code == 409
+    refused = build(patrick, cut)
+    assert refused.status_code == 409
+    assert refused.get_data(as_text=True) == "1 votes stand on this cut's items"
     assert Vote.query.count() == 1
 
 

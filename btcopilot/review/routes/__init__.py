@@ -8,10 +8,12 @@ import logging
 
 from flask import Blueprint, abort, request
 from flask_wtf.csrf import CSRFError, generate_csrf
+from werkzeug.exceptions import HTTPException
 
 import btcopilot
 from btcopilot import auth
 from btcopilot.extensions import csrf, db
+from btcopilot.refused import refused
 from btcopilot.review import adapter, pairing, snapshot
 from btcopilot.review.models import Coding, Cut, Item, ReviewStatus, Vote
 
@@ -31,6 +33,9 @@ def _authenticate():
 def _csrf_error(e):
     _log.warning(f"CSRF error: {e.description} from {request.remote_addr}")
     return e.description, 400
+
+
+bp.register_error_handler(HTTPException, refused)
 
 
 @bp.errorhandler(ValueError)
