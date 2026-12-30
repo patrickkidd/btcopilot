@@ -57,6 +57,7 @@ const UNREADY_MS = 60_000;
 
 /** The recording is no longer on the server: sent, or removed. */
 const GONE = 404;
+const EXPIRED = 410;
 /** Signed out meanwhile: no refusal of the recording itself. */
 const SIGNED_OUT = 401;
 /** The refusals that mean try again later; every other one in the 400s is final. */
@@ -114,6 +115,7 @@ export enum Stage {
   Transcribing = "transcribing",
   Failed = "failed",
   Silent = "silent",
+  Expired = "expired",
   Naming = "naming",
   Named = "named",
 }
@@ -296,7 +298,9 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
       if (state === api.RecordingState.Transcribed) return unsent.row;
       if (state !== api.RecordingState.Transcribing) {
         unsaid(clip);
-        return failed();
+        if (state !== api.RecordingState.Expired) return failed();
+        show(Stage.Expired);
+        return null;
       }
       if (clip.stage !== Stage.Transcribing) show(Stage.Transcribing);
       const row = await means.ask(clip);
@@ -314,6 +318,11 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
       if (error.status === GONE && !unsent.whole()) {
         means.left(clip);
         return null;
+      }
+      // it has expired, and its row says so
+      if (error.status === EXPIRED && !unsent.whole()) {
+        unsent.reread();
+        continue;
       }
       // refused for good, its size or a server not set up for it: said at once, never asked again
       if (final(error)) {
@@ -490,6 +499,7 @@ export function lookOf(clip: Clip): Look {
   if (clip.stage === Stage.Failed)
     return { ...look, out: true, again: true, say: "Could not be transcribed" };
   if (clip.stage === Stage.Silent) return { ...look, out: true, instead: "No speech", say: "No speech found" };
+  if (clip.stage === Stage.Expired) return { ...look, out: true, instead: "Expired", say: "Expired" };
   if (clip.stage === Stage.Naming)
     return {
       ...look,
@@ -860,6 +870,10 @@ export class Attachment {
         // kept on another device while it was offered here
         unsent.stop();
         this.recorder.withdraw(unsent);
+        void this.transcribe(clip);
+      } else if (row.state === api.RecordingState.Expired && clip.stage !== Stage.Expired && !unsent.whole()) {
+        unsent.held(row);
+        if (this.asking === clip) this.unasked();
         void this.transcribe(clip);
       } else if (waits(clip) && underWay(row)) {
         // the device that made it is back, and goes on

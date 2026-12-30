@@ -141,7 +141,7 @@ it("names a recording made in the app only once it is sent: its title then is it
 // R-1034
 it("greys the chip's outline with its mark when the recording is refused or has no speech, and draws its mark at 20px", () => {
   const clip = Object.assign(clipFor(memo()), { seconds: 720, voices: [{}, {}] });
-  for (const stage of [Stage.Failed, Stage.Silent]) expect(lookOf({ ...clip, stage }).out).toBe(true);
+  for (const stage of [Stage.Failed, Stage.Silent, Stage.Expired]) expect(lookOf({ ...clip, stage }).out).toBe(true);
   expect(lookOf({ ...clip, stage: Stage.Named }).out).toBeFalsy();
   const theme = readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
   expect(theme).toContain(".field > .attached.out { border-color: var(--line); }");
@@ -186,6 +186,7 @@ it("draws no name, date, time or count in the box for a recording made in the ap
       "Waiting\u2026 | ",
       " | ",
       "No speech | ",
+      "Expired | ",
       " | ?",
       " | 12 min",
     ]),
@@ -1102,6 +1103,44 @@ describe("the recordings the box, the device and the server hold", () => {
     expect(server.transcripts).toBe(0);
   });
 
+  // R-1059
+  it("says a recording has expired in the chip of No speech, and the cross alone clears it", async () => {
+    empty();
+    server.left(7, { state: api.RecordingState.Expired });
+    const { box } = opened();
+    box.opened();
+    await settle();
+    const silentLook = lookOf({ ...box.clip, stage: Stage.Silent });
+    expect(lookOf(box.clip)).toEqual({ ...silentLook, instead: "Expired", say: "Expired" });
+    box.clear(true);
+    await settle();
+    expect([box.has(), server.rows.size]).toEqual([false, 0]);
+  });
+
+  // R-1059
+  it("expires in the box, whether the list or a refusal says so", async () => {
+    empty();
+    const row = server.left(7, spoken);
+    const { box } = opened();
+    box.opened();
+    await settle();
+    row.state = api.RecordingState.Expired;
+    await box.look();
+    await settle();
+    expect([box.clip.stage, box.clip.voices]).toEqual([Stage.Expired, []]);
+    const stopped = server.left(8, { state: api.RecordingState.Stopped });
+    diagram = 8;
+    server.fault = (request) => {
+      if (!request.startsWith("PATCH")) return null;
+      stopped.state = api.RecordingState.Expired;
+      return new Response("That recording expired on 30 December 2026.", { status: 410 });
+    };
+    const other = opened();
+    other.box.opened();
+    await settle();
+    expect(other.box.clip.stage).toBe(Stage.Expired);
+  });
+
   // R-1022, R-1058
   it("sends its id once named, and comes back into the box when the message is refused", async () => {
     server.transcribed = true;
@@ -1168,6 +1207,7 @@ describe("the recordings the box, the device and the server hold", () => {
       [Stage.Transcribing, Wait.Work],
       [Stage.Failed, Wait.Work],
       [Stage.Silent, Wait.Work],
+      [Stage.Expired, Wait.Work],
       [Stage.Naming, Wait.Names],
       [Stage.Named, null],
     ] as const) {
