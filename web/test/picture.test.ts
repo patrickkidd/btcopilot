@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  Picture,
   CLUSTER_BOOK,
   CLUSTER_BOOK_TITLE,
   ClusterView,
@@ -690,6 +691,39 @@ describe("the drawing on a cluster's page", () => {
     // a dot's date selected several rows: the keys move on from its ends
     expect(stepped([17, 18], ids, 1)).toBe(19);
     expect(stepped([17, 18], ids, -1)).toBe(16);
+  });
+
+  // R-0954
+  it("leaves an arrow key alone when a modifier is held, or when another screen hides or covers the page", () => {
+    const { all, cluster } = period();
+    const host = {
+      addEventListener() {},
+      getBoundingClientRect: () => ({ left: 0, top: 100, bottom: 500, width: 390 }),
+      contains: (at: unknown) => at === host,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const top = vi.fn((): unknown => host);
+    vi.stubGlobal("window", { addEventListener() {}, innerHeight: 844 });
+    vi.stubGlobal("document", { addEventListener() {}, activeElement: null, elementFromPoint: top });
+    for (const name of ["HTMLInputElement", "HTMLTextAreaElement", "HTMLElement"]) vi.stubGlobal(name, class {});
+    const picture = Object.assign(new Picture(host as never, {} as never), { focus: cluster, data: { events: all } }) as unknown as {
+      arrow(e: object): void;
+      chosen: number[];
+    };
+    const taken = (held: object = {}) => {
+      const preventDefault = vi.fn();
+      picture.arrow({ key: "ArrowLeft", preventDefault, ...held });
+      return preventDefault.mock.calls.length > 0;
+    };
+    for (const held of ["metaKey", "altKey", "ctrlKey", "shiftKey"]) expect(taken({ [held]: true })).toBe(false);
+    top.mockReturnValue({});
+    expect(taken()).toBe(false);
+    expect(picture.chosen).toEqual([]);
+    top.mockReturnValue(host);
+    expect(taken()).toBe(true);
+    expect(picture.chosen).toHaveLength(1);
+    vi.unstubAllGlobals();
   });
 
   // R-0861

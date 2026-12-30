@@ -9,6 +9,10 @@ vi.mock("../src/api", async (real) => ({
   agenda: vi.fn(async () => null),
   allCuts: vi.fn(async () => []),
   openVote: vi.fn(),
+  buildPairings: vi.fn(),
+  setMeetingDate: vi.fn(),
+  nudge: vi.fn(),
+  flagRule: vi.fn(),
 }));
 vi.mock("../src/toast", () => ({ toast: vi.fn() }));
 vi.mock("../src/track", async (real) => ({
@@ -123,4 +127,48 @@ it("asks for the vote to open and says nothing over the page, the line under the
   expect(api.openVote).toHaveBeenCalledWith(2);
   expect(agenda.load).toHaveBeenCalled();
   expect(toast).not.toHaveBeenCalled();
+});
+
+const reads = (cut: Partial<Cut>) => {
+  vi.stubGlobal("window", { setTimeout: vi.fn(), clearTimeout: vi.fn() });
+  vi.mocked(api.onAgenda).mockResolvedValue([cut as Cut]);
+  const body = { innerHTML: "" };
+  return { body, agenda: Object.assign(agendaOf([cut]), { body, coders: [], ratified: [], next: null, span: async () => "" }) };
+};
+
+// R-0994, R-0992
+it("shows the server's sentence over the button when it refuses to open the vote or build the ballot, until the next try", async () => {
+  const said = "The vote did not open: the pairings no longer hold every version.";
+  const built = reads({ id: 2, owner: "Dana", ballot: BallotState.Built, vote_open_failed: true });
+  vi.mocked(api.openVote).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/2", said));
+  await built.agenda.openVote();
+  expect(built.body.innerHTML).toContain(`<div class="plnote">${said}</div>${OPEN}`);
+  expect(built.body.innerHTML.match(/The vote did not open/g)).toHaveLength(1);
+  await built.agenda.openVote();
+  expect(built.body.innerHTML).not.toContain(said);
+
+  const votes = "the ballot is building";
+  const empty = reads({ id: 2, owner: "Dana", ballot: BallotState.None });
+  vi.mocked(api.buildPairings).mockRejectedValueOnce(new api.Failed(409, "POST /items", votes));
+  await empty.agenda.build();
+  expect(empty.body.innerHTML).toContain(`<div class="plnote">${votes}</div><button class="nudge tb-build"`);
+  vi.unstubAllGlobals();
+});
+
+// R-0258, R-0276
+it("says why when the server refuses a nudge, a meeting date or closing a flagged rule", async () => {
+  const load = vi.fn();
+  const agenda = Object.assign(agendaOf([{ id: 2, meeting_date: null }]), { load });
+  const refusal = (said: string) => new api.Failed(400, "", said);
+  vi.mocked(api.nudge).mockRejectedValueOnce(refusal("nudging is switched off"));
+  await agenda.nudge();
+  expect(toast).toHaveBeenLastCalledWith("nudging is switched off", true);
+  vi.mocked(api.setMeetingDate).mockRejectedValueOnce(refusal("no such day"));
+  await agenda.onDate({ target: { closest: () => ({ value: "2026-12-30", dataset: { was: "" } }) } });
+  expect(toast).toHaveBeenLastCalledWith("no such day", true);
+  expect(load).toHaveBeenCalledOnce();
+  vi.mocked(api.flagRule).mockRejectedValueOnce(refusal("no rule by that id"));
+  const close = (sel: string) => (sel === ".agx" ? { dataset: { rule: "4" } } : null);
+  await agenda.onClick({ target: { closest: close } });
+  expect(toast).toHaveBeenLastCalledWith("no rule by that id", true);
 });
