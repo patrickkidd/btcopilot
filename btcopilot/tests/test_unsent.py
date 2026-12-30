@@ -843,6 +843,59 @@ def test_a_transcription_that_fails_at_assemblyai_is_observed_once(
     assert [r.detail["outcome"] for r in rows] == ["not transcribed"]
 
 
+@pytest.mark.parametrize("paused", [False, True])
+def test_an_empty_change_moves_only_the_last_write(
+    web, laptop, token, family, monkeypatch, paused
+):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    if paused:
+        patched(web, token, row, seconds=61.5)
+    before = web.get(f"/app/recordings/{row}").get_json()
+    later = datetime.datetime.utcnow() + datetime.timedelta(minutes=5)
+    monkeypatch.setattr(unsent, "now", lambda: later)
+    assert patched(web, token, row).status_code == 200
+    listed = laptop.get(f"/app/recordings?diagram_id={family.id}").get_json()
+    [after] = [r for r in listed if r["id"] == row]
+    assert after == before | {"updated_at": later.isoformat() + "+00:00"}
+    assert piece(web, token, row, 2, b"more").get_json()["pieces_held"] == 2
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        RecordingState.Stopped,
+        RecordingState.Transcribing,
+        RecordingState.Transcribed,
+        RecordingState.Failed,
+        RecordingState.Expired,
+    ],
+)
+def test_an_empty_change_after_stop_starts_nothing(
+    web, token, family, service, ffmpeg, monkeypatch, state
+):
+    # R-1055, R-1057
+    row = held(web, token)["id"]
+    parted(web, token, row)
+    piece(web, token, row, 1, b"-more", part=2)
+    left = db.session.get(UnsentRecording, row)
+    left.state = state
+    left.voices = {"A": {"clinician": True}}
+    left.seconds = 61.5
+    left.updated_at = datetime.datetime.utcnow() - datetime.timedelta(minutes=11)
+    db.session.commit()
+    before = unsent.payload(left)
+    answer = patched(web, token, row)
+    gone = state == RecordingState.Expired
+    assert answer.status_code == (410 if gone else 200)
+    after = unsent.payload(db.session.get(UnsentRecording, row))
+    still = state in (RecordingState.Stopped, RecordingState.Expired)
+    assert (after["updated_at"] == before["updated_at"]) == still
+    assert after | {"updated_at": None} == before | {"updated_at": None}
+    assert (service.calls, ffmpeg) == ([], [])
+    assert ModelCall.query.count() == 0
+
+
 def test_speakers_title_and_date_are_kept_for_the_send(web, token, family):
     # R-1055, R-1057
     row = made(web, token)
