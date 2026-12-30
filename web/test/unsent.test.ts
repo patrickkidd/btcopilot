@@ -274,7 +274,7 @@ it("goes on after a crash: the rest of the part cut off first, then a new part, 
   expect(server.transcripts).toBe(1);
 });
 
-// R-1055, R-1057
+// R-1055, R-1057, R-1068
 it("goes on with another device's recording, with none of its sound here, and counts the time left from all of it", async () => {
   const row = server.left(7, { seconds: 20, bytes: 200_000, bytes_left: 100_000 });
   const unsent = new Unsent(

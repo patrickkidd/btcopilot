@@ -81,7 +81,7 @@ it("gives no reason on a device that did not make the recording, and leaves the 
   expect(elsewhere).toContain("Recorded 1:05");
 });
 
-// R-1055, R-1057
+// R-1055, R-1057, R-1068
 it("offers Go on recording first and filled, above Keep and Discard, for one cut off without Stop alone", () => {
   const drawer = endedFor(725, 0, Ended.Reloaded, true);
   expect(drawer).toContain(
@@ -230,7 +230,7 @@ describe("a recorder at work", () => {
     expect(await made).toEqual({ unsent, keep: true });
   });
 
-  // R-1055, R-1057
+  // R-1055, R-1057, R-1068
   it("goes on with one cut off: its time from where it stopped, the time away neither recorded nor missed, and Stop as ever", async () => {
     talk(12);
     recorder.stop();

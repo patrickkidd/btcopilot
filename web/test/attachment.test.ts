@@ -1239,7 +1239,7 @@ describe("the recordings the box, the device and the server hold", () => {
     return { stop: async () => (stop(), settle()) };
   };
 
-  // R-1055, R-1057
+  // R-1055, R-1057, R-1068
   it("goes on with one cut off by a reload, again after a second one, and Stop sends one recording", async () => {
     server.fault = (request) => (request.startsWith("PUT") ? silent() : null);
     await opened().record();
@@ -1275,7 +1275,7 @@ describe("the recordings the box, the device and the server hold", () => {
     expect([server.sound.get(1), server.transcripts, server.rows.size]).toEqual(["made more then", 1, 1]);
   });
 
-  // R-1055, R-1061
+  // R-1055, R-1061, R-1068
   it("goes on with one another device left, whose own offer goes down and whose new sound is not lost", async () => {
     const first = opened();
     await first.record();
