@@ -238,7 +238,7 @@ def test_removing_a_recording_deletes_its_sound_its_transcript_and_its_row(
 def test_the_send_deletes_the_sound_the_transcript_and_the_row(
     web, token, service, family, monkeypatch
 ):
-    # R-1058, R-1022
+    # R-1058, R-1022, R-1016
     coach(monkeypatch, Model(said("Thank you.")))
     row = db.session.get(UnsentRecording, kept_id(family))
     held = unsent.audio(row)
