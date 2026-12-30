@@ -1168,10 +1168,13 @@ describe("the recordings the box, the device and the server hold", () => {
   });
 
   // R-1055, R-1057
-  it.each(["stopped", "still being made"])("is back in the box at the next sign-in when signed out with one %s", async (how) => {
+  it.each([
+    ["stopped", true],
+    ["still being made", false],
+  ])("is back in the box at the next sign-in when signed out with one %s", async (_how, stopped) => {
     const page = opened();
     await page.record();
-    if (how === "stopped") await page.stop();
+    if (stopped) await page.stop();
     await page.box.signingOut();
     page.box.signedOut();
     await settle();
@@ -1335,14 +1338,17 @@ describe("the recordings the box, the device and the server hold", () => {
   });
 
   // R-1055, R-1059
-  it.each(["expired", "removed"])("shows nothing when the server answers a waiting offer that its recording has %s, and the next list settles the box", async (how) => {
+  it.each([
+    ["expired", api.RecordingState.Expired],
+    ["removed", null],
+  ])("shows nothing when the server answers a waiting offer that its recording has %s, and the next list settles the box", async (_how, state) => {
     vi.mocked(toast).mockClear();
     const row = server.left(7, { seconds: 65 }, 125_000);
     const page = opened();
     const offered = waiting(page);
     page.box.opened();
     await settle();
-    if (how === "expired") row.state = api.RecordingState.Expired;
+    if (state) row.state = state;
     else server.rows.clear();
     offered().beat();
     await settle();
@@ -1353,7 +1359,7 @@ describe("the recordings the box, the device and the server hold", () => {
     await page.box.look();
     await settle();
     expect(page.recorder.withdraw).toHaveBeenCalled();
-    expect(page.box.clip?.stage).toBe(how === "expired" ? Stage.Expired : undefined);
+    expect(page.box.clip?.stage).toBe(state ? Stage.Expired : undefined);
   });
 
   // R-1055, R-1057
