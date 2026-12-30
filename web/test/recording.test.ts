@@ -21,6 +21,7 @@ import {
   given,
   heldFor,
   noName,
+  offeredNames,
   unnamed,
   untick,
   type Draft,
@@ -45,7 +46,7 @@ const heard = [
   { speaker: "B", text: "She stayed with us." },
 ];
 const blockOf = (label: string, chosen: [string, Choice][], suggested: string[] = []) => {
-  const draft = { chosen: new Map(chosen), suggested: new Set(suggested), title: "", date: "", unnamed: null };
+  const draft = { chosen: new Map(chosen), suggested: new Set(suggested), title: "", date: "", unnamed: null, heard: [] };
   return speakerBlock(pair.find((one) => one.label === label)!, draft, heard, [ruth, lena], null);
 };
 const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
@@ -152,7 +153,7 @@ it("previews a speaker's own statements in the chat's person bubble that opens t
 // R-1027, R-1033
 it("cuts a long preview at a whole word before it is fitted to three lines", () => {
   const long = Array.from({ length: 120 }, (_, i) => `word${i}`).join(" ");
-  const draft = { chosen: new Map<string, Choice>(), suggested: new Set<string>(), title: "", date: "", unnamed: null };
+  const draft = { chosen: new Map<string, Choice>(), suggested: new Set<string>(), title: "", date: "", unnamed: null, heard: [] };
   const html = speakerBlock(pair[0], draft, [{ speaker: "A", text: long }], [], null);
   const shown = html.match(/<span class="rv-words">(.*?)<\/span>/)![1];
   expect(shown.endsWith("\u2026")).toBe(true);
@@ -214,12 +215,12 @@ it("raises a sent recording's thread, and Who is each speaker, to 8px under the 
 
 // R-1029
 it("takes suggested away when a suggested Clinician box is unticked with nobody chosen before it", () => {
-  const draft = { chosen: new Map<string, Choice>([["A", { who: Who.Clinician, name: "" }]]), suggested: new Set(["A"]), title: "", date: "", unnamed: null };
+  const draft = { chosen: new Map<string, Choice>([["A", { who: Who.Clinician, name: "" }]]), suggested: new Set(["A"]), title: "", date: "", unnamed: null, heard: [] };
   untick(draft, "A");
   expect([...draft.chosen.keys()]).toEqual([]);
   expect([...draft.suggested]).toEqual([]);
   expect(speakerBlock(pair[0], draft, heard, [ruth, lena], null)).not.toContain("suggested");
-  const back = { chosen: new Map<string, Choice>([["B", { who: Who.Clinician, name: "Ruth Bell" }]]), suggested: new Set<string>(), title: "", date: "", unnamed: null };
+  const back = { chosen: new Map<string, Choice>([["B", { who: Who.Clinician, name: "Ruth Bell" }]]), suggested: new Set<string>(), title: "", date: "", unnamed: null, heard: [] };
   untick(back, "B", { choice: { who: Who.Person, id: 5 }, suggested: true });
   expect(back.chosen.get("B")).toEqual({ who: Who.Person, id: 5 });
   expect([...back.suggested]).toEqual(["B"]);
@@ -426,4 +427,20 @@ it("asks a name in Change speakers for a nameless person by the list the sent re
   expect(draft.unnamed).toEqual([9]);
   expect(nameFirst(voices.map((one) => one.label), draft.chosen, people, noName(draft.unnamed))).toEqual({ label: "A", id: 9 });
   expect(nameFirst(voices.map((one) => one.label), draft.chosen, people, noName(spokenDraft(lines, "", "").draft.unnamed))).toBeNull();
+});
+
+// R-1035
+it("offers each name heard that no speaker holds and nobody in the diagram goes by, and gives it back when it is cleared", () => {
+  const draft = drafted(new File(["a"], "Talk.m4a"), five, [1], ["Ruth Ann Bell", "Tomas Reyes", "Lena Ortiz", "Inga"]);
+  const people = [own, ruth, lena];
+  expect(offeredNames(draft, people)).toEqual(["Tomas Reyes", "Inga"]);
+  const list = pickList(five[2], draft.chosen.get("C"), people, 1, "", noName([1]), offeredNames(draft, people));
+  expect(list).toContain(
+    '<div class="fs-foot"><button class="fs-new" type="button" data-heard="Tomas Reyes">+ New person: Tomas Reyes</button>' +
+      '<button class="fs-new" type="button" data-heard="Inga">+ New person: Inga</button><button class="fs-new" type="button" data-act="new">+ New person</button></div>',
+  );
+  draft.chosen.set("C", { who: Who.New, name: "Tomas", last: "Reyes" });
+  expect(offeredNames(draft, people)).toEqual(["Inga"]);
+  draft.chosen.delete("C");
+  expect(offeredNames(draft, people)).toEqual(["Tomas Reyes", "Inga"]);
 });

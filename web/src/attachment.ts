@@ -346,14 +346,17 @@ export function standIns(utterances: Utterance[], people: Person[]): api.Suggest
  * that fails or does not answer in time, every speaker is a stand-in, the
  * people without a name are told by the names the page holds, and the person
  * still says who is who (R-1022, R-1035). */
-export async function voicesOf(clip: Clip, people: Person[]): Promise<{ voices: api.Suggested[]; unnamed: number[] | null }> {
+export async function voicesOf(
+  clip: Clip,
+  people: Person[],
+): Promise<{ voices: api.Suggested[]; unnamed: number[] | null; heard: string[] }> {
   try {
     const answer = await api.recordingVoices(clip.diagram, clip.utterances);
-    return { voices: answer.voices, unnamed: answer.unnamed_person_ids };
+    return { voices: answer.voices, unnamed: answer.unnamed_person_ids, heard: answer.names_heard };
   } catch (error) {
     if (!(error instanceof api.Failed)) throw error;
     console.warn(error.message);
-    return { voices: standIns(clip.utterances, people), unnamed: null };
+    return { voices: standIns(clip.utterances, people), unnamed: null, heard: [] };
   }
 }
 
@@ -373,10 +376,10 @@ export async function heard(
   clip.utterances = answer.utterances ?? [];
   // the ring turns on until the speakers are known
   if (clip.utterances.length && !clip.voices.length) {
-    const { voices, unnamed } = await voicesOf(clip, people);
+    const { voices, unnamed, heard } = await voicesOf(clip, people);
     clip.voices = voices;
     // the suggestions, the stand-ins among them, are drafted now so a reload keeps them
-    clip.draft ??= drafted(clip.file, voices, unnamed);
+    clip.draft ??= drafted(clip.file, voices, unnamed, heard);
     keep({ voices, draft: clip.draft });
     people = await reread();
   }

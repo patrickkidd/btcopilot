@@ -613,6 +613,8 @@ export type Suggested = Voice & { suggestion: Suggestion | null };
 export interface Voices {
   voices: Suggested[];
   unnamed_person_ids: number[];
+  /** Names said in the recording of someone not in the diagram. */
+  names_heard: string[];
 }
 
 /** The voices a transcript holds, each with the first thing it said. */
