@@ -42,6 +42,7 @@ from btcopilot import (
     clock,
     speakers,
     toolnames,
+    unsent,
     transcription,
     turns,
     turnstore,
@@ -223,6 +224,7 @@ def _start(
         abort(409, description=str(refused))
     if heard:
         heard.done(discussion.diagram_id, started["turn_id"])
+        unsent.removed(heard.row, started["turn_id"])
     return jsonify(started), 202
 
 
@@ -246,7 +248,7 @@ def _statement_text() -> tuple[
         file = request.files.get("file")
         if file:
             attached = attachments.File(file.filename, file.read())
-        elif "transcription" in body:
+        elif "recording" in body:
             attached = transcription.Recording(body)
         else:
             attached = None

@@ -63,6 +63,8 @@ def create_app(config: dict = None, **kwargs):
         PASSAGES_PATH="case-report",
         # How often celery beat looks for a message the coach may write first.
         PROACTIVE_EVERY_S=15 * 60,
+        # Where a recording's audio is held until it is sent (R-1022).
+        RECORDINGS_DIR=os.path.join(app.instance_path, "recordings"),
     )
 
     if config and config.get("CONFIG"):

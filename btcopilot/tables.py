@@ -64,6 +64,7 @@ TABLES = frozenset(
         "synthetic_personas",
         "token_meters",
         "turn_events",
+        "unsent_recordings",
         "users",
         "web_sessions",
     }

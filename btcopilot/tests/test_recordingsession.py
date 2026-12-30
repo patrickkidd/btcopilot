@@ -23,6 +23,7 @@ from btcopilot.models import (
     DiscussionKind,
     SpeakerType,
     Statement,
+    UnsentRecording,
 )
 from btcopilot.review.models import Coding, Cut
 from btcopilot.schema import Person, PersonKind, asdict
@@ -377,7 +378,7 @@ def test_an_admin_viewing_the_diagram_reads_its_recording(flask_app, heard, test
 
 
 def test_the_revision_adds_the_column_and_takes_it_away_on_sqlite():
-    # R-1017
+    # R-1017, R-1055
     path = REPO / "btcopilot/migrations/versions/1b00000000c9_recording_session.py"
     engine = sa.create_engine("sqlite://")
     with engine.begin() as conn:
@@ -387,8 +388,12 @@ def test_the_revision_adds_the_column_and_takes_it_away_on_sqlite():
             revision(path).upgrade()
             added = {c["name"] for c in sa.inspect(conn).get_columns("discussions")}
             keys = sa.inspect(conn).get_foreign_keys("discussions")
+            kept = {c["name"] for c in sa.inspect(conn).get_columns("unsent_recordings")}
             revision(path).downgrade()
         after = {c["name"] for c in sa.inspect(conn).get_columns("discussions")}
+        left = sa.inspect(conn).get_table_names()
+    assert kept == set(UnsentRecording.__table__.columns.keys())
+    assert "unsent_recordings" not in left
     assert "sent_in_statement_id" in added
     assert [(k["constrained_columns"], k["referred_table"]) for k in keys] == [
         (["sent_in_statement_id"], "statements")

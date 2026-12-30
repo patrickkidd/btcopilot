@@ -6,15 +6,10 @@ file's is (R-1011, R-1016), and deleted at AssemblyAI."""
 
 import datetime
 import enum
-import json
 import os
-import re
-import time
 
-import redis
 import requests
-from flask import current_app
-from werkzeug.exceptions import Conflict, Gone
+from werkzeug.exceptions import Conflict, Gone, NotFound
 
 from btcopilot.attachments import Written
 from btcopilot.extensions import db
@@ -29,10 +24,10 @@ from btcopilot.models import (
     SpeakerType,
     Statement,
     StatementKind,
+    UnsentRecording,
+    RecordingState,
 )
 from btcopilot.models.modelcall import ModelCall, Purpose
-from btcopilot.pricing import heard
-from btcopilot.turnlog import TurnLogBackend
 
 SERVICE = "https://api.assemblyai.com/v2"
 # Named in every request, so AssemblyAI changing its default changes neither
@@ -49,12 +44,6 @@ MAX_BYTES = 500 * 1024 * 1024
 TOO_BIG = "That recording is over 500 MB; the app takes recordings up to 500 MB."
 UNFINISHED = "That recording is not transcribed yet."
 GONE = "AssemblyAI no longer has that recording's transcript."
-STARTING = "That recording is still being sent to AssemblyAI."
-UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
-# How long an upload's id answers with the transcript it started, and how long
-# it is held while that transcript is being started.
-KEPT_TTL = 24 * 3600
-STARTING_TTL = 300
 # How long one read of a transcript waits on AssemblyAI; the page asks again.
 WAIT_S = 30
 CLINICIAN = "The clinician"
@@ -92,91 +81,6 @@ def _service() -> str:
 
 def _headers() -> dict:
     return {"authorization": _key()}
-
-
-class RedisUploads:
-    """Which transcript each upload started, in the queue's own Redis, as a
-    held attachment is (btcopilot/attachments.py): no words, only ids."""
-
-    def __init__(self, client: redis.Redis):
-        self.redis = client
-
-    def claim(self, key: str) -> bool:
-        """True for the first to send this upload, who starts its transcript."""
-        return bool(self.redis.set(key, "", nx=True, ex=STARTING_TTL))
-
-    def keep(self, key: str, transcript_id: str) -> None:
-        self.redis.set(key, transcript_id, ex=KEPT_TTL)
-
-    def kept(self, key: str) -> str:
-        """The transcript the upload started, "" while it is being started."""
-        return (self.redis.get(key) or b"").decode()
-
-    def drop(self, key: str) -> None:
-        self.redis.delete(key)
-
-
-class MemoryUploads:
-    """The same in one process, for the tests and a stack with no worker."""
-
-    def __init__(self):
-        self.uploads: dict[str, tuple[str, float]] = {}
-
-    def claim(self, key: str) -> bool:
-        if self.uploads.get(key, ("", 0))[1] <= time.time():
-            self.drop(key)
-        mine = ("", time.time() + STARTING_TTL)
-        return self.uploads.setdefault(key, mine) is mine
-
-    def keep(self, key: str, transcript_id: str) -> None:
-        self.uploads[key] = (transcript_id, time.time() + KEPT_TTL)
-
-    def kept(self, key: str) -> str:
-        return self.uploads.get(key, ("", 0))[0]
-
-    def drop(self, key: str) -> None:
-        self.uploads.pop(key, None)
-
-
-_uploads = None
-
-
-def uploads():
-    global _uploads
-    if _uploads is None:
-        if current_app.config["TURN_LOG"] == TurnLogBackend.Memory:
-            _uploads = MemoryUploads()
-        else:
-            _uploads = RedisUploads(
-                redis.Redis.from_url(current_app.config["CELERY_BROKER_URL"])
-            )
-    return _uploads
-
-
-def started(audio, user_id: int, upload_id: str | None) -> str:
-    """The transcript an upload starts. The page makes the upload's id and
-    sends it again with the same audio when no answer came, so that one is
-    answered with the transcript it already started and nothing is paid for
-    twice (R-1022). An upload with no id always starts one."""
-    if upload_id is None:
-        return start(audio)
-    if not UPLOAD_ID.fullmatch(upload_id):
-        raise ValueError(f"An upload id is 32 hex characters, not {upload_id!r}")
-    key = f"upload:{user_id}:{upload_id}"
-    if not uploads().claim(key):
-        kept = uploads().kept(key)
-        if not kept:
-            raise Conflict(STARTING)
-        return kept
-    transcript_id = None
-    try:
-        transcript_id = start(audio)
-    finally:
-        if transcript_id:
-            uploads().keep(key, transcript_id)
-        else:
-            uploads().drop(key)
-    return transcript_id
 
 
 def start(audio) -> str:
@@ -235,39 +139,10 @@ def fetched(transcript_id: str, user_id: int, diagram_id: int) -> dict:
     return data
 
 
-def status(transcript_id: str, user_id: int, diagram_id: int) -> dict:
-    """{status, utterances, audio_seconds, price, error}: the last three of a
-    completed transcript only. AssemblyAI's error goes to the observations
-    table once, and the failed transcript is deleted there."""
-    data = fetched(transcript_id, user_id, diagram_id)
-    done = data["status"] == Status.Completed
-    if (
-        data["status"] == Status.Error
-        and not Observation.query.filter_by(
-            turn_id=transcript_id, kind=ObservationKind.Import
-        ).first()
-    ):
-        recorded(
-            diagram_id,
-            transcript_id,
-            {
-                "outcome": Outcome.Untranscribed,
-                "transcript": transcript_id,
-                "error": data.get("error"),
-            },
-        )
-        removed(transcript_id, diagram_id, transcript_id)
-    return {
-        "status": data["status"],
-        "utterances": (data.get("utterances") or []) if done else None,
-        "audio_seconds": data["audio_duration"] if done else None,
-        "price": float(heard(MODEL, data["audio_duration"])) if done else None,
-        "error": data.get("error"),
-    }
-
-
 def delete(transcript_id: str) -> None:
-    answer = requests.delete(f"{_service()}/transcript/{transcript_id}", headers=_headers())
+    answer = requests.delete(
+        f"{_service()}/transcript/{transcript_id}", headers=_headers()
+    )
     answer.raise_for_status()
 
 
@@ -415,28 +290,37 @@ class Transcript(Written):
 
 
 class Recording:
-    """A recording a message carries, from the message's form: the transcript
-    id, who each speaker is, and the title and date it is kept under."""
+    """A recording a message carries, from the message's form: the id of its
+    unsent row, which holds the transcript, who each speaker is, and the
+    title and date it is kept under (R-1022)."""
 
     def __init__(self, form):
-        self.id = form["transcription"]
-        self.voices = json.loads(form["voices"])
-        self.title = form.get("title", "").strip()
-        if not self.title:
-            raise ValueError("A recording needs a title")
-        if not form.get("date"):
-            raise ValueError("A recording needs a date")
-        self.date = datetime.date.fromisoformat(form["date"])
+        self.id = int(form["recording"])
 
     def read(self, diagram: Diagram, user_id: int) -> Written:
         """The finished transcript as the message's attachment; one not
-        finished is refused before anything is stored."""
-        data = fetched(self.id, user_id, diagram.id)
-        if data["status"] != Status.Completed:
+        finished, expired or not this user's on this diagram is refused
+        before anything is stored."""
+        row = db.session.get(UnsentRecording, self.id)
+        if row is None or row.user_id != user_id or row.diagram_id != diagram.id:
+            raise NotFound("No such recording")
+        if row.state == RecordingState.Expired:
+            raise Gone(
+                f"That recording expired on {row.expires_at.day} {row.expires_at:%B %Y}."
+            )
+        if row.state != RecordingState.Transcribed:
             raise Conflict(UNFINISHED)
-        self.seconds = data["audio_duration"]
+        self.row = row
+        self.voices = row.voices or {}
+        self.title = (row.title or "").strip()
+        if not self.title:
+            raise ValueError("A recording needs a title")
+        if not row.recorded_on:
+            raise ValueError("A recording needs a date")
+        self.date = row.recorded_on
+        self.seconds = row.seconds
         self.named = names(self.voices, diagram.get_diagram_data().people)
-        self.talk = turns(data.get("utterances") or [])
+        self.talk = turns(row.utterances or [])
         return Transcript(
             self,
             written(
@@ -482,8 +366,7 @@ class Recording:
         )
 
     def done(self, diagram_id: int, turn_id: str) -> None:
-        """After the statement is stored: one import record, and AssemblyAI's
-        copy deleted."""
+        """After the statement is stored: one import record."""
         recorded(
             diagram_id,
             turn_id,
@@ -496,4 +379,3 @@ class Recording:
                 ],
             },
         )
-        removed(self.id, diagram_id, turn_id)

@@ -8,29 +8,28 @@ Invented names and words only.
 """
 
 import datetime
-import io
-from decimal import Decimal
+import json
+import pathlib
 
 import anthropic
+import flask
 import httpx
 import pytest
 import requests
-from werkzeug.exceptions import Conflict
 
-import btcopilot
-from btcopilot import diagramjson, transcription
+from btcopilot import transcription
 from btcopilot.extensions import db
 from btcopilot.llmutil import GEMINI_RESPONSE_MODEL, Parsed, Served, Spent, Unreadable
 from btcopilot.models import (
-    Diagram,
     ModelCall,
     Observation,
     ObservationKind,
+    RecordingState,
     Statement,
     TokenMeter,
+    UnsentRecording,
 )
 from btcopilot.models.modelcall import Purpose
-from btcopilot.pricing import heard
 from btcopilot.schema import Person, PersonKind, asdict
 from btcopilot.speakers import Guess, Guesses, Who
 from btcopilot.tests.conftest import Model, csrf_token, said
@@ -100,7 +99,6 @@ class Service:
 @pytest.fixture
 def service(monkeypatch):
     monkeypatch.setenv("ASSEMBLYAI_API_KEY", KEY)
-    monkeypatch.setattr(transcription, "_uploads", None)
     found = Service()
     for verb in ("post", "get", "delete"):
         monkeypatch.setattr(transcription.requests, verb, getattr(found, verb))
@@ -122,19 +120,38 @@ def family(test_user):
     ]
     data.lastItemId = 2
     diagram.set_diagram_data(data)
+    db.session.add(
+        UnsentRecording(
+            user_id=test_user.id,
+            diagram_id=diagram.id,
+            state=RecordingState.Transcribed,
+            audio_path="kept.audio",
+            pieces_held=3,
+            bytes=12,
+            seconds=1800,
+            transcript_id="t1",
+            utterances=UTTERANCES,
+            title="First meeting",
+            recorded_on=datetime.date(2026, 10, 12),
+            expires_at=datetime.datetime.utcnow() + datetime.timedelta(days=30),
+        )
+    )
     db.session.commit()
     return diagram
 
 
+def kept() -> UnsentRecording | None:
+    return UnsentRecording.query.order_by(UnsentRecording.id.desc()).first()
+
+
 def form(voices: str, **more) -> dict:
-    return {
-        "statement": "",
-        "transcription": "t1",
-        "voices": voices,
-        "title": "First meeting",
-        "date": "2026-10-12",
-        **more,
-    }
+    """The message that sends the recording kept for `family`, its speakers
+    said as `voices` before the send, as the page says them (R-1022)."""
+    row = kept()
+    if row is not None:
+        row.voices = json.loads(voices)
+        db.session.commit()
+    return {"statement": "", "recording": str(row.id if row else 0), **more}
 
 
 VOICES = '{"A": {"clinician": true}, "B": {"person_id": 1}, "C": {"person_id": 2}}'
@@ -153,348 +170,6 @@ def words(model: Model) -> str:
     return "".join(
         b["text"] for b in model.histories[0][-1]["content"] if b["type"] == "text"
     )
-
-
-def test_a_user_without_a_professional_licence_transcribes(web, token, service):
-    # R-1010, R-0348
-    started = web.post(
-        "/app/transcriptions",
-        data={"audio": (io.BytesIO(b"RIFF"), "uncle.m4a")},
-        headers={"X-CSRFToken": token},
-    )
-    assert started.status_code == 202
-    assert started.get_json() == {"id": "t1"}
-    assert ("post", transcription.SERVICE + "/upload", KEY, b"RIFF") in service.calls
-    asked = next(c for c in service.calls if c[1].endswith("/transcript"))
-    assert asked[3]["speaker_labels"] is True
-
-
-def upload(web, token, **more):
-    return web.post(
-        "/app/transcriptions",
-        data={"audio": (io.BytesIO(b"RIFF"), "uncle.m4a"), **more},
-        headers={"X-CSRFToken": token},
-    )
-
-
-def test_the_request_names_the_model_and_its_price_is_known(web, token, service):
-    # R-1022
-    upload(web, token)
-    assert [asked["speech_models"] for asked in service.asked()] == [["assemblyai-stt-3-7"]]
-    assert heard(transcription.MODEL, 3600) == Decimal("0.23")
-
-
-def test_the_transcript_is_asked_for_without_filler_words(web, token, service):
-    # R-1022
-    upload(web, token)
-    assert [asked["disfluencies"] for asked in service.asked()] == [False]
-
-
-def test_the_same_upload_sent_again_starts_one_transcript(web, token, service):
-    # R-1022
-    first = upload(web, token, upload_id=UPLOAD)
-    again = upload(web, token, upload_id=UPLOAD)
-    assert (first.get_json(), again.get_json()) == ({"id": "t1"}, {"id": "t1"})
-    assert len(service.asked()) == 1
-    other = upload(web, token, upload_id=UPLOAD[::-1])
-    assert other.get_json() == {"id": "t2"}
-
-
-def test_an_upload_still_being_started_is_not_started_twice(
-    web, token, service, monkeypatch, test_user
-):
-    # R-1022
-    start = transcription.start
-
-    def slow(audio):
-        with pytest.raises(Conflict):
-            transcription.started(audio, test_user.id, UPLOAD)
-        return start(audio)
-
-    monkeypatch.setattr(transcription, "start", slow)
-    assert upload(web, token, upload_id=UPLOAD).get_json() == {"id": "t1"}
-    assert len(service.asked()) == 1
-
-
-def test_an_upload_assemblyai_did_not_take_is_started_when_sent_again(
-    web, token, service, monkeypatch
-):
-    # R-1022
-    start = transcription.start
-
-    def cut(audio):
-        raise requests.ConnectionError("no answer")
-
-    monkeypatch.setattr(transcription, "start", cut)
-    assert upload(web, token, upload_id=UPLOAD).status_code == 500
-    monkeypatch.setattr(transcription, "start", start)
-    assert upload(web, token, upload_id=UPLOAD).get_json() == {"id": "t1"}
-
-
-class FakeRedis:
-    """Only what the uploads ask of Redis, each write written down."""
-
-    def __init__(self):
-        self.held = {}
-        self.calls = []
-
-    def set(self, key, value, ex, nx=False):
-        self.calls.append((key, value, ex))
-        if nx and key in self.held:
-            return None
-        self.held[key] = value.encode()
-        return True
-
-    def get(self, key):
-        return self.held.get(key)
-
-    def delete(self, key):
-        self.held.pop(key, None)
-
-
-def test_what_an_upload_started_is_kept_in_redis_for_a_day(
-    web, token, service, monkeypatch, test_user
-):
-    # R-1022
-    fake = FakeRedis()
-    monkeypatch.setattr(transcription, "_uploads", transcription.RedisUploads(fake))
-    upload(web, token, upload_id=UPLOAD)
-    assert upload(web, token, upload_id=UPLOAD).get_json() == {"id": "t1"}
-    key = f"upload:{test_user.id}:{UPLOAD}"
-    assert fake.calls == [(key, "", 300), (key, "t1", 86400), (key, "", 300)]
-    assert len(service.asked()) == 1
-
-
-def test_a_user_who_may_only_read_the_diagram_does_not_transcribe(
-    web, token, service, test_user, test_user_2
-):
-    # R-1008
-    shared = Diagram(user_id=test_user_2.id, name="Shared", data=diagramjson.dumps({}))
-    db.session.add(shared)
-    db.session.commit()
-    shared.grant_access(test_user, btcopilot.ACCESS_READ_ONLY, _commit=True)
-    refused = web.post(
-        f"/app/transcriptions?diagram_id={shared.id}",
-        data={"audio": (io.BytesIO(b"RIFF"), "uncle.m4a")},
-        headers={"X-CSRFToken": token},
-    )
-    assert refused.status_code == 403
-    assert service.calls == []
-
-
-def test_a_recording_over_the_size_limit_is_refused_and_not_sent(
-    web, token, service, monkeypatch
-):
-    # R-1008
-    monkeypatch.setattr(transcription, "MAX_BYTES", 10)
-    refused = web.post(
-        "/app/transcriptions",
-        data={"audio": (io.BytesIO(b"R" * 100), "long.m4a")},
-        headers={"X-CSRFToken": token},
-    )
-    assert refused.status_code == 413
-    assert transcription.TOO_BIG in refused.get_data(as_text=True)
-    assert service.calls == []
-
-
-def test_a_finished_transcript_carries_its_length_and_price_and_is_charged_once(
-    web, test_user, service
-):
-    # R-0348
-    read = web.get("/app/transcriptions/t1").get_json()
-    web.get("/app/transcriptions/t1")
-    assert (read["status"], read["audio_seconds"], read["price"]) == ("completed", 1800, 0.115)
-    assert [u["speaker"] for u in read["utterances"]] == ["A", "B", "B", "C", "A"]
-    rows = ModelCall.query.filter_by(purpose=Purpose.Transcribe).all()
-    assert [(r.user_id, r.turn_id, r.model, r.cost_usd) for r in rows] == [
-        (test_user.id, "t1", "assemblyai-stt-3-7", Decimal("0.115"))
-    ]
-    assert Observation.query.count() == 0
-
-
-@pytest.mark.parametrize("model", ["assemblyai-stt-4", None])
-def test_a_transcript_from_a_model_not_asked_for_is_handed_over_and_written_down(
-    web, test_user, service, model
-):
-    # R-1022
-    service.body = dict(DONE, speech_model_used=model)
-    read = web.get("/app/transcriptions/t1").get_json()
-    web.get("/app/transcriptions/t1")
-    assert (read["status"], read["price"], len(read["utterances"])) == ("completed", 0.115, 5)
-    row = Observation.query.one()
-    assert (row.kind, row.turn_id, row.diagram_id) == (
-        ObservationKind.Import,
-        "t1",
-        test_user.free_diagram_id,
-    )
-    assert row.detail == {
-        "transcript": "t1",
-        "reason": f"transcribed by {model}, asked for assemblyai-stt-3-7",
-    }
-    assert ModelCall.query.one().cost_usd == Decimal("0.115")
-
-
-@pytest.mark.parametrize(
-    "status_code, body",
-    [
-        (400, {"error": "Transcript lookup error, transcript id not found"}),
-        (
-            200,
-            {
-                "status": "completed",
-                "text": "Deleted by user.",
-                "utterances": None,
-                "speech_model_used": None,
-                "audio_duration": 150,
-            },
-        ),
-    ],
-)
-def test_a_transcript_assemblyai_no_longer_has_is_gone_and_charges_nothing(
-    web, token, service, family, status_code, body
-):
-    # R-1022
-    service.status_code, service.body = status_code, body
-    read = web.get("/app/transcriptions/t1")
-    assert (read.status_code, read.get_data(as_text=True)) == (410, transcription.GONE)
-    assert send(web, token, form(VOICES)).status_code == 410
-    assert (ModelCall.query.count(), Statement.query.count()) == (0, 0)
-
-
-@pytest.mark.parametrize("seconds", [0.5, 61.25, 7200])
-def test_a_completed_transcript_always_carries_its_length_and_price(
-    web, service, seconds
-):
-    # R-0348
-    service.body = dict(DONE, audio_duration=seconds)
-    read = web.get("/app/transcriptions/t1").get_json()
-    assert read["status"] == "completed"
-    assert isinstance(read["audio_seconds"], (int, float)) and read["audio_seconds"] == seconds
-    assert isinstance(read["price"], float) and read["price"] > 0
-
-
-def test_the_diagram_the_page_names_is_the_one_checked_and_charged(
-    web, token, service, guessed, test_user
-):
-    # R-1008, R-0348
-    other = Diagram(user_id=test_user.id, name="Second", data=diagramjson.dumps({}))
-    db.session.add(other)
-    db.session.commit()
-    other.grant_access(test_user, btcopilot.ACCESS_READ_WRITE, _commit=True)
-    guessed.guesses = []
-    assert web.get(f"/app/transcriptions/t1?diagram_id={other.id}").status_code == 200
-    web.post(
-        f"/app/recordings/voices?diagram_id={other.id}",
-        json={"utterances": UTTERANCES},
-        headers={"X-CSRFToken": token},
-    )
-    rows = ModelCall.query.filter_by(purpose=Purpose.Transcribe).order_by(ModelCall.id).all()
-    assert [r.diagram_id for r in rows] == [other.id, other.id]
-    assert other.id != test_user.free_diagram_id
-
-
-def test_a_transcript_still_running_has_no_length_or_price(web, service):
-    # R-0348
-    service.body = {"status": "processing", "audio_duration": None}
-    read = web.get("/app/transcriptions/t1").get_json()
-    assert (read["utterances"], read["audio_seconds"], read["price"]) == (None, None, None)
-
-
-def test_assemblyai_refusing_a_read_does_not_say_the_transcript_is_gone(web, service):
-    # R-1022
-    service.status_code, service.body = 400, {"error": "Your account is on hold"}
-    assert web.get("/app/transcriptions/t1").status_code == 500
-
-
-def test_a_transcription_that_fails_at_assemblyai_is_observed_once(web, service):
-    # R-1008
-    service.body = {"status": "error", "error": "Audio file has no sound"}
-    read = web.get("/app/transcriptions/t1").get_json()
-    web.get("/app/transcriptions/t1")
-    assert read["error"] == "Audio file has no sound"
-    rows = Observation.query.filter_by(turn_id="t1").all()
-    assert [(r.kind, r.detail) for r in rows] == [
-        (
-            ObservationKind.Import,
-            {
-                "outcome": "not transcribed",
-                "transcript": "t1",
-                "error": "Audio file has no sound",
-            },
-        )
-    ]
-
-
-def deletes(service) -> list[str]:
-    return [url for verb, url, _, _ in service.calls if verb == "delete"]
-
-
-def test_a_failed_transcription_is_deleted_at_assemblyai_once(web, service):
-    # R-0348
-    service.body = {"status": "error", "error": "Audio file has no sound"}
-    web.get("/app/transcriptions/t1")
-    web.get("/app/transcriptions/t1")
-    assert deletes(service) == [transcription.SERVICE + "/transcript/t1"]
-
-
-def test_a_failed_transcription_whose_delete_fails_is_recorded_and_still_answers(
-    web, service
-):
-    # R-0348
-    service.body = {"status": "error", "error": "Audio file has no sound"}
-    service.deletes = False
-    read = web.get("/app/transcriptions/t1")
-    assert read.status_code == 200
-    rows = Observation.query.filter_by(turn_id="t1").order_by(Observation.id).all()
-    assert [(r.kind, r.detail["outcome"]) for r in rows] == [
-        (ObservationKind.Import, "not transcribed"),
-        (ObservationKind.Import, "not deleted at AssemblyAI"),
-    ]
-
-
-def test_a_recording_removed_before_it_is_sent_is_deleted_at_assemblyai(
-    web, token, service
-):
-    # R-0348
-    gone = web.delete("/app/transcriptions/t1", headers={"X-CSRFToken": token})
-    assert (gone.status_code, gone.get_data()) == (204, b"")
-    assert deletes(service) == [transcription.SERVICE + "/transcript/t1"]
-    assert Observation.query.count() == 0
-
-
-def test_a_removal_whose_delete_fails_is_recorded_and_still_answers(
-    web, token, service, test_user
-):
-    # R-0348
-    service.deletes = False
-    gone = web.delete("/app/transcriptions/t1", headers={"X-CSRFToken": token})
-    assert gone.status_code == 204
-    row = Observation.query.one()
-    assert (row.kind, row.turn_id, row.diagram_id) == (
-        ObservationKind.Import,
-        "t1",
-        test_user.free_diagram_id,
-    )
-    assert row.detail == {
-        "outcome": "not deleted at AssemblyAI",
-        "transcript": "t1",
-        "error": "no answer",
-    }
-
-
-def test_only_a_user_who_may_write_removes_a_recording(
-    web, token, service, test_user, test_user_2
-):
-    # R-1008
-    shared = Diagram(user_id=test_user_2.id, name="Shared", data=diagramjson.dumps({}))
-    db.session.add(shared)
-    db.session.commit()
-    shared.grant_access(test_user, btcopilot.ACCESS_READ_ONLY, _commit=True)
-    refused = web.delete(
-        f"/app/transcriptions/t1?diagram_id={shared.id}", headers={"X-CSRFToken": token}
-    )
-    assert refused.status_code == 403
-    assert deletes(service) == []
 
 
 def test_the_text_names_a_clinician_and_two_people_and_joins_one_speakers_lines():
@@ -602,8 +277,9 @@ def test_a_recording_is_stored_as_a_text_files_attachment_and_the_coach_reads_it
 def test_a_recording_not_yet_transcribed_is_refused_and_nothing_is_stored(
     web, token, service, family
 ):
-    # R-1011
-    service.body = {"status": "processing", "audio_duration": None}
+    # R-1011, R-1022
+    kept().state = RecordingState.Transcribing
+    db.session.commit()
     refused = send(web, token, form(VOICES))
     assert refused.status_code == 409
     assert transcription.UNFINISHED in refused.get_data(as_text=True)
@@ -613,11 +289,16 @@ def test_a_recording_not_yet_transcribed_is_refused_and_nothing_is_stored(
 def test_assemblyais_copy_is_deleted_after_the_statement_is_stored(
     web, token, service, family, monkeypatch
 ):
-    # R-0348
+    # R-0348, R-1022
     coach(monkeypatch, Model(said("Thank you.")))
+    sound = pathlib.Path(flask.current_app.config["RECORDINGS_DIR"]) / "kept.audio"
+    sound.parent.mkdir(parents=True, exist_ok=True)
+    sound.write_bytes(b"RIFFsound")
     send(web, token, form(VOICES))
     assert service.calls[-1] == ("delete", transcription.SERVICE + "/transcript/t1", KEY, None)
     assert Statement.query.filter(Statement.attachment_name.isnot(None)).count() == 1
+    assert not sound.exists()
+    assert UnsentRecording.query.count() == 0
 
 
 def test_a_try_again_of_a_stored_recording_hands_back_its_words_and_reads_nothing(
@@ -893,34 +574,6 @@ def test_the_speakers_come_under_stand_in_names_when_the_model_fails(
     assert (row.kind, row.diagram_id) == (ObservationKind.TurnFailed, family.id)
     assert row.detail["reason"] == f"speaker suggestion: {type(failure).__name__}"
     assert ModelCall.query.filter_by(purpose=Purpose.Transcribe).count() == paid
-
-
-def test_the_key_is_in_no_answer(web, token, service, family, guessed, monkeypatch):
-    # R-0348
-    coach(monkeypatch, Model(said("Thank you.")))
-    answers = [
-        web.post(
-            "/app/transcriptions",
-            data={"audio": (io.BytesIO(b"RIFF"), "a.m4a")},
-            headers={"X-CSRFToken": token},
-        ),
-        web.get("/app/transcriptions/t1"),
-        web.post(
-            "/app/recordings/voices",
-            json={"utterances": UTTERANCES},
-            headers={"X-CSRFToken": token},
-        ),
-        send(web, token, form(VOICES)),
-        web.get("/app/statements"),
-    ]
-    assert [a.status_code for a in answers] == [202, 200, 200, 202, 200]
-    assert not [a for a in answers if KEY in a.get_data(as_text=True)]
-
-
-def test_the_old_recording_session_route_is_gone(web, token):
-    # R-1016
-    gone = web.post("/app/recordings", json={}, headers={"X-CSRFToken": token})
-    assert gone.status_code in (404, 405)
 
 
 def test_a_new_speaker_on_an_empty_diagram_is_never_the_person_it_is_about(

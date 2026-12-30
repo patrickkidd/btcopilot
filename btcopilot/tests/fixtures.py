@@ -176,6 +176,7 @@ def make_app(request, tmp_path, tables=None):
         "VAPID_PUBLIC_KEY": public,
         "VAPID_PRIVATE_KEY": private,
         "VAPID_SUBJECT": "mailto:test@example.com",
+        "RECORDINGS_DIR": str(tmp_path / "recordings"),
     }
     # A test parametrizes flask_app indirectly to build the app under another
     # config, since some routes are made only under one.
