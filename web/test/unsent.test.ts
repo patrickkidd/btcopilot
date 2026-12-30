@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { RecordingState } from "../src/api";
+import { Failed, RecordingState } from "../src/api";
 import { sendOn } from "../src/attachment";
 import { type About, KeptRecording } from "../src/keptrecording";
-import { cut, Unsent } from "../src/unsent";
+import { cut, MAX_BYTES, Unsent } from "../src/unsent";
 import { MemoryServer, MemoryShelf } from "./shelf";
 
 let server: MemoryServer;
@@ -140,4 +140,45 @@ it("sends on after a crash from the bytes the server holds, though the phone cut
   const unsent = unsentOf({ row: 1, stopped: true }, [new Blob(["one "]), new Blob(["two "]), new Blob(["three"])]);
   await unsent.finish();
   expect([server.sound.get(1), server.transcripts]).toEqual(["one two three", 1]);
+});
+
+const file = (size: number) =>
+  unsentOf({ title: "Uncle.wav", size, stopped: true }, [new Blob([new Uint8Array(size).fill(65)])]);
+
+// R-1022, R-1024
+it("sends a picked file in pieces, and the ring shows the bytes the server holds of it", async () => {
+  const unsent = file(9_000_000);
+  const shares: number[] = [];
+  while (!unsent.up()) {
+    await unsent.step();
+    shares.push(Math.round(unsent.share() * 100));
+  }
+  expect(shares).toEqual([0, 0, 44, 89, 100]);
+  expect(server.rows.get(1)).toMatchObject({ file_name: "Uncle.wav", title: "Uncle", seconds: null, bytes: 9_000_000, pieces_held: 3 });
+});
+
+// R-1022
+it("sends less at a time after a piece that did not get through, and more again once one does", async () => {
+  const unsent = file(9_000_000);
+  await unsent.step();
+  await unsent.step();
+  let lost = 2;
+  server.fault = () => {
+    if (lost-- > 0) throw new TypeError("Load failed");
+    return null;
+  };
+  for (let i = 0; i < 2; i++) await expect(unsent.step()).rejects.toBeInstanceOf(Failed);
+  const held: number[] = [];
+  while (!unsent.up()) {
+    await unsent.step();
+    held.push(server.rows.get(1)!.bytes);
+  }
+  expect(held).toEqual([1_000_000, 3_000_000, 7_000_000, 9_000_000]);
+});
+
+// R-1061, R-1064
+it("refuses a picked file over the size taken in the server's words, before any of it is sent", async () => {
+  const unsent = unsentOf({ title: "Uncle.wav", size: MAX_BYTES + 1, stopped: true }, [new Blob(["RIFF"])]);
+  await expect(unsent.step()).rejects.toMatchObject({ status: 413, said: expect.stringContaining("over 500 MB") });
+  expect(server.asked).toEqual([]);
 });

@@ -3,8 +3,16 @@ import type { KeptRecording } from "./keptrecording";
 import { nameFor } from "./recorder";
 import { bare, dayOf } from "./recording";
 
-/** The most sound one request carries. */
+/** The most sound one request carries, and the least once a slow connection
+ * has not taken that much in the time a request is given. */
 const PIECE_BYTES = 4_000_000;
+const LEAST_BYTES = 125_000;
+
+/** The largest file the server takes, and its words for a larger one
+ * (btcopilot/transcription.py MAX_BYTES, TOO_BIG): a picked one is refused
+ * before any of it is sent. */
+export const MAX_BYTES = 500_000_000;
+const TOO_BIG = "That recording is over 500 MB; the app takes recordings up to 500 MB.";
 
 /** How often the server is told the running time while recording, in seconds. */
 const TELL_S = 10;
@@ -34,6 +42,7 @@ export class Unsent {
   /** The one request under way. */
   private going: Promise<void> | null = null;
   private wake: () => void = () => {};
+  private most = PIECE_BYTES;
 
   /** `sound` is what this page holds of it, from its start. */
   constructor(
@@ -115,8 +124,7 @@ export class Unsent {
   private async next(): Promise<void> {
     const { about, row } = this;
     try {
-      if (!row)
-        this.held(await (about.row === undefined ? api.startRecording(about.diagram, about.title ?? null) : api.unsentRecording(about.row)));
+      if (!row) this.held(await (about.row === undefined ? this.begun() : api.unsentRecording(about.row)));
       else if (this.untold(row))
         this.held(await api.changeRecording(row.id, { title: bare(this.name), recorded_on: dayOf({ lastModified: about.started }), ...this.length() }));
       else if (!this.up()) await this.piece(row);
@@ -128,6 +136,12 @@ export class Unsent {
     }
   }
 
+  private begun(): Promise<api.UnsentRecording> {
+    const { diagram, title = null, size = 0 } = this.about;
+    if (size > MAX_BYTES) throw new api.Failed(413, "POST /recordings", TOO_BIG);
+    return api.startRecording(diagram, title);
+  }
+
   /** The running time, which a picked file does not have. */
   private length(): { seconds?: number } {
     return this.about.title === undefined ? { seconds: this.about.seconds } : {};
@@ -135,8 +149,10 @@ export class Unsent {
 
   private async piece(row: api.UnsentRecording): Promise<void> {
     try {
-      this.held(await api.sendPiece(row.id, row.pieces_held + 1, cut(this.sound, row.bytes, PIECE_BYTES)));
+      this.held(await api.sendPiece(row.id, row.pieces_held + 1, cut(this.sound, row.bytes, this.most)));
+      this.most = Math.min(this.most * 2, PIECE_BYTES);
     } catch (error) {
+      if (error instanceof api.Failed && error.silent) this.most = Math.max(this.most / 2, LEAST_BYTES);
       if (!(error instanceof api.Failed) || error.status !== 409) throw error;
       // a gap, or stopped from another device before all of this one's sound was in
       const now = await api.unsentRecording(row.id);
