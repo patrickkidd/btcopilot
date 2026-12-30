@@ -1371,6 +1371,8 @@ button { font-family: inherit; }
 .ap-acts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 /* recording in the app: the running time, and why it stopped early */
 .rc-time { margin: 4px 0 12px; font: 500 40px/1 var(--mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+.rc-time.still { color: var(--faint); }
+.rc-v.rc-left.late { color: var(--ask-text); }
 .rc-vals { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
 .rc-v { font: 400 15px/1.35 var(--mono); color: var(--ink); }
 /* The paperclip sits inside the message box at its left edge, so the

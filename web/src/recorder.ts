@@ -41,12 +41,14 @@ export const missedLine = (seconds: number) => `Missed ${clock(seconds)} while t
 
 /** Why a recording ended before Stop. */
 export enum Ended {
+  Full = "full",
   Lost = "lost",
   Broke = "broke",
   Reloaded = "reloaded",
 }
 
 export const ENDED: Record<Ended, string> = {
+  [Ended.Full]: "Stopped at the longest a recording can be",
   [Ended.Lost]: "Stopped when the microphone was lost",
   [Ended.Broke]: "Stopped by an error",
   [Ended.Reloaded]: "Stopped when the page reloaded",
@@ -60,12 +62,23 @@ export const nameFor = (at: Date) =>
 
 const missedFor = (missed: number) => (missed >= 1 ? `<span class="rc-v rc-missed">${esc(missedLine(missed))}</span>` : "");
 
-const sheetFor = (seconds: number, missed: number) =>
-  `<div class="cf-t">Recording</div>` +
-  `<div class="rc-time">${clock(seconds)}</div>` +
-  `<div class="rc-vals">${missedFor(missed)}</div>` +
-  `<p class="cf-p">Recording carries on if the phone locks.</p>` +
-  `<div class="cf-btns"><button class="cf-go" type="button" data-act="stop">Stop</button></div>`;
+/** The last minutes, said in the warning colour. */
+const LATE_SECONDS = 5 * 60;
+
+/** The time left before the longest a recording can be, counting down. */
+export const leftFor = (left: number) =>
+  `<span class="rc-v rc-left${left <= LATE_SECONDS ? " late" : ""}">${clock(left)} left</span>`;
+
+/** The drawer while recording, or while paused: the time stands still, and
+ * Pause reads Resume. The line under the time keeps its room, empty, so the
+ * drawer keeps its height. */
+export const sheetFor = (seconds: number, missed: number, left: number, paused = false) =>
+  `<div class="cf-t">${paused ? "Recording paused" : "Recording"}</div>` +
+  `<div class="rc-time${paused ? " still" : ""}">${clock(seconds)}</div>` +
+  `<div class="rc-vals">${leftFor(left)}${missedFor(missed)}</div>` +
+  `<p class="cf-p">${paused ? "&nbsp;" : "Recording carries on if the phone locks."}</p>` +
+  `<div class="cf-btns"><button class="cf-go" type="button" data-act="stop">Stop</button>` +
+  `<button class="fs-new" type="button" data-act="${paused ? "resume" : "pause"}">${paused ? "Resume" : "Pause"}</button></div>`;
 
 /** Speech needs no more: about 29 MB an hour, where the iPhone's own rate
  * gave about 86 MB. */
@@ -94,6 +107,9 @@ export class Recorder {
   private sheet: Sheet;
   private unsent!: Unsent;
   private started = 0;
+  /** The time spent paused before now, and when the pause going on began. */
+  private held = 0;
+  private pausedAt: number | null = null;
   /** When each piece of sound arrived. */
   private arrivals: number[] = [];
   private ticking = 0;
@@ -108,11 +124,13 @@ export class Recorder {
     this.sheet.panel.addEventListener("click", (e) => {
       const act = (e.target as Element).closest<HTMLElement>("[data-act]")?.dataset.act;
       if (act === "stop") this.stop();
+      if (act === "pause") this.pause();
+      if (act === "resume") this.resume();
       if (act === "keep") this.done(true);
       if (act === "discard") this.done(false);
     });
     document.addEventListener("visibilitychange", () => {
-      if (this.media?.state === "recording" && document.visibilityState === "visible") void this.awake();
+      if (this.running() && document.visibilityState === "visible") void this.awake();
     });
   }
 
@@ -135,12 +153,16 @@ export class Recorder {
     this.media = media;
     this.ended = null;
     this.arrivals = [];
+    this.held = 0;
+    this.pausedAt = null;
     this.started = Date.now();
     const unsent = (this.unsent = begin(kind, this.started));
     media.addEventListener("dataavailable", (e) => {
       if (!e.data.size) return;
-      this.arrivals.push(Date.now());
+      this.arrivals.push(this.now());
       unsent.add(e.data, this.seconds(), this.missed(), media.mimeType || kind);
+      // each piece checks, so a locked phone, whose clock ticks seldom, still stops in time
+      this.check();
     });
     media.addEventListener("error", () => this.stop(Ended.Broke));
     for (const track of stream.getTracks()) track.addEventListener("ended", () => this.stop(Ended.Lost));
@@ -153,12 +175,12 @@ export class Recorder {
       else this.done(true);
     });
     const made = new Promise<Made | null>((answer) => (this.answer = answer));
-    this.arrivals.push(Date.now());
+    this.arrivals.push(this.now());
     media.start(PIECE_MS);
     await this.awake();
     // the microphone may have been lost meanwhile
-    if (media.state !== "recording") return made;
-    this.sheet.show(sheetFor(0, 0));
+    if (!this.running()) return made;
+    this.draw();
     this.ticking = window.setInterval(() => this.tick(), 1000);
     return made;
   }
@@ -194,28 +216,73 @@ export class Recorder {
     return missedFrom(this.arrivals);
   }
 
-  /** What the file holds: the time since Start less the time missed. */
+  /** The clock of the recording: the time since Start less the time paused. */
+  private now(): number {
+    return (this.pausedAt ?? Date.now()) - this.held;
+  }
+
+  /** What the file holds: the time since Start less the time paused and the
+   * time missed. */
   private seconds(): number {
-    return (Date.now() - this.started) / 1000 - this.missed();
+    return (this.now() - this.started) / 1000 - this.missed();
+  }
+
+  /** Recording, or paused. */
+  private running(): boolean {
+    return !!this.media && this.media.state !== "inactive";
+  }
+
+  private draw(): void {
+    const seconds = this.seconds();
+    this.sheet.show(sheetFor(seconds, this.missed(), this.unsent.left(seconds), this.pausedAt !== null));
+  }
+
+  /** Nothing is recorded, and the time stands still, until Resume. */
+  private pause(): void {
+    if (this.media?.state !== "recording") return;
+    this.media.pause();
+    this.pausedAt = Date.now();
+    this.draw();
+  }
+
+  private resume(): void {
+    if (this.media?.state !== "paused") return;
+    this.held += Date.now() - this.pausedAt!;
+    this.pausedAt = null;
+    this.media.resume();
+    this.draw();
+  }
+
+  /** At the longest a recording can be, it stops by itself. */
+  private check(): void {
+    if (this.unsent.left(this.seconds()) <= 0) this.stop(Ended.Full);
+  }
+
+  /** The server takes no more of this one. */
+  full(unsent: Unsent): void {
+    if (this.unsent === unsent) this.stop(Ended.Full);
   }
 
   private tick(): void {
+    this.unsent.beat();
     const time = this.sheet.panel.querySelector(".rc-time");
     if (!time) return;
-    time.textContent = clock(this.seconds());
-    this.sheet.panel.querySelector(".rc-vals")!.innerHTML = missedFor(this.missed());
+    const seconds = this.seconds();
+    time.textContent = clock(seconds);
+    this.sheet.panel.querySelector(".rc-vals")!.innerHTML = leftFor(this.unsent.left(seconds)) + missedFor(this.missed());
+    this.check();
   }
 
   stop(why: Ended | null = null): void {
-    if (this.media?.state !== "recording") return;
+    if (!this.running()) return;
     this.ended = why;
-    this.media.stop();
+    this.media!.stop();
   }
 
-  /** Signing out: a recording being made, or offered, is kept, and the
+  /** Signing out: a recording being made, paused or offered is kept, and the
    * microphone let go. False when there is neither. */
   finish(): boolean {
-    if (this.media?.state === "recording") this.stop();
+    if (this.running()) this.stop();
     else if (this.sheet.up) this.done(true);
     else return false;
     return true;

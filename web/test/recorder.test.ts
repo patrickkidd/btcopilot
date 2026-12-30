@@ -1,10 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clipOf, lookOf } from "../src/attachment";
 import { KeptRecording } from "../src/keptrecording";
-import { clock, ENDED, Ended, endedFor, kindFor, missedFrom, missedLine, nameFor, optionsFor, Recorder } from "../src/recorder";
+import { type Made, clock, ENDED, Ended, endedFor, kindFor, missedFrom, missedLine, leftFor, nameFor, optionsFor, Recorder, sheetFor } from "../src/recorder";
 import { drafted } from "../src/recording";
 import { Unsent } from "../src/unsent";
-import { MemoryShelf } from "./shelf";
+import { MemoryServer, MemoryShelf } from "./shelf";
 
 // R-1012
 it("asks for 64,000 bits per second of audio, the kind unchanged", () => {
@@ -85,4 +85,108 @@ it("offers a recording cut off by a reload with the time recorded and why", () =
   expect(drawer).toContain("Recorded 0:12");
   expect(drawer).toContain("Stopped when the page reloaded");
   expect(drawer).toContain('data-act="keep">Keep<');
+});
+
+// R-1053
+it("shows a pause by the title, the time in grey, an empty line in the place of the other, and Resume", () => {
+  const [running, paused] = [sheetFor(725, 0, 62_500 - 725), sheetFor(725, 0, 62_500 - 725, true)];
+  expect(running).toContain('<div class="cf-t">Recording</div><div class="rc-time">12:05</div>');
+  expect(running).toContain('data-act="stop">Stop</button><button class="fs-new" type="button" data-act="pause">Pause</button>');
+  expect(paused).toContain('<div class="cf-t">Recording paused</div><div class="rc-time still">12:05</div>');
+  expect(paused).toContain('<p class="cf-p">&nbsp;</p>');
+  expect(paused).toContain('data-act="stop">Stop</button><button class="fs-new" type="button" data-act="resume">Resume</button>');
+});
+
+// R-1061
+it("says the time left under the time, in the warning colour in the last five minutes", () => {
+  expect(leftFor(61_770)).toBe('<span class="rc-v rc-left">17:09:30 left</span>');
+  expect(leftFor(301)).not.toContain("late");
+  expect(leftFor(299)).toBe('<span class="rc-v rc-left late">4:59 left</span>');
+});
+
+class Media extends EventTarget {
+  static isTypeSupported = () => true;
+  mimeType = "audio/mp4";
+  state = "inactive";
+  start = () => void (this.state = "recording");
+  pause = () => void (this.state = "paused");
+  resume = () => void (this.state = "recording");
+  stop = () => {
+    this.state = "inactive";
+    this.dispatchEvent(new Event("stop"));
+  };
+}
+
+describe("a recorder at work", () => {
+  let shown: string[];
+  let recorder: Pick<Recorder, "record" | "stop" | "finish"> & { pause(): void; resume(): void; media: Media };
+  let unsent: Unsent;
+  let made: Promise<Made | null>;
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.stubGlobal("window", { setInterval: () => 1, clearInterval: () => {} });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [Object.assign(new EventTarget(), { stop: () => {} })] }) } });
+    vi.stubGlobal("MediaRecorder", Media);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    shown = [];
+    recorder = Object.assign(Object.create(Recorder.prototype), {
+      media: null, lock: null, sheet: { up: true, show: (html: string) => void shown.push(html), lower: () => {}, panel: { querySelector: () => null } },
+    });
+    made = recorder.record((kind, started) => {
+      const about = { kind, started, seconds: 0, missed: 0, diagram: 7 };
+      return (unsent = new Unsent(new KeptRecording(async () => new MemoryShelf(), "ann", "r1", about)));
+    });
+    await new Promise((done) => setTimeout(done, 0));
+    expect(shown).toHaveLength(1);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const later = (seconds: number) => vi.setSystemTime(Date.now() + seconds * 1000);
+  const talk = (seconds: number, bytes = 8000) => {
+    for (let i = 0; i < seconds; i++) {
+      later(1);
+      recorder.media.dispatchEvent(Object.assign(new Event("dataavailable"), { data: new Blob([new Uint8Array(bytes)]) }));
+    }
+  };
+
+  // R-1053
+  it("leaves a pause out of the length and never counts it as time missed, and Stop works while paused", async () => {
+    talk(12);
+    recorder.pause();
+    expect(shown.at(-1)).toContain("0:12");
+    later(300);
+    recorder.resume();
+    expect(shown.at(-1)).toBe(shown.at(-2)!.replace("Recording paused", "Recording").replace(" still", "").replace("&nbsp;", "Recording carries on if the phone locks.").replaceAll("resume", "pause").replace("Resume", "Pause"));
+    talk(3);
+    expect([unsent.about.seconds, unsent.about.missed]).toEqual([15, 0]);
+    recorder.pause();
+    later(60);
+    recorder.stop();
+    expect((await made)!.keep).toBe(true);
+    expect(unsent.about.seconds).toBe(15);
+  });
+
+  // R-1053, R-1055
+  it("is stopped and kept when signing out while paused", async () => {
+    talk(2);
+    recorder.pause();
+    expect(recorder.finish()).toBe(true);
+    expect(await made).toEqual({ unsent, keep: true });
+  });
+
+  // R-1061
+  it("stops by itself at the longest a recording can be, says so, and offers Keep and Discard", () => {
+    unsent.row = { ...new MemoryServer().begin(7, null), bytes_left: 40_000 };
+    talk(4);
+    expect(shown).toHaveLength(1);
+    talk(1);
+    expect(recorder.media.state).toBe("inactive");
+    expect(shown.at(-1)).toBe(endedFor(5, 0, Ended.Full));
+    expect(shown.at(-1)).toContain("Stopped at the longest a recording can be");
+  });
 });

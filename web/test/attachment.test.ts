@@ -674,6 +674,7 @@ describe("the recordings the box, the device and the server hold", () => {
     const recorder = {
       busy: () => media,
       making: () => media,
+      full: vi.fn(),
       finish: () => media && (stop(), true),
       offer: vi.fn(async (unsent: Unsent, _elsewhere: boolean): Promise<{ unsent: Unsent; keep: boolean } | null> => ({ unsent, keep })),
       withdraw: vi.fn(),
@@ -1222,6 +1223,14 @@ describe("the recordings the box, the device and the server hold", () => {
     await settle();
     expect(naming).toHaveBeenCalledOnce();
     expect(page.waits.at(-1)).toBe(Wait.Names);
+  });
+
+  // R-1061
+  it("stops the recording when the server refuses a piece of it for its size", async () => {
+    server.fault = (request) => (request.startsWith("PUT") ? new Response("over 500 MB", { status: 413 }) : null);
+    const page = opened();
+    await page.record();
+    expect(page.recorder.full).toHaveBeenCalledWith(page.box.making);
   });
 
   // R-1022, R-1058

@@ -10,7 +10,7 @@ import { sidesOf, threadSheet } from "./spoken";
 import { Part, store } from "./store";
 import { toast } from "./toast";
 import type { Person, Utterance } from "./types";
-import { Unsent } from "./unsent";
+import { TOO_LARGE, Unsent } from "./unsent";
 import { UnsentDevice } from "./unsentdevice";
 
 /** iOS greys out every file in the Files picker for "audio/*" alone; the
@@ -220,8 +220,9 @@ export class Patience {
 }
 
 /** Sends a recording on while it is being made. It never stops the recording:
- * what the server refuses stays on the phone until Stop, when the box says so. */
-export async function sendOn(unsent: Unsent, wait: (ms: number) => Promise<void> = pause): Promise<void> {
+ * what the server refuses stays on the phone until Stop, when the box says so.
+ * Answers with the refusal, or null once the recording is stopped. */
+export async function sendOn(unsent: Unsent, wait: (ms: number) => Promise<void> = pause): Promise<api.Failed | null> {
   const patience = new Patience();
   while (!unsent.about.stopped && !unsent.removed) {
     if (unsent.idle()) {
@@ -236,11 +237,12 @@ export async function sendOn(unsent: Unsent, wait: (ms: number) => Promise<void>
       console.warn(error.message);
       if (final(error) && error.status !== SIGNED_OUT) {
         unsent.refused = true;
-        return;
+        return error;
       }
       await wait(patience.failed(error, Date.now()) ?? LONGEST_MS);
     }
   }
+  return null;
 }
 
 /** Deletes on the server what the person discarded or removed, asking again
@@ -826,7 +828,7 @@ export class Attachment {
       made = await this.recorder.record((kind, started) => {
         const unsent = new Unsent(this.device.begin({ kind, started, seconds: 0, missed: 0, diagram: store.id() }));
         this.making = unsent;
-        void sendOn(unsent);
+        void sendOn(unsent).then((refused) => refused?.status === TOO_LARGE && this.recorder.full(unsent));
         return unsent;
       });
     } catch (refused) {

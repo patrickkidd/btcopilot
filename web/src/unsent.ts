@@ -1,12 +1,15 @@
 import * as api from "./api";
 import type { KeptRecording } from "./keptrecording";
-import { nameFor } from "./recorder";
+import { BITS_PER_SECOND, nameFor } from "./recorder";
 import { bare, dayOf } from "./recording";
 
 /** The most sound one request carries, and the least once a slow connection
  * has not taken that much in the time a request is given. */
 const PIECE_BYTES = 4_000_000;
 const LEAST_BYTES = 125_000;
+
+/** The server's refusal of a recording for its size. */
+export const TOO_LARGE = 413;
 
 /** The largest file the server takes, and its words for a larger one
  * (btcopilot/transcription.py MAX_BYTES, TOO_BIG): a picked one is refused
@@ -16,6 +19,12 @@ const TOO_BIG = "That recording is over 500 MB; the app takes recordings up to 5
 
 /** How often the server is told the running time while recording, in seconds. */
 const TELL_S = 10;
+
+/** How long a recording runs before its own rate is taken for the time left. */
+const MEASURED_S = 10;
+/** How far off the time left may be, as a share of it, before it is set right:
+ * the rate wavers, and the countdown does not. */
+const OFF = 0.02;
 
 /** The bytes from `from` on, at most `most` of them. */
 export function cut(parts: Blob[], from: number, most: number): Blob {
@@ -45,6 +54,14 @@ export class Unsent {
   private going: Promise<void> | null = null;
   private wake: () => void = () => {};
   private most = PIECE_BYTES;
+  /** It holds the most a recording can: no more sound is taken. */
+  private full = false;
+  /** The running time at which it will be full. */
+  private ends = Infinity;
+  /** When the server last answered, and whether it is to be told again that
+   * the recording goes on. */
+  private told = Date.now();
+  private due = false;
   /** Stop got no answer: how the sending went is known only from the row. */
   private unanswered = false;
 
@@ -66,9 +83,36 @@ export class Unsent {
   }
 
   add(piece: Blob, seconds: number, missed: number, kind: string): void {
+    this.full ||= piece.size > this.room();
+    if (this.full) return;
     this.sound.push(piece);
     this.size += piece.size;
     this.kept.add(piece, seconds, missed, kind);
+    this.wake();
+  }
+
+  /** The bytes it may still take: what the server says, less what is here and
+   * not there yet. */
+  private room(): number {
+    return (this.row ? this.row.bytes + this.row.bytes_left : MAX_BYTES) - this.size;
+  }
+
+  /** The recording time left at this running time, at the rate this device
+   * really records. */
+  left(seconds: number): number {
+    if (this.full) return 0;
+    const { about } = this;
+    const rate = about.seconds >= MEASURED_S ? this.size / about.seconds : BITS_PER_SECOND / 8;
+    const ends = about.seconds + this.room() / rate;
+    if (Math.abs(ends - this.ends) > OFF * (ends - seconds)) this.ends = ends;
+    return Math.max(0, this.ends - seconds);
+  }
+
+  /** Called each second while recording or paused: with no sound to send, the
+   * server still hears of it, so no other device takes it for cut off. */
+  beat(): void {
+    if (Date.now() - this.told < TELL_S * 1000) return;
+    this.due = true;
     this.wake();
   }
 
@@ -118,7 +162,8 @@ export class Unsent {
 
   private untold(row: api.UnsentRecording): boolean {
     if (row.state !== api.RecordingState.Recording) return false;
-    return row.title === null || (!this.about.stopped && this.about.seconds - (row.seconds ?? 0) >= TELL_S);
+    if (row.title === null) return true;
+    return !this.about.stopped && (this.due || this.about.seconds - (row.seconds ?? 0) >= TELL_S);
   }
 
   /** The next request, or the one under way: there is never a second. */
@@ -155,7 +200,7 @@ export class Unsent {
 
   private begun(): Promise<api.UnsentRecording> {
     const { diagram, title = null, size = 0 } = this.about;
-    if (size > MAX_BYTES) throw new api.Failed(413, "POST /recordings", TOO_BIG);
+    if (size > MAX_BYTES) throw new api.Failed(TOO_LARGE, "POST /recordings", TOO_BIG);
     return api.startRecording(diagram, title);
   }
 
@@ -169,6 +214,8 @@ export class Unsent {
       this.held(await api.sendPiece(row.id, row.pieces_held + 1, cut(this.sound, row.bytes, this.most)));
       this.most = Math.min(this.most * 2, PIECE_BYTES);
     } catch (error) {
+      // it takes no more than its row says, which is read again
+      if (error instanceof api.Failed && error.status === TOO_LARGE) this.reread();
       if (error instanceof api.Failed && error.silent) this.most = Math.max(this.most / 2, LEAST_BYTES);
       if (!(error instanceof api.Failed) || error.status !== 409) throw error;
       // a gap, or stopped from another device before all of this one's sound was in
@@ -199,6 +246,9 @@ export class Unsent {
    * here goes; what is known about it stays. */
   held(row: api.UnsentRecording): void {
     this.row = row;
+    this.told = Date.now();
+    this.due = false;
+    if (this.about.title === undefined) this.fit();
     if (this.about.row !== row.id) this.kept.mark({ row: row.id, diagram: row.diagram_id });
     if (!this.about.stopped || !this.size || !this.up()) return;
     this.sound = [];
@@ -260,6 +310,15 @@ export class Unsent {
         if (!(error instanceof api.Failed) || error.status !== 404) throw error;
       }
     this.kept.forget();
+  }
+
+  /** Sound past what the server takes is let go, whole pieces from the end, so
+   * that all before it can still be sent. */
+  private fit(): void {
+    while (this.size && this.room() < 0) {
+      this.size -= this.sound.pop()!.size;
+      this.full = true;
+    }
   }
 
   private anew(): void {

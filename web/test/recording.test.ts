@@ -168,7 +168,20 @@ it("says who the clinician is with a tick box on the speaker's line, ticked for 
   const clinician = blockOf("A", [["A", { who: Who.Clinician, name: "" }]], ["A"]);
   expect(clinician).toContain('<input type="checkbox" data-tick="A" checked>');
   expect(clinician).toContain('<span class="tick-t">Clinician<span class="rv-sugg">suggested</span></span>');
-  expect(clinician).toContain('placeholder="Name (optional)"');
+  expect(clinician).toContain('type="button" data-voice="A">The clinician</button>');
+  expect(clinician).not.toContain("Clear Speaker A");
+  expect(clinician.match(/suggested/g)).toHaveLength(1);
+});
+
+// R-1054
+it("lists everyone for a clinician too, with keeping them as the clinician first and the button for their name at the foot", () => {
+  const people = [{ id: 5, name: "Ruth", last_name: "Bell" }] as Person[];
+  const list = (choice: Choice) => pickList(pair[0], choice, people, null);
+  const html = list({ who: Who.Clinician, name: "Dr. Ana Ruiz" });
+  expect(html).toMatch(/<div class="sn-grp rv-who"><button class="sn-row push cur" type="button" data-act="clinician">/);
+  expect(words(html)).toMatch(/Keep as the clinician\s*Dr\. Ana Ruiz\s*Ruth Bell\s*The clinician's name\s*\+ New person/);
+  expect(html).toContain(`<button class="fs-new" type="button" data-act="naming">The clinician's name</button>`);
+  expect(words(list({ who: Who.Person, id: 5 }))).not.toMatch(/clinician/);
 });
 
 // R-1030
@@ -364,7 +377,7 @@ it("draws someone new with the plus of New person and says new person and sugges
   expect(block("A")).toContain(">Maya Chen</button>");
   expect(block("A")).not.toContain("new person");
   expect(block("D")).toContain('<input type="checkbox" data-tick="D" checked>');
-  expect(block("D")).toContain('value="Dr. Lena Ortiz"');
+  expect(block("D")).toContain('data-voice="D">Dr. Lena Ortiz</button>');
 });
 
 // R-1035

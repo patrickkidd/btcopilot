@@ -32,6 +32,11 @@ enum Act {
   Add = "add",
   Own = "own",
   Back = "back",
+  /** Keep the speaker as the clinician. */
+  Clinician = "clinician",
+  /** Type the clinician's name, and save it. */
+  Naming = "naming",
+  Clinic = "clinic",
 }
 
 const CLINICIAN = "The clinician";
@@ -280,6 +285,7 @@ export function pickList(
   blank = nameless,
   offered: string[] = [],
 ): string {
+  const clinician = choice?.who === Who.Clinician ? choice : null;
   const guess = voice.suggestion ? guessed(voice.suggestion) : null;
   const isCur = (test: Choice) => JSON.stringify(test) === JSON.stringify(choice);
   const suggested = guess?.who === Who.Person ? guess.id : null;
@@ -300,9 +306,11 @@ export function pickList(
     `${closeX()}<div class="cf-t">Who is Speaker ${esc(voice.label)}</div>` +
     `<div class="sn-srch rv-find"><input type="search" placeholder="Find or type a name" aria-label="Find or type a name"></div>` +
     `<div class="sn-grp rv-who">` +
+    (clinician ? row(`data-act="${Act.Clinician}"`, "Keep as the clinician", clinician.name.trim(), true) : "") +
     listed.map(person).join("") +
     `</div>` +
     `<div class="fs-foot">` +
+    (clinician ? `<button class="fs-new" type="button" data-act="${Act.Naming}">${CLINICIAN}'s name</button>` : "") +
     offered.map((name) => `<button class="fs-new" type="button" data-heard="${esc(name)}">+ New person: ${esc(name)}</button>`).join("") +
     `<button class="fs-new" type="button" data-act="${Act.New}">` +
     `+ New person${held ? `: ${esc(held)}` : ""}</button></div>`
@@ -344,15 +352,13 @@ export function speakerBlock(voice: api.Suggested, draft: Draft, said: Utterance
   const tags = [suggested ? "suggested" : "", choice?.who === Who.New ? "new person" : ""].filter(Boolean);
   const words = said.filter((one) => one.speaker === voice.label).map((one) => one.text).join(" ");
   const start = words.length <= START ? words : `${words.slice(0, START + 1).replace(/\s+\S*$/, "")}\u2026`;
-  const who = clinician
-    ? `<input class="rv-pick" type="text" data-clin="${label}" placeholder="Name (optional)" ` +
-      `aria-label="Speaker ${label}'s name" value="${esc(choice.name)}">`
-    : `<span class="rv-name"><button class="rv-pick${choice ? "" : " rv-none"}" type="button" data-voice="${label}">` +
-      (choice?.who === Who.New ? `<span class="rv-plus" aria-label="New person">+</span>` : "") +
-      `${esc(choice ? shown(choice, people, own, noName(draft.unnamed)) : "Choose who this is")}</button>` +
-      (choice ? `<button class="rv-clear" type="button" aria-label="Clear Speaker ${label}" data-unset="${label}"></button>` : "") +
-      `</span>` +
-      (tags.length ? `<span class="rv-tags">${tags.map(tag).join("")}</span>` : "");
+  const who =
+    `<span class="rv-name"><button class="rv-pick${choice ? "" : " rv-none"}" type="button" data-voice="${label}">` +
+    (choice?.who === Who.New ? `<span class="rv-plus" aria-label="New person">+</span>` : "") +
+    `${esc(choice ? shown(choice, people, own, noName(draft.unnamed)) : "Choose who this is")}</button>` +
+    (choice && !clinician ? `<button class="rv-clear" type="button" aria-label="Clear Speaker ${label}" data-unset="${label}"></button>` : "") +
+    `</span>` +
+    (tags.length && !clinician ? `<span class="rv-tags">${tags.map(tag).join("")}</span>` : "");
   return (
     `<div class="rv-voice" data-for="${label}">` +
     `<div class="rv-said"><span class="rv-lab">Speaker ${label}</span>` +
@@ -439,8 +445,7 @@ export class Recording {
     this.body.addEventListener("input", (e) => {
       const typed = e.target as HTMLInputElement;
       if (typed.type === "checkbox") return;
-      if (typed.dataset.clin !== undefined) this.draft.chosen.set(typed.dataset.clin, { who: Who.Clinician, name: typed.value });
-      else if (typed.dataset.name === "date") this.draft.date = typed.value;
+      if (typed.dataset.name === "date") this.draft.date = typed.value;
       else this.draft.title = typed.value;
       this.changed(this.draft);
     });
@@ -591,7 +596,7 @@ export class Recording {
     const carried = choice && !(choice.who === Who.Person && !choice.name && this.blank()(this.people().find((one) => one.id === choice.id)!));
     this.draft.chosen.set(label, { who: Who.Clinician, name: carried ? shown(choice, this.people(), null, this.blank()) : "" });
     this.settled(label);
-    this.reveal(this.body.querySelector<HTMLElement>(`[data-clin="${CSS.escape(label)}"]`)!);
+    this.reveal(this.body.querySelector<HTMLElement>(`[data-voice="${CSS.escape(label)}"]`)!);
   }
 
   /** Scrolls the drawer's body so this field is in view, clear of its edges. */
@@ -693,6 +698,18 @@ export class Recording {
     this.list.panel.querySelector<HTMLInputElement>("input")!.focus({ preventScroll: true });
   }
 
+  /** The clinician's name, to type or change; nobody is added for them. */
+  private clinicianForm(): void {
+    const choice = this.draft.chosen.get(this.picking);
+    this.list.show(
+      `${closeX()}<div class="cf-t">${CLINICIAN}'s name</div>` +
+        field("name", "Name (optional)", choice?.who === Who.Clinician ? choice.name : "") +
+        `<div class="cf-btns"><button class="cf-go" type="button" data-act="${Act.Clinic}">Save</button>` +
+        `<button class="cf-no" type="button" data-act="${Act.Back}">Back</button></div>`,
+    );
+    this.list.panel.querySelector<HTMLInputElement>("input")!.focus({ preventScroll: true });
+  }
+
   /** What was typed in the search when it found nobody, or nothing. */
   private unmatched(): string {
     const query = this.list.panel.querySelector<HTMLInputElement>('input[type="search"]')!.value.trim();
@@ -701,7 +718,9 @@ export class Recording {
   }
 
   private addable(): void {
-    this.list.panel.querySelector<HTMLButtonElement>(".cf-go")!.disabled = !this.typed("name");
+    const go = this.list.panel.querySelector<HTMLButtonElement>(".cf-go")!;
+    // the clinician may go by no name
+    if (go.dataset.act !== Act.Clinic) go.disabled = !this.typed("name");
   }
 
   private typed(name: string): string {
@@ -718,6 +737,9 @@ export class Recording {
     }
     const act = picked.dataset.act as Act;
     if (act === Act.New) return this.form();
+    if (act === Act.Clinician) return this.set(label, this.draft.chosen.get(label)!);
+    if (act === Act.Naming) return this.clinicianForm();
+    if (act === Act.Clinic) return this.set(label, { who: Who.Clinician, name: this.typed("name") });
     if (act === Act.Own) return void this.rename(label);
     if (act === Act.Back) {
       if (!this.resume) return this.offer(label);
@@ -744,7 +766,9 @@ export class Recording {
     }
   }
 
+  /** A person or someone new chosen for a clinician unticks Clinician by itself. */
   private set(label: string, choice: Choice): void {
+    if (choice.who !== Who.Clinician) this.unticked.delete(label);
     this.draft.chosen.set(label, choice);
     this.settled(label);
   }

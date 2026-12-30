@@ -197,3 +197,57 @@ it("keeps the server within ten seconds of the recording's length from the first
   while (!unsent.settled()) await unsent.step();
   expect(server.rows.get(1)!.seconds).toBe(35.7);
 });
+
+// R-1061
+it("counts the time left from the bytes the server may still take and the rate this phone records at, evenly", () => {
+  const unsent = unsentOf();
+  expect(unsent.left(0)).toBe(62_500);
+  unsent.row = { ...server.begin(7, null), bytes_left: 100_000 };
+  const lefts: number[] = [];
+  // 1,000 bytes a second, give or take
+  for (let i = 1; i <= 60; i++) {
+    unsent.add(new Blob([new Uint8Array(i % 2 ? 1010 : 990)]), i, 0, "audio/mp4");
+    lefts.push(unsent.left(i));
+  }
+  expect(lefts[0]).toBeCloseTo(12.4, 0);
+  expect(lefts[9]).toBeCloseTo(90, 0);
+  const steps = lefts.slice(10).map((left, i) => lefts[i + 9] - left);
+  expect(steps.every((step) => Math.abs(step - 1) < 0.001)).toBe(true);
+});
+
+// R-1053, R-1055, R-1061
+it("goes on telling the server of a paused recording every ten seconds, its length standing still", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const unsent = unsentOf();
+  void sendOn(unsent, wait);
+  say(unsent, "one", 4);
+  await settle();
+  const before = server.asked.length;
+  for (let i = 0; i < 300; i++) {
+    vi.setSystemTime(Date.now() + 1000);
+    unsent.beat();
+    if (i % 10 === 9) await settle();
+  }
+  const told = server.asked.slice(before);
+  expect(told).toEqual(Array.from({ length: 30 }, () => "PATCH /recordings/1"));
+  expect(server.rows.get(1)).toMatchObject({ seconds: 4, state: RecordingState.Recording });
+  vi.useRealTimers();
+});
+
+// R-1055, R-1061
+it("can still be sent when the server took less than was recorded: the sound past its limit is let go", async () => {
+  const unsent = unsentOf();
+  const sending = sendOn(unsent, wait);
+  say(unsent, "one ");
+  await settle();
+  server.rows.get(1)!.bytes_left = 5;
+  let refusals = 1;
+  server.fault = (request) =>
+    request.startsWith("PUT") && refusals-- > 0 ? new Response("over 500 MB", { status: 413 }) : null;
+  say(unsent, "two ");
+  say(unsent, "three");
+  expect((await sending)!.status).toBe(413);
+  unsent.stop();
+  while (!unsent.settled()) await unsent.step();
+  expect([server.sound.get(1), server.transcripts]).toEqual(["one two ", 1]);
+});
