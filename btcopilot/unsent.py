@@ -26,6 +26,8 @@ TASK = "unsent_expire"
 DAILY = crontab(hour=10, minute=0)
 # How long a sending to AssemblyAI may take before its server is held dead.
 SENDING = datetime.timedelta(minutes=10)
+# How long a row may wait for its first sound.
+EMPTY = datetime.timedelta(days=1)
 FIELDS = {"state", "seconds", "voices", "title", "recorded_on"}
 
 
@@ -303,6 +305,20 @@ def expire() -> int:
     return gone
 
 
+def emptied() -> None:
+    """Rows that never got any sound, left when the answer that made them was
+    lost, deleted; each is held while it goes, so one getting its first sound
+    is kept."""
+    due = UnsentRecording.query.filter(
+        UnsentRecording.bytes == 0, UnsentRecording.created_at < now() - EMPTY
+    )
+    for row_id in [row.id for row in due]:
+        row = UnsentRecording.locked(row_id)
+        if row is not None and row.bytes == 0:
+            removed(row)
+        db.session.commit()
+
+
 def swept() -> None:
     """Sound no row names, left by a server that died during a send, deleted
     (R-1058). The folder is read before the rows, so a recording made
@@ -316,5 +332,6 @@ def swept() -> None:
 
 def run():
     """The Celery beat job, once a day and when beat starts."""
+    emptied()
     expire()
     swept()

@@ -94,6 +94,7 @@ def test_a_recording_is_made_on_the_diagram_and_listed_for_its_maker(
         0,
     )
     assert row["bytes_left"] == 500_000_000
+    piece(web, token, row["id"], 1, b"sound")
     listed = web.get(f"/app/recordings?diagram_id={family.id}").get_json()
     assert [r["id"] for r in listed] == [kept_id(family), row["id"]]
 
@@ -600,6 +601,28 @@ def test_the_daily_job_deletes_sound_no_row_names_and_keeps_the_rest(
     unsent.run()
     assert not left.exists()
     assert sound(row["id"]).read_bytes() == b"sound"
+
+
+def test_a_row_that_holds_no_sound_is_not_listed(web, token, family):
+    # R-1057
+    row = made(web, token)
+    listed = web.get(f"/app/recordings?diagram_id={family.id}").get_json()
+    assert row["id"] not in [r["id"] for r in listed]
+
+
+def test_the_daily_job_deletes_a_row_that_holds_no_sound_after_a_day(
+    web, token, family, monkeypatch
+):
+    # R-1055, R-1057
+    empty, full = made(web, token), held(web, token)
+    began = datetime.datetime.utcnow()
+    monkeypatch.setattr(unsent, "now", lambda: began + datetime.timedelta(hours=23))
+    unsent.run()
+    assert db.session.get(UnsentRecording, empty["id"])
+    monkeypatch.setattr(unsent, "now", lambda: began + datetime.timedelta(hours=25))
+    unsent.run()
+    assert db.session.get(UnsentRecording, empty["id"]) is None
+    assert sound(full["id"]).read_bytes() == b"sound"
 
 
 def test_an_unsent_recording_younger_than_30_days_is_kept(web, token, family):

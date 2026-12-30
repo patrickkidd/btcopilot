@@ -35,12 +35,14 @@ def recording_create():
 @bp.route("/recordings")
 def recording_list():
     """The user's own unsent recordings on the diagram, on every device of
-    theirs, expired ones included (R-1022)."""
+    theirs, expired ones included; a row with no sound is no recording
+    (R-1022)."""
     diagram = asked_diagram()
     rows = (
         UnsentRecording.query.filter_by(
             user_id=auth.current_user().id, diagram_id=diagram.id
         )
+        .filter(UnsentRecording.bytes > 0)
         .order_by(UnsentRecording.id)
         .all()
     )
