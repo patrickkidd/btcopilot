@@ -124,7 +124,7 @@ def test_a_piece_sent_twice_is_written_once_and_a_gap_is_refused(web, token, fam
 def test_stop_joins_the_pieces_into_one_file_a_decoder_reads_and_starts_one_transcript(
     web, token, family, service
 ):
-    # R-1055, R-1022
+    # R-1055, R-1061
     row = made(web, token)
     whole = tone()
     third = len(whole) // 3
@@ -154,7 +154,7 @@ def test_a_stopped_recording_takes_no_more_sound(web, token, family, service):
 def test_a_finished_transcript_is_stored_on_the_row_and_charged_once(
     web, token, family, service
 ):
-    # R-1022, R-1055
+    # R-1055, R-1061
     row = made(web, token)
     piece(web, token, row["id"], 1, b"sound")
     patched(web, token, row["id"], state="stopped")
@@ -171,7 +171,7 @@ def test_a_finished_transcript_is_stored_on_the_row_and_charged_once(
 def test_a_transcription_that_fails_at_assemblyai_is_observed_once(
     web, token, family, service
 ):
-    # R-1022
+    # R-1055
     row = made(web, token)
     piece(web, token, row["id"], 1, b"sound")
     patched(web, token, row["id"], state="stopped")
@@ -238,7 +238,7 @@ def test_removing_a_recording_deletes_its_sound_its_transcript_and_its_row(
 def test_the_send_deletes_the_sound_the_transcript_and_the_row(
     web, token, service, family, monkeypatch
 ):
-    # R-1058, R-1022, R-1016
+    # R-1058, R-1016
     coach(monkeypatch, Model(said("Thank you.")))
     row = db.session.get(UnsentRecording, kept_id(family))
     held = unsent.audio(row)
@@ -354,7 +354,7 @@ def test_another_user_cannot_see_or_write_a_recording(
 def test_a_user_who_may_only_read_the_diagram_makes_no_recording(
     web, token, test_user_2
 ):
-    # R-1022
+    # R-1056, R-1061
     shared = Diagram(user_id=test_user_2.id, name="Theirs")
     db.session.add(shared)
     db.session.commit()
