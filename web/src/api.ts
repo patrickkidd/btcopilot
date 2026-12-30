@@ -79,8 +79,16 @@ export function csrf(): string {
   return token ?? document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? "";
 }
 
-/** Keep the token an answer carries, for every write after it. */
-function keepToken(response: Response): void {
+/** How far the server's clock is ahead of the device's, by its last answer. */
+let ahead = 0;
+
+/** The time on the server's clock, which its rows are stamped by. */
+export const serverNow = () => Date.now() + ahead;
+
+/** Keep the token an answer carries, for every write after it, and the time. */
+function heed(response: Response): void {
+  const date = response.headers.get("Date");
+  if (date) ahead = Date.parse(date) - Date.now();
   const fresh = response.headers.get("X-CSRFToken");
   if (fresh) token = fresh;
 }
@@ -182,7 +190,7 @@ async function send<T>(
       body: body === undefined || body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body),
       signal: gate.signal,
     });
-    keepToken(response);
+    heed(response);
     if (!response.ok)
       throw new Failed(response.status, `${method} ${url}`, await response.text());
     // an empty answer left unread is logged by the browser as aborted

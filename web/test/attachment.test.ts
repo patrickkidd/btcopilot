@@ -1019,6 +1019,60 @@ describe("the recordings the box, the device and the server hold", () => {
     expect(page.box.has()).toBe(false);
   });
 
+  // R-1061
+  it("shows nothing of a recording another device is making, and offers it once no sound has come for two minutes", async () => {
+    const row = server.left(7, {}, 100_000);
+    const page = opened();
+    page.box.opened();
+    await settle();
+    expect(page.recorder.offer).not.toHaveBeenCalled();
+    row.updated_at = new Date(server.now() - 125_000).toISOString();
+    await page.box.look();
+    await settle();
+    expect(page.recorder.offer).toHaveBeenCalledOnce();
+    expect([page.box.clip.stage, server.transcripts, server.rows.size]).toEqual([Stage.Transcribing, 1, 1]);
+  });
+
+  // R-1061
+  it("takes the offer down when the device that made it goes on, and when another one kept it", async () => {
+    const row = server.left(7, { seconds: 65 }, 125_000);
+    const page = opened();
+    let answer: (made: null) => void = () => {};
+    page.recorder.offer.mockImplementation(() => new Promise((done) => (answer = done)));
+    page.recorder.withdraw.mockImplementation(() => answer(null));
+    page.box.opened();
+    await settle();
+    expect(page.recorder.offer.mock.calls[0][0].about.seconds).toBe(65);
+    row.updated_at = new Date(server.now()).toISOString();
+    await page.box.look();
+    await settle();
+    expect([page.recorder.withdraw.mock.calls.length, page.recorder.offer.mock.calls.length, page.box.has()]).toEqual([1, 1, false]);
+    row.updated_at = new Date(server.now() - 125_000).toISOString();
+    await page.box.look();
+    await settle();
+    expect(page.recorder.offer).toHaveBeenCalledTimes(2);
+    row.state = Transcribing;
+    await page.box.look();
+    await settle();
+    expect([page.box.clip.stage, server.transcripts]).toEqual([Stage.Transcribing, 0]);
+  });
+
+  // R-1055
+  it("loses nothing when the first device comes back with more sound than another one kept", async () => {
+    const first = opened();
+    await first.record();
+    server.rows.get(1)!.updated_at = new Date(server.now() - 125_000).toISOString();
+    shelf = new MemoryShelf();
+    const other = opened("ann", true, true);
+    other.box.opened();
+    await settle();
+    expect(server.transcripts).toBe(1);
+    first.box.making.add(new Blob([" more"]), 2, 0, "audio/mp4");
+    await settle();
+    await first.stop();
+    expect([...server.sound.values()]).toEqual(["made", "made more"]);
+  });
+
   // R-1022, R-1058
   it("sends its id once named, and comes back into the box when the message is refused", async () => {
     server.transcribed = true;

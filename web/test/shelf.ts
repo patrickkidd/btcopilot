@@ -103,11 +103,16 @@ export class MemoryServer {
       if (fault) return fault;
       const answer = await this.answer(request, new URLSearchParams(query), init.body as string | Blob);
       if (this.mute(request)) throw new TypeError("Load failed");
+      answer.headers.set("Date", this.at());
       return answer;
     } finally {
       this.busy -= 1;
     }
   };
+
+  /** Its clock, which runs ahead of the device's. */
+  now = () => Date.now() + 3_600_000;
+  private at = (ms = 0) => new Date(this.now() - ms).toISOString();
 
   private async answer(request: string, query: URLSearchParams, body: string | Blob): Promise<Response> {
     const [method, , , id, , n] = request.split(/[ /]/);
@@ -139,7 +144,7 @@ export class MemoryServer {
   }
 
   begin(diagram: number, file_name: string | null): UnsentRecording {
-    const at = "2026-12-30T02:50:00+00:00";
+    const at = this.at();
     const row: UnsentRecording = {
       id: ++this.made, diagram_id: diagram, state: RecordingState.Recording, file_name, pieces_held: 0, bytes: 0,
       bytes_left: 500_000_000, seconds: null, price: null, utterances: null, voices: null, title: null,
@@ -150,11 +155,11 @@ export class MemoryServer {
     return row;
   }
 
-  /** One another device of the person's left, with this much sound. */
-  left(diagram: number, more: Partial<UnsentRecording> = {}): UnsentRecording {
+  /** One another device of the person's left, `quiet` since its last sound. */
+  left(diagram: number, more: Partial<UnsentRecording> = {}, quiet = 0): UnsentRecording {
     const row = this.begin(diagram, null);
     this.sound.set(row.id, "made");
-    return Object.assign(row, { pieces_held: 1, bytes: 4, title: "28 Dec 1:19 PM", recorded_on: "2026-12-28", ...more });
+    return Object.assign(row, { pieces_held: 1, bytes: 4, title: "28 Dec 1:19 PM", recorded_on: "2026-12-28", updated_at: this.at(quiet), ...more });
   }
 
   private piece(row: UnsentRecording, n: number, sound: string): Response {

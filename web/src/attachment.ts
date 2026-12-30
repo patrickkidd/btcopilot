@@ -121,6 +121,8 @@ export interface Clip {
   stage: Stage;
   /** Recorded in the app, not picked: it has no name until it is sent. */
   made: boolean;
+  /** It came from the server's list: another device made it. */
+  elsewhere: boolean;
   /** Its last request had no answer, or the server's error: it waits to ask
    * again, and carries on by itself. */
   held: boolean;
@@ -143,6 +145,7 @@ export const clipOf = (unsent: Unsent): Clip => ({
   unsent,
   stage: Stage.Uploading,
   made: unsent.about.title === undefined,
+  elsewhere: false,
   held: false,
   turn: 0,
   seconds: null,
@@ -153,6 +156,10 @@ export const clipOf = (unsent: Unsent): Clip => ({
   draft: unsent.about.draft ?? null,
   saved: unsent.about.saved ?? null,
 });
+
+/** Made on another device and never stopped: only the person's answer here,
+ * or that device, takes it further. */
+const waits = ({ elsewhere, unsent }: Clip) => elsewhere && !unsent.about.stopped;
 
 /** The next transcript may tell the speakers apart otherwise, so who they are
  * goes with the one that failed. */
@@ -404,8 +411,14 @@ export async function heard(
 
 const shown = () => document.visibilityState === "visible" && navigator.onLine;
 
-/** Whether a recording in the server's list has a place in the box. */
-const shows = ({ state }: api.UnsentRecording) => state !== api.RecordingState.Recording;
+/** How long no sound reaches the server before a recording never stopped is
+ * offered on the person's other devices. */
+const QUIET_MS = 120_000;
+
+/** Another device is still making it, or still sending the file picked there:
+ * nothing of it shows here. */
+const underWay = ({ state, updated_at }: api.UnsentRecording) =>
+  state === api.RecordingState.Recording && api.serverNow() - Date.parse(updated_at) < QUIET_MS;
 
 /** Calls `act` each time the page is shown again or the connection returns,
  * until `over`. */
@@ -829,10 +842,14 @@ export class Attachment {
         unsent.stop();
         this.recorder.withdraw(unsent);
         void this.transcribe(clip);
+      } else if (waits(clip) && underWay(row)) {
+        // the device that made it is back, and goes on
+        this.aside = this.aside.filter((one) => one !== clip);
+        this.recorder.withdraw(unsent);
       }
     }
     const here = new Set(this.hand().map((one) => one.about.row));
-    for (const row of rows) if (!here.has(row.id) && !this.past.has(row.id) && shows(row)) this.aside.push(this.adopted(row));
+    for (const row of rows) if (!here.has(row.id) && !this.past.has(row.id) && !underWay(row)) this.aside.push(this.adopted(row));
   }
 
   private adopted(row: api.UnsentRecording): Clip {
@@ -849,7 +866,7 @@ export class Attachment {
       }),
     );
     unsent.row = row;
-    return clipOf(unsent);
+    return { ...clipOf(unsent), elsewhere: true };
   }
 
   private made(unsent: Unsent, keep: boolean): void {
@@ -957,6 +974,8 @@ export class Attachment {
     if (clip && removed) this.discard(clip.unsent);
     else if (clip) this.aside.unshift(clip);
     if (!removed) {
+      // what another device may go on with is asked for anew
+      this.aside = this.aside.filter((one) => !waits(one));
       this.open = false;
       this.looks += 1;
     }
