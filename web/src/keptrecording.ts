@@ -29,6 +29,8 @@ export interface About {
   parts?: (number | null)[];
   /** Stopped, kept from its offer, or picked: it belongs in the message box. */
   stopped?: boolean;
+  /** Stop is asked for, and the page has not seen it through or given it up. */
+  sending?: boolean;
   /** Discarded or removed by the person, and not yet deleted on the server. */
   removed?: boolean;
   /** Its message was sent, and no answer to it has come yet. */

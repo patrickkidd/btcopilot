@@ -71,6 +71,7 @@ it("shows the running time, the time missed while hidden, and why a recording st
 // R-1061
 it("gives no reason on a device that did not make the recording, and leaves the rest of the drawer as it is", () => {
   const show = vi.fn();
+  vi.stubGlobal("window", { setInterval: () => 1, clearInterval: () => {} });
   const recorder: Recorder = Object.assign(Object.create(Recorder.prototype), { sheet: { show } });
   const unsent = { about: { seconds: 65, missed: 0 } } as Unsent;
   void recorder.offer(unsent, false, () => {});
@@ -79,6 +80,7 @@ it("gives no reason on a device that did not make the recording, and leaves the 
   expect(here).toContain("Stopped when the page reloaded");
   expect(elsewhere).toBe(here.replace('<span class="rc-v">Stopped when the page reloaded</span>', ""));
   expect(elsewhere).toContain("Recorded 1:05");
+  vi.unstubAllGlobals();
 });
 
 // R-1055, R-1057, R-1068
@@ -140,6 +142,8 @@ class Media extends EventTarget {
 describe("a recorder at work", () => {
   let shown: string[];
   let tracks: EventTarget[];
+  let ticks: Map<number, () => void>;
+  let page: { visibilityState: string };
   let goesOn: () => void;
   let recorder: Pick<Recorder, "record" | "stop" | "finish" | "offer" | "withdraw"> & { goOn(): Promise<void>; pause(): void; resume(): void; media: Media };
   let unsent: Unsent;
@@ -147,7 +151,14 @@ describe("a recorder at work", () => {
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.stubGlobal("window", { setInterval: () => 1, clearInterval: () => {} });
+    ticks = new Map();
+    let timers = 0;
+    vi.stubGlobal("window", {
+      setInterval: (tick: () => void) => (ticks.set(++timers, tick), timers),
+      clearInterval: (id: number) => ticks.delete(id),
+    });
+    page = { visibilityState: "visible" };
+    vi.stubGlobal("document", page);
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => {
       const track = Object.assign(new EventTarget(), { stop: () => {} });
       tracks.push(track);
@@ -267,6 +278,32 @@ describe("a recorder at work", () => {
     expect(unsent.about).toMatchObject({ seconds: 14, missed: 0 });
     recorder.stop();
     expect(await made).toEqual({ unsent, keep: true });
+  });
+
+  // R-1055, R-1057
+  it("goes on telling the server while its drawer waits for an answer, only while the page is shown, and no longer once answered", async () => {
+    const beat = vi.spyOn(unsent, "beat");
+    const beats = () => {
+      beat.mockClear();
+      for (const tick of [...ticks.values()]) tick();
+      return beat.mock.calls.length;
+    };
+    page.visibilityState = "hidden";
+    expect(beats()).toBe(1);
+    tracks[0].dispatchEvent(new Event("ended"));
+    expect(beats()).toBe(0);
+    page.visibilityState = "visible";
+    expect(beats()).toBe(1);
+    await recorder.goOn();
+    expect(beats()).toBe(1);
+    recorder.stop();
+    await made;
+    expect(beats()).toBe(0);
+    void recorder.offer(unsent, true, () => {});
+    expect(beats()).toBe(1);
+    recorder.media = null!;
+    recorder.withdraw(unsent);
+    expect(beats()).toBe(0);
   });
 
   // R-1055, R-1061

@@ -186,6 +186,7 @@ export class MemoryServer {
       if (later) Object.assign(later, { pieces_held: n, bytes: later.bytes + sound.length });
       this.sound.set(row.id, this.sound.get(row.id)! + sound);
       row.pieces_held += 1;
+      row.updated_at = this.at();
       row.bytes += sound.length;
     }
     return Response.json(row);
@@ -193,6 +194,7 @@ export class MemoryServer {
 
   private change(row: UnsentRecording, { state, ...more }: Partial<UnsentRecording>): void {
     Object.assign(row, more);
+    if (row.state !== RecordingState.Stopped) row.updated_at = this.at();
     if (state === undefined || ![RecordingState.Recording, RecordingState.Failed].includes(row.state)) return;
     if (row.state === RecordingState.Failed) Object.assign(row, { voices: null, utterances: null });
     row.state = RecordingState.Transcribing;

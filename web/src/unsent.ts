@@ -68,18 +68,24 @@ export class Unsent {
   private full = false;
   /** The running time at which it will be full. */
   private ends = Infinity;
-  /** When the server last answered, and whether it is to be told again that
-   * the recording goes on. */
-  private told = Date.now();
+  /** When the server last took something from here, and whether it is to be
+   * told again that the recording goes on. */
+  private told = 0;
   private due = false;
-  /** Stop got no answer: how the sending went is known only from the row. */
-  private unanswered = false;
+  /** The row's time of the last write from here, on the server's clock. */
+  private wrote: number | null = null;
+  /** No other device goes on with it: until the server's list has shown that,
+   * the server is not told that it goes on here. */
+  alone: boolean;
+  /** The bytes the server held when this device found it in the list. */
+  found = Infinity;
 
   /** `sound` is what this page holds of each part recorded on this device. */
   constructor(
     readonly kept: KeptRecording,
     sound: Blob[][] = [],
   ) {
+    this.alone = kept.about.row === undefined;
     this.runs = kept.parts.map((part, i) => ({ part, sound: sound[i] ?? [], size: sizeOf(sound[i] ?? []) }));
   }
 
@@ -93,6 +99,7 @@ export class Unsent {
     this.kept.goOn();
     this.runs.push({ part: null, sound: [], size: 0 });
     this.ends = Infinity;
+    this.alone = true;
     this.wake();
   }
 
@@ -148,12 +155,24 @@ export class Unsent {
     return Math.max(0, this.ends - seconds);
   }
 
-  /** Called each second while recording or paused: with no sound to send, the
-   * server still hears of it, so no other device takes it for cut off. */
+  /** Called each second while it is recorded, paused or offered here: with no
+   * sound to send, the server still hears of it, so no other device takes it
+   * for cut off. */
   beat(): void {
+    if (!this.alone || (!this.size && this.about.row === undefined)) return;
     if (Date.now() - this.told < TELL_S * 1000) return;
     this.due = true;
     this.wake();
+  }
+
+  /** Whether another device wrote to this row since this one did. */
+  others(row: api.UnsentRecording): boolean {
+    return this.wrote === null || row.bytes > this.found || Date.parse(row.updated_at) > this.wrote;
+  }
+
+  /** The request under way, if any, is over. */
+  async still(): Promise<void> {
+    await Promise.allSettled([this.going]);
   }
 
   /** No more sound comes: it belongs in the message box. */
@@ -198,7 +217,7 @@ export class Unsent {
   /** Nothing to tell the server until more sound comes. */
   idle(): boolean {
     // before its first sound the server need not hear of it
-    if (!this.size && this.runs.every((run) => run.part !== null)) return true;
+    if (!this.size && !this.due && this.runs.every((run) => run.part !== null)) return true;
     return !!this.row && this.up() && !this.untold(this.row);
   }
 
@@ -219,9 +238,11 @@ export class Unsent {
     try {
       if (!row) await this.read(about.row);
       else if (this.untold(row))
-        this.held(await api.changeRecording(row.id, { ...(row.title === null ? this.label() : {}), ...this.length() }));
+        this.written(await api.changeRecording(row.id, { ...(row.title === null ? this.label() : {}), ...this.length(row) }));
       else await this.onward(row, this.owed());
     } catch (error) {
+      // it may have been written all the same
+      if (row && error instanceof api.Failed && error.silent) this.wrote = Infinity;
       // gone from the server while its sound is still here: it goes up as a new one
       if (error instanceof api.Failed && (error.status === 404 || error.status === 410) && (this.whole() || !this.up())) this.anew();
       throw error;
@@ -240,7 +261,7 @@ export class Unsent {
       const now = await api.startPart(row.id);
       run.part = now.parts.at(-1)!.part;
       this.kept.mark({ parts: this.runs.map((one) => one.part) });
-      this.held(now);
+      this.written(now);
     } catch (error) {
       // stopped from another device: what is recorded here is a recording of its own
       if (!(error instanceof api.Failed) || error.status !== 409) throw error;
@@ -251,10 +272,8 @@ export class Unsent {
   private async read(id: number | undefined): Promise<void> {
     const row = await (id === undefined ? this.begun() : api.unsentRecording(id));
     this.held(row);
-    if (!this.unanswered) return;
-    this.unanswered = false;
-    if (row.state !== api.RecordingState.Failed) return;
-    // what Stop would have answered, so it is asked again as after that answer
+    if (!this.about.sending || row.state !== api.RecordingState.Failed) return;
+    // what Stop would have answered, had the page not lost its answer or closed, so it is asked again as after that answer
     this.row = { ...row, state: api.RecordingState.Stopped };
     throw new api.Failed(503, `PATCH /recordings/${row.id}`, "The sending to AssemblyAI failed");
   }
@@ -270,15 +289,16 @@ export class Unsent {
     return { title: bare(this.name), recorded_on: dayOf({ lastModified: this.about.started }) };
   }
 
-  /** The running time, which a picked file does not have. */
-  private length(): { seconds?: number } {
-    return this.about.title === undefined ? { seconds: this.about.seconds } : {};
+  /** The running time, when the server has less of it; a picked file has none. */
+  private length(row: api.UnsentRecording): { seconds?: number } {
+    const { title, seconds } = this.about;
+    return title === undefined && seconds > (row.seconds ?? 0) ? { seconds } : {};
   }
 
   private async piece(row: api.UnsentRecording, run: Run, part: number): Promise<void> {
     const { pieces_held: pieces, bytes } = row.parts.find((one) => one.part === part)!;
     try {
-      this.held(await api.sendPiece(row.id, part, pieces + 1, cut(run.sound, bytes, this.most)));
+      this.written(await api.sendPiece(row.id, part, pieces + 1, cut(run.sound, bytes, this.most)));
       this.most = Math.min(this.most * 2, PIECE_BYTES);
     } catch (error) {
       // it takes no more than its row says, which is read again
@@ -296,12 +316,12 @@ export class Unsent {
   }
 
   private async end(row: api.UnsentRecording): Promise<void> {
+    if (!this.about.sending) this.kept.mark({ sending: true });
     try {
-      this.held(await api.changeRecording(row.id, this.ending(row)));
+      this.written(await api.changeRecording(row.id, this.ending(row)));
     } catch (error) {
       if (!(error instanceof api.Failed)) throw error;
       // unanswered, it may still be on its way to AssemblyAI: the row says so
-      this.unanswered = error.silent;
       this.row = error.silent ? null : { ...row, state: api.RecordingState.Stopped };
       throw error;
     }
@@ -309,15 +329,28 @@ export class Unsent {
 
   private ending(row: api.UnsentRecording): api.RecordingChange {
     const first = row.state === api.RecordingState.Recording;
-    return { state: api.RecordingState.Stopped, ...(first ? this.length() : {}) };
+    return { state: api.RecordingState.Stopped, ...(first ? this.length(row) : {}) };
+  }
+
+  /** The row as a write from here left it. */
+  private written(row: api.UnsentRecording): void {
+    this.told = Date.now();
+    this.due = false;
+    this.wrote = Date.parse(row.updated_at);
+    this.held(row);
+  }
+
+  /** Stop was asked for again until the rules gave up: only the person asks for
+   * it from now on. */
+  giveUp(): void {
+    if (this.about.sending) this.kept.mark({ sending: undefined });
   }
 
   /** The server's answer. Once it holds all of a stopped recording, the sound
    * here goes; what is known about it stays. */
   held(row: api.UnsentRecording): void {
     this.row = row;
-    this.told = Date.now();
-    this.due = false;
+    if (this.settled() && row.state !== api.RecordingState.Failed) this.giveUp();
     if (this.about.title === undefined) this.fit();
     if (this.about.row !== row.id) this.kept.mark({ row: row.id, diagram: row.diagram_id });
     if (!this.about.stopped || !this.size || !this.up()) return;

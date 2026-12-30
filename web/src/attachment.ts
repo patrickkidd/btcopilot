@@ -295,6 +295,7 @@ export async function transcript(clip: Clip, means: Means): Promise<api.UnsentRe
     means.draw();
   };
   const failed = () => {
+    unsent.giveUp();
     show(Stage.Failed);
     return null;
   };
@@ -787,6 +788,7 @@ export class Attachment {
       const clip = this.aside.find((one) => this.here(one));
       if (!clip) return false;
       if (!clip.unsent.about.stopped) {
+        this.follow(clip.unsent);
         const made = await this.recorder.offer(clip.unsent, clip.elsewhere, () => this.goOn(clip.unsent));
         this.making = null;
         if (!made) continue;
@@ -898,6 +900,8 @@ export class Attachment {
       const known = new Set(this.hand().map((one) => one.about.row));
       try {
         const rows = await api.unsentRecordings(at);
+        // a word sent meanwhile may be what the list shows, so its answer comes first
+        await Promise.all(this.hand().filter((one) => !one.about.stopped).map((one) => one.still()));
         if (turn !== this.looks) return;
         this.match(rows, known);
         return void this.offer();
@@ -925,13 +929,13 @@ export class Attachment {
         unsent.held(row);
         if (this.asking === clip) this.unasked();
         void this.transcribe(clip);
-      } else if ((waits(clip) || goneOn(clip, row)) && underWay(row)) {
+      } else if ((waits(clip) || goneOn(clip, row)) && underWay(row) && unsent.others(row)) {
         // the device that made it is back and goes on, or another one does
         this.aside = this.aside.filter((one) => one !== clip);
         this.recorder.withdraw(unsent);
         unsent.leave();
         if (this.clip === clip) this.empty();
-      }
+      } else unsent.alone = true;
     }
     const here = new Set(this.hand().map((one) => one.about.row));
     for (const row of rows) if (!here.has(row.id) && !this.past.has(row.id) && !underWay(row)) this.aside.push(this.adopted(row));
@@ -952,7 +956,7 @@ export class Attachment {
         ...(row.file_name === null ? {} : { title: row.file_name }),
       }),
     );
-    unsent.row = row;
+    Object.assign(unsent, { row, alone: true, found: row.bytes });
     return { ...clipOf(unsent), elsewhere: true };
   }
 

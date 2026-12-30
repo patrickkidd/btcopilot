@@ -414,6 +414,35 @@ describe("a stopped recording on its way to its transcript", () => {
     expect([server.transcripts, means.waits.length]).toEqual([2, 2]);
   });
 
+  // R-1022, R-1057
+  it("tries again by itself after the page closed before Stop was answered and the sending failed, until the rules give up", async () => {
+    const clip = clipFor(null);
+    let stops = 0;
+    server.mute = (request) => {
+      if (!request.startsWith("PATCH") || ++stops !== 2) return false;
+      server.rows.get(1)!.state = api.RecordingState.Failed;
+      return true;
+    };
+    const closing = new Stand(clip, () => (closing.open = false));
+    expect(await transcript(clip, closing)).toBeNull();
+    const reopened = () => clipFor(null, clip.unsent.about, []);
+    server.fault = (request) => (request.startsWith("PATCH") ? broke() : null);
+    const gave = reopened();
+    const giving = new Stand(gave);
+    expect(await transcript(gave, giving)).toBeNull();
+    expect([giving.waits.length > 5, gave.stage]).toEqual([true, Stage.Failed]);
+    server.fault = () => null;
+    const done = clipFor(null, gave.unsent.about, []);
+    const said = new Stand(done);
+    expect(await transcript(done, said)).toBeNull();
+    expect([said.waits, done.stage, server.transcripts]).toEqual([[], Stage.Failed, 1]);
+    const back = reopened();
+    const means = new Stand(back);
+    expect(await transcript(back, means)).not.toBeNull();
+    expect(means.said).not.toContain("Could not be transcribed");
+    expect(server.transcripts).toBe(2);
+  });
+
   // R-1022
   it("waits while the server is still sending it on, begun by a Stop that got no answer", async () => {
     const clip = clipFor(null, { row: 1 }, []);
@@ -1273,6 +1302,62 @@ describe("the recordings the box, the device and the server hold", () => {
     expect(server.rows.get(1)!.parts.map((one) => one.bytes)).toEqual([9, 5]);
     await page.stop();
     expect([server.sound.get(1), server.transcripts, server.rows.size]).toEqual(["made more then", 1, 1]);
+  });
+
+  /** The offer stays up, unanswered, until it is withdrawn. */
+  const waiting = (page: ReturnType<typeof opened>) => {
+    let answer: (made: null) => void = () => {};
+    page.recorder.offer.mockImplementation(() => new Promise((done) => (answer = done)));
+    page.recorder.withdraw.mockImplementation(() => answer(null));
+    return () => page.recorder.offer.mock.calls.at(-1)![0];
+  };
+
+  // R-1055, R-1057
+  it("keeps an offer waiting here from the person's other devices, and its own word to the server does not take it down", async () => {
+    const row = server.left(7, { seconds: 65 }, 125_000);
+    const page = opened();
+    const offered = waiting(page);
+    page.box.opened();
+    await settle();
+    offered().beat();
+    await settle();
+    await page.box.look();
+    expect(page.recorder.withdraw).not.toHaveBeenCalled();
+    shelf = new MemoryShelf();
+    const third = opened("ann", true, true);
+    third.box.opened();
+    await settle();
+    expect([third.recorder.offer.mock.calls.length, third.box.has()]).toEqual([0, false]);
+    Object.assign(row, { bytes: 9, updated_at: new Date(server.now()).toISOString() });
+    await page.box.look();
+    expect(page.recorder.withdraw).toHaveBeenCalledOnce();
+  });
+
+  // R-1055, R-1057
+  it("says nothing of one left here before the list has shown that no other device goes on with it", async () => {
+    await opened().record();
+    await server.fetch("/app/recordings/1/parts", { method: "POST" });
+    server.rows.get(1)!.updated_at = new Date(server.now()).toISOString();
+    const page = opened();
+    const offered = waiting(page);
+    void page.box.offer();
+    await settle();
+    const before = server.asked.length;
+    offered().beat();
+    await settle();
+    expect(server.asked.length).toBe(before);
+    await page.box.look();
+    expect(page.recorder.withdraw).toHaveBeenCalledOnce();
+    // the device that went on with it died too: this one's word to the server is its own
+    server.rows.get(1)!.updated_at = new Date(server.now() - 125_000).toISOString();
+    const later = opened();
+    waiting(later);
+    later.box.opened();
+    await settle();
+    later.recorder.offer.mock.calls[0][0].beat();
+    await settle();
+    await later.box.look();
+    expect(later.recorder.withdraw).not.toHaveBeenCalled();
   });
 
   // R-1055, R-1061, R-1068

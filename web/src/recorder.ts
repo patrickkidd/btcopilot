@@ -207,6 +207,7 @@ export class Recorder {
   private async listen(stream: MediaStream, media: MediaRecorder, kind: string): Promise<void> {
     const { unsent } = this;
     const { seconds, missed } = unsent.about;
+    this.watch();
     this.media = media;
     this.before = { seconds, missed };
     this.ended = null;
@@ -229,7 +230,6 @@ export class Recorder {
       for (const track of stream.getTracks()) track.stop();
       void this.lock?.release();
       this.lock = null;
-      window.clearInterval(this.ticking);
       if (this.ended) this.sheet.show(endedFor(this.seconds(), this.missed(), this.ended, this.ended === Ended.Lost));
       else this.done(true);
     });
@@ -239,6 +239,11 @@ export class Recorder {
     // the microphone may have been lost meanwhile
     if (!this.running()) return;
     this.draw();
+  }
+
+  /** Ticks each second until the drawer goes down. */
+  private watch(): void {
+    window.clearInterval(this.ticking);
     this.ticking = window.setInterval(() => this.tick(), 1000);
   }
 
@@ -260,12 +265,14 @@ export class Recorder {
     this.unsent = unsent;
     this.goesOn = goesOn;
     this.sheet.show(endedFor(unsent.about.seconds, unsent.about.missed, elsewhere ? null : Ended.Reloaded, true));
+    this.watch();
     return new Promise((answer) => (this.answer = answer));
   }
 
   /** The offer of this one goes down unanswered. */
   withdraw(unsent: Unsent): void {
     if (this.media || !this.sheet.up || this.unsent !== unsent) return;
+    window.clearInterval(this.ticking);
     this.sheet.lower();
     this.answer?.(null);
     this.answer = null;
@@ -325,7 +332,8 @@ export class Recorder {
   }
 
   private tick(): void {
-    this.unsent.beat();
+    // a drawer waiting on a page nobody looks at leaves the recording to the person's other devices
+    if (this.running() || document.visibilityState === "visible") this.unsent.beat();
     const time = this.sheet.panel.querySelector(".rc-time");
     if (!time) return;
     const seconds = this.seconds();
@@ -350,6 +358,7 @@ export class Recorder {
   }
 
   private done(keep: boolean): void {
+    window.clearInterval(this.ticking);
     this.sheet.lower();
     this.media = null;
     this.answer?.({ unsent: this.unsent, keep });

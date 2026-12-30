@@ -349,3 +349,22 @@ it("goes on telling the server of a paused recording whose newest part is up", a
   expect(server.asked.slice(before)).toEqual(["PATCH /recordings/1"]);
   vi.useRealTimers();
 });
+
+// R-1055, R-1057
+it("tells the server of one offered here that another device made, without touching its length", async () => {
+  const row = server.left(7, { seconds: 65 }, 125_000);
+  const unsent = unsentOf({ row: 1, seconds: 60, parts: [] }, []);
+  unsent.row = { ...row };
+  unsent.alone = true;
+  void sendOn(unsent, wait);
+  await settle();
+  expect(server.asked).toEqual([]);
+  unsent.beat();
+  await settle();
+  expect(server.asked).toEqual(["PATCH /recordings/1"]);
+  expect(server.now() - Date.parse(row.updated_at)).toBeLessThan(5000);
+  expect(row).toMatchObject({ seconds: 65, title: "28 Dec 1:19 PM" });
+  unsent.beat();
+  await settle();
+  expect(server.asked).toHaveLength(1);
+});
