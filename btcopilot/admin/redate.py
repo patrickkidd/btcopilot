@@ -152,7 +152,11 @@ def origin(diagram: Diagram, change: Change) -> tuple[Statement, Cut | None, Cod
     if last.discussion.diagram_id == diagram.id:
         return last, None, None
     cut = cut_of(last)
-    return last, cut, Coding.query.filter_by(diagram_id=diagram.id, cut_id=cut.id).first()
+    return (
+        last,
+        cut,
+        Coding.query.filter_by(diagram_id=diagram.id, cut_id=cut.id).first(),
+    )
 
 
 def born(copy: Diagram, cut: Cut, event: dict) -> str | None:
@@ -460,7 +464,9 @@ def unapplied(folder: pathlib.Path) -> pathlib.Path | None:
     return plans[-1] if plans and not done_at(plans[-1]).exists() else None
 
 
-def attempted(diagram: Diagram, event: dict, made: str, writes: tuple | None) -> dict | None:
+def attempted(
+    diagram: Diagram, event: dict, made: str, writes: tuple | None
+) -> dict | None:
     """The planned call, or the event with the error that choosing it or its
     call failed on, or None for an event not reread: one event's failure never
     loses the rest of the plan."""
@@ -471,7 +477,11 @@ def attempted(diagram: Diagram, event: dict, made: str, writes: tuple | None) ->
     except Exception as e:  # the plan's error boundary: kept per event, never retried
         db.session.rollback()
         traceback.print_exc()
-        return dict(blank(diagram, event), why=why and why.value, left=f"{FAILED}{type(e).__name__}: {e}")
+        return dict(
+            blank(diagram, event),
+            why=why and why.value,
+            left=f"{FAILED}{type(e).__name__}: {e}",
+        )
 
 
 plan = writes(plan)

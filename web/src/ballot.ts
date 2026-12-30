@@ -1901,10 +1901,20 @@ export class Ballot {
     const item = this.pairing()?.item;
     const vote = item ? this.mine.get(item.id) : null;
     if (!item || !vote) return;
-    try {
+    await this.accepted(async () => {
       this.mine.set(item.id, await api.castVote(item.id, vote.choice, vote.value, reason || null));
+    }, "Your reason was not saved.");
+  }
+
+  /** Whether the server took what was asked of it; when it refused, the list
+   * opens with why at its top. */
+  private async accepted(ask: () => Promise<unknown>, words: string): Promise<boolean> {
+    try {
+      await ask();
+      return true;
     } catch (error) {
-      this.showList("all", api.refusedWith(error, "Your reason was not saved."));
+      this.showList("all", api.refusedWith(error, words));
+      return false;
     }
   }
 
@@ -2032,13 +2042,8 @@ export class Ballot {
     this.sheet.close();
     const picked = entries(pairing).filter((one) => keys.includes(entryKey(one)));
     tap(Feature.PairingSplitPick);
-    try {
-      await api.split(this.cutId, picked);
-    } catch (error) {
-      this.showList("all", api.refusedWith(error, "The split did not go through."));
-      return;
-    }
-    await this.reread(pairing.item.id);
+    if (await this.accepted(() => api.split(this.cutId, picked), "The split did not go through."))
+      await this.reread(pairing.item.id);
   }
 
   private async join(otherId: number, from: Section): Promise<void> {
@@ -2046,13 +2051,9 @@ export class Ballot {
     const other = this.all().find((one) => one.item.id === otherId)!;
     tap(from === Section.Near ? Feature.PairingJoinNear : Feature.PairingJoinAll);
     this.sheet.close();
-    try {
-      await api.join(pairing.item.id, [...entries(pairing), ...entries(other)]);
-    } catch (error) {
-      this.showList("all", api.refusedWith(error, "The join did not go through."));
-      return;
-    }
-    await this.reread(pairing.item.id);
+    const both = [...entries(pairing), ...entries(other)];
+    if (await this.accepted(() => api.join(pairing.item.id, both), "The join did not go through."))
+      await this.reread(pairing.item.id);
   }
 
   /** After a join or a split the server has set each changed pairing agreed

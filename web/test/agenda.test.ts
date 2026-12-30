@@ -137,7 +137,7 @@ const reads = (cut: Partial<Cut>) => {
 };
 
 // R-0994, R-0992
-it("shows the server's sentence over the button when it refuses to open the vote or build the ballot, until the next try", async () => {
+it("shows the server's sentence over the button when it refuses to open the vote or build the ballot, until the next try or that cut's ballot moves on", async () => {
   const said = "The vote did not open: the pairings no longer hold every version.";
   const built = reads({ id: 2, owner: "Dana", ballot: BallotState.Built, vote_open_failed: true });
   vi.mocked(api.openVote).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/2", said));
@@ -152,6 +152,27 @@ it("shows the server's sentence over the button when it refuses to open the vote
   vi.mocked(api.buildPairings).mockRejectedValueOnce(new api.Failed(409, "POST /items", votes));
   await empty.agenda.build();
   expect(empty.body.innerHTML).toContain(`<div class="plnote">${votes}</div><button class="nudge tb-build"`);
+
+  const why = "the pairings are not built yet";
+  const refuse = () => vi.mocked(api.openVote).mockRejectedValueOnce(new api.Failed(400, "PATCH /cuts/2", why));
+  for (const ballot of [BallotState.Opening, BallotState.Open]) {
+    const { body, agenda } = reads({ id: 2, owner: "Dana", ballot: BallotState.Built });
+    refuse();
+    await agenda.openVote();
+    expect(body.innerHTML).toContain(why);
+    vi.mocked(api.onAgenda).mockResolvedValue([{ id: 2, owner: "Dana", ballot } as Cut]);
+    await agenda.load(agenda.refused);
+    expect(body.innerHTML).not.toContain(why);
+  }
+  const two = (first: BallotState) =>
+    [{ id: 1, owner: "Lee", ballot: first }, { id: 2, owner: "Dana", ballot: BallotState.Built }] as Cut[];
+  const { body, agenda } = reads({});
+  agenda.cuts = two(BallotState.Built);
+  vi.mocked(api.onAgenda).mockResolvedValue(two(BallotState.Opening));
+  vi.mocked(api.openVote).mockResolvedValueOnce({} as Cut);
+  refuse();
+  await agenda.openVote();
+  expect(body.innerHTML).toContain(why);
   vi.unstubAllGlobals();
 });
 
