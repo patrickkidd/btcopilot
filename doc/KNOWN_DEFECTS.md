@@ -104,6 +104,24 @@ What is left after FD-395; where a commit fixed part of a row, the row names it.
 | — | While the server cannot be reached, the page logs an uncaught error each time it sends its usage counts: "no answer: POST /app/product-events". The counts of that moment are lost. | track.ts to handle a failed send |
 | — | At sign-out the page sends its last usage counts after the session has ended. The server refuses them with 400, a CSRF mismatch, and the page logs an uncaught error. It happens to a person who never recorded, too. | the last counts to go before the sign-out |
 
+## Found 2026-12-31 by a full local run of the browser specs (already on master, not caused by FD-395)
+
+40 failing runs in ten groups, and one script. One row, marked so, could not be traced to master or to FD-395. A failing run is one test in one Playwright project.
+
+| Ruling | What is wrong today | What it needs |
+|---|---|---|
+| — | settings.spec.ts:94 expects the settings hint's wording from before FD-377. 3 failing runs: phone, webkit-phone, desktop. | the spec to follow the page's wording |
+| R-0933 | addresses.spec.ts:137 waits for network idle, which the diagram's stream has made impossible since FD-377. 2 failing runs: phone, desktop. | another thing to wait for |
+| R-0898 | When the coach's edits land within three frames of each other, the line can show before its event is in the list and on the timeline (lockstepmany.spec.ts:154). Not seen with a real coach turn. 2 failing runs: phone, desktop. | a decision whether the page or the spec is right, then the fix |
+| — | These specs cannot pass in the webkit-phone project and are not skipped there, because WebKit's phone emulation, or the project's own settings, lack what they use: fold.spec.ts:49, :96, :110, :155, :169, :178; picture.spec.ts:140, :175; play.spec.ts:878; scroll.spec.ts:55; vote.spec.ts:267; addresses.spec.ts:137; settings.spec.ts:62, :75. 14 failing runs: webkit-phone. Not run on master; the cause is in the specs and the settings, which are unchanged. | a skip in webkit-phone, or another way to do the step |
+| — | Four webkit-phone tests assume a window size that project does not have: gestures.spec.ts:17, select.spec.ts:30, taps.spec.ts:71 (two tests). 4 failing runs: webkit-phone. | the window size set in the project or the specs |
+| — | gate.ts counts WebKit's resize notice as a page error; the app ignores it on purpose (sittings.spec.ts:50, :116). 2 failing runs: webkit-phone. | the gate to ignore that notice too |
+| — | Two specs measure before the opening motion ends: chat.spec.ts:395 and sandboxonboarding.spec.ts:74. 4 failing runs: webkit-phone for the first; sandbox-phone, sandbox-webkit, sandbox-desktop for the second. | a wait for the motion to end |
+| — | sandboxonboarding.spec.ts:108 expects a reload of the coding screen to open the chat; a reload stays on the coding screen on purpose. 3 failing runs: sandbox-phone, sandbox-webkit, sandbox-desktop. | the spec to go to the chat itself |
+| — | settings.spec.ts:905 fails when the Coding Guide's frame is read before it has an address. 3 failing runs: phone, webkit-phone, desktop. The spec was not run on master. | a wait for the address |
+| — | Not known whether master has these: three tests failed only in the full run, and each passed once when run alone. sittings.spec.ts:116 in phone (the words moved 8.75 px); chat.spec.ts:252 in webkit-phone (a bubble jumped 45 px); opening.spec.ts:128 in webkit-phone (the account view's Diagrams row did not come in 30 seconds). FD-395 changes chat.ts and main.ts. If the first two happen on a phone, a person sees the thread jump. 3 failing runs. | each repeated about 20 times on master and on the branch |
+| R-0681 | The seed script btcopilot/tests/frontend/seedturns.py stops with an error and prints no sign-in link, because its noted events have no title, and one names no person. | a title on both events and a person on the second |
+
 ## Found 2026-12-29 by the review of pull request 168
 
 | Ruling | What is wrong today | What it needs |
