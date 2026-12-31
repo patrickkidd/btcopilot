@@ -212,7 +212,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin diagrams redate plan`
 
-One model call per event at a stand-in date, on every record but the scratch copies, coders' copies included; saves what each call would write, with the kind of date it judged, and writes nothing to any record. The plan is saved after every event. An event whose call fails, or whose write the event tool refuses, is kept in the plan as failed with its error and is never applied. A rerun continues the newest plan not yet applied and calls the model again only for its failed events and the events it does not hold; an event planned without a failure is never called again.
+One model call per event at a stand-in date, on every record but the scratch copies and the deleted, coders' copies included; saves what each call would write, with the kind of date it judged, and writes nothing to any record. The plan is saved after every event. An event whose call fails, or whose write the event tool refuses, is kept in the plan as failed with its error and is never applied. A rerun continues the newest plan not yet applied and calls the model again only for its failed events and the events it does not hold; an event planned without a failure is never called again.
 
 Changes something: needs `--yes`.
 
@@ -318,7 +318,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin fd381-catchup plan`
 
-Decide, for every record but the scratch copies, whether the catch-up regroups it (its grouping cache key differs from the stored one) and whether it marks its case report out of date (a card on it was last written before the deploy), with the grouping's cost estimated from the last grouping call in the model-calls ledger. Makes no model call and changes no record; saves the plan that `apply` and `undo` take, and prints one row per record.
+Decide, for every record but the scratch copies and the deleted, whether the catch-up regroups it (its grouping cache key differs from the stored one) and whether it marks its case report out of date (a card on it was last written before the deploy), with the grouping's cost estimated from the last grouping call in the model-calls ledger. Makes no model call and changes no record; saves the plan that `apply` and `undo` take, and prints one row per record.
 
 Changes something: needs `--yes`.
 
