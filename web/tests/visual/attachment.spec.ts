@@ -53,9 +53,11 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
 
   // picked, then taken out again with its cross
   await picker(page).setInputFiles(file("notes.pdf", "application/pdf"));
-  await expect(picked(page).locator(".chip")).toHaveText("notes.pdf");
+  await expect(picked(page).locator(".att-name")).toHaveText("notes.pdf");
+  await expect(page.locator("#attach")).toBeHidden();
   await picked(page).locator(".cardx").click();
   await expect(picked(page)).toBeHidden();
+  await expect(page.locator("#attach")).toBeVisible();
 
   // dropped on the chat on a computer
   await page.locator("#chat").evaluate((chat) => {
@@ -64,7 +66,7 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
     chat.dispatchEvent(new DragEvent("dragover", { dataTransfer: drag, bubbles: true, cancelable: true }));
     chat.dispatchEvent(new DragEvent("drop", { dataTransfer: drag, bubbles: true, cancelable: true }));
   });
-  await expect(picked(page).locator(".chip")).toHaveText("letter.md");
+  await expect(picked(page).locator(".att-name")).toHaveText("letter.md");
 
   // sent: the name is on the message, still, while the server reads it
   await page.locator("#composer").fill("Here is her letter");
@@ -80,7 +82,7 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
   // read: a tap shows what the coach read, and the cross puts it away
   await expect(chip).not.toHaveClass(/reading/);
   await chip.click();
-  const sheet = page.locator(".fs-sheet.fl");
+  const sheet = page.locator(".fs-sheet.fl.in");
   await expect(sheet).toContainText(READ);
   await expect(sheet.locator(".cf-t")).toHaveText("letter.md");
   const inside = await sheet.evaluate((s) => {
@@ -92,7 +94,7 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
   });
   expect(inside).toBe(true);
   await sheet.locator(".cardx").click();
-  await expect(sheet).not.toHaveClass(/\bin\b/);
+  await expect(sheet).toHaveCount(0);
   await expect(page.locator(".bub.coach").last()).toContainText("Thank you for her letter.");
 
   // refused: the server's words in a toast, the message back in the box

@@ -86,6 +86,8 @@ go-ahead (R-0330).
 **The create, when he says go**
 droplet familydiagram-app · sfo3 · s-2vcpu-2gb ($18/mo) · Ubuntu 24.04 · backups on · monitoring on · ssh key turin · tag familydiagram-app. sfo3 chosen because sfo1 lacks block-storage volumes and services must never be limited by region (R-0328).
 
+**Recordings folder, left out of the disk backups (R-1061, 1a).** A recording's audio is held on the box only until it is sent, in the folder the setting `FLASK_RECORDINGS_DIR` names (by default `instance/recordings`, which is `deploy/instance/recordings` on the box, the same disk the droplet's backups copy). To leave it out of those backups the folder must sit on a DigitalOcean block-storage volume, which the droplet's backups do not copy (DigitalOcean's backup feature covers the droplet's own disk only; checked against their docs, not on this box): create a volume in sfo3, mount it on the box (for example at `/mnt/fd-recordings`, root, 700), bind it into fd-app and every worker in `docker-compose.yml` as `- /mnt/fd-recordings:/recordings`, and set `FLASK_RECORDINGS_DIR=/recordings` in `/etc/fd/secrets.env`. Not set yet: until it is, unsent audio sits on the droplet's disk and is in its backups. The nightly database dump never holds audio; no extra encryption is added (R-1061, 2a).
+
 **DNS, after the app answers on the new IP**
 1. Lower TTL on familydiagram.com root and www to 300 a day before.
 2. familydiagram.com A → new IP; www CNAME → familydiagram.com. database.familydiagram.com untouched.

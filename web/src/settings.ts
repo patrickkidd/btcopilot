@@ -138,6 +138,11 @@ export interface SettingsHandlers {
   onOpen(id: number): Promise<void>;
   /** Words sent to the coach in the person's name. */
   onSay(statement: string): void;
+  /** Before the request that signs out, while the session still holds; there
+   * is no signing out when it fails. */
+  onSigningOut(): Promise<void>;
+  /** The session is over: nothing of the person's stays on the device. */
+  onSignedOut(): void;
   /** The coder's one task (R-0265). */
   onTask(): void;
   /** The agenda, which is Patrick's whole administration (R-0259). */
@@ -632,7 +637,7 @@ export class Settings {
     out.textContent = "Sign out";
     out.addEventListener("click", () => {
       tap(Feature.SignOut);
-      void signOut(account.email);
+      void signOut(account.email, this.handlers);
     });
     const last = el("div", "sn-grp");
     last.append(out);
@@ -1254,8 +1259,13 @@ export class Settings {
 /** Signing out clears the session cookie and then covers the shell with the
  * signed-out screen, which is a state of the app rather than leaving it. Sign
  * in goes to the app's own sign-in page. */
-async function signOut(who: string): Promise<void> {
+export async function signOut(
+  who: string,
+  page: Pick<SettingsHandlers, "onSigningOut" | "onSignedOut">,
+): Promise<void> {
+  await page.onSigningOut();
   await fetch("/app/logout", { method: "POST", headers: { "X-CSRFToken": api.csrf() } });
+  page.onSignedOut();
   $("signedout-who").textContent = `signed out \u2014 ${who}`;
   $("signedout").hidden = false;
   $("signedout-in").addEventListener(

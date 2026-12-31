@@ -630,3 +630,23 @@ Source: his messages in session "First Coding Bugs". Status as of the last flush
 12. Little of the chat readable with the keyboard up on the coding screen; he picked K1. FIXED
     (FD-390) [R-0949]
 13. Dictated words left in the box after a send. FIXED (FD-390)
+
+## Round 7 (2026-12-28 to 30, Patrick walking the recording import on his iPhone)
+
+Source: his messages in the FD-395 sessions, as kept in the unit's PURPOSE.md. FIXED means on the
+branch FD-395, not released.
+
+1. A transcription failed after a screenshot. FIXED [R-1022]
+2. The message box during upload was words and buttons. Redrawn, approved, built. FIXED [R-1023, R-1024]
+3. A recording made in the app showed its date and time as a file name while it went up. FIXED [R-1025, R-1062]
+4. New person and the clear action were rows among the names. FIXED [R-1026, R-1028]
+5. A speaker's words were cut too short to be useful. FIXED [R-1027, R-1033]
+6. It was not clear that the clinician had to be chosen, and the whole thread sat on one side. FIXED [R-1029]
+7. Speakers could not be changed after sending, and the drawer was short. FIXED [R-1030, R-1031]
+8. Something was missing in the message box once the speakers were saved. FIXED [R-1034]
+9. Family under the timeline did nothing on a new diagram: no person was marked as the one it is about. FIXED @c999a036
+10. A picked file showed no progress and no error. FIXED @cb7ca8b6/@ba4c06af [R-1064]
+11. Two speakers came only as Person 1 and Person 2. FIXED; he retried it and approved [R-1065, R-1051, R-1052]
+12. No pause while recording. FIXED, his walk pending [R-1053]
+13. A suggested clinician's name field did not open the list. FIXED, his walk pending [R-1054]
+14. A recording must survive a reload, a crash or a dead phone. FIXED, his walk pending [R-1055, R-1057, R-1068]

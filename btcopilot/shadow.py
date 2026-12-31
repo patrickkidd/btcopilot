@@ -193,7 +193,11 @@ def _mine(user: User):
     return (
         Statement.query.join(Discussion, Statement.discussion_id == Discussion.id)
         .join(Diagram, Discussion.diagram_id == Diagram.id)
-        .filter(Discussion.user_id == user.id, Diagram.scratch.is_(False))
+        .filter(
+            Discussion.user_id == user.id,
+            Discussion.coached,
+            Diagram.scratch.is_(False),
+        )
     )
 
 

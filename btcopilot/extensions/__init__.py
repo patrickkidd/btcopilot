@@ -28,6 +28,7 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_mail import Mail
 from flask_wtf.csrf import CSRFProtect
 from celery import Celery
+from celery.signals import beat_init
 
 from btcopilot import __version__
 from .handlers import ColorfulSMTPHandler
@@ -381,7 +382,7 @@ def init_celery(app):
     # Register tasks only once
     if not hasattr(celery, "_tasks_registered"):
 
-        from btcopilot import casereport, fdafter, proactive, shadow, turns
+        from btcopilot import casereport, fdafter, proactive, shadow, turns, unsent
         from btcopilot.review import choices, pairing, reminders, tasks as review_tasks
 
         celery.task(turns.run, name=turns.TASK)
@@ -390,12 +391,19 @@ def init_celery(app):
         celery.task(fdafter.regrouped, name=fdafter.REGROUP)
         # the coders' reminders ride the coach's run, one schedule for both
         celery.task(reminders.run, name=proactive.TASK)
+        celery.task(unsent.run, name=unsent.TASK)
         celery.conf.beat_schedule = {
             proactive.TASK: {
                 "task": proactive.TASK,
                 "schedule": app.config["PROACTIVE_EVERY_S"],
-            }
+            },
+            unsent.TASK: {"task": unsent.TASK, "schedule": unsent.DAILY},
         }
+
+        @beat_init.connect(weak=False, dispatch_uid=unsent.TASK)
+        def expire(**_):
+            celery.send_task(unsent.TASK)
+
         celery.task(shadow.run, name=shadow.TASK)
         # a shadow waits on its own worker, never ahead of a real turn
         celery.conf.task_routes = {shadow.TASK: {"queue": shadow.QUEUE}}

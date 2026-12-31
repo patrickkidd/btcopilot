@@ -27,22 +27,22 @@ from btcopilot.subscription import asked
 
 _log = logging.getLogger(__name__)
 
-EXTRACTION_MODEL = "gemini-3.1-flash-lite"
-EXTRACTION_MODEL_LARGE = "gemini-3.6-flash"
-SARF_REVIEW_MODEL = "gemini-3.6-flash"
-CALIBRATION_MODEL = "gemini-3-flash-preview"
+EXTRACTION_MODEL = "gemini-3.5-flash-lite"
+EXTRACTION_MODEL_LARGE = "gemini-3.8-flash"
+SARF_REVIEW_MODEL = "gemini-3.8-flash"
+CALIBRATION_MODEL = "gemini-3.8-flash"
 
 # Chat/response model: configurable via env var for A/B testing.
 # Set BTCOPILOT_RESPONSE_MODEL to override. Supported values:
-#   "claude-opus-5-5" (default) — Anthropic Claude Opus 5.5
-#   "claude-opus-4-6" — Anthropic Claude Opus 4.6
+#   "claude-opus-5-6" (default) — Anthropic Claude Opus 5.6
+#   "claude-opus-5-5" — Anthropic Claude Opus 5.5
 #   Any valid Anthropic model identifier.
-RESPONSE_MODEL = os.environ.get("BTCOPILOT_RESPONSE_MODEL", "claude-opus-5-5")
-GEMINI_RESPONSE_MODEL = "gemini-3-flash-preview"
+RESPONSE_MODEL = os.environ.get("BTCOPILOT_RESPONSE_MODEL", "claude-opus-5-6")
+GEMINI_RESPONSE_MODEL = "gemini-3.8-flash"
 
 # Gemini does only cheap-tier work, so on Bedrock, where Google is unreachable,
 # Haiku, the matching tier, answers every call that names a Gemini model.
-GEMINI_STAND_IN = "claude-haiku-4-5-20251001"
+GEMINI_STAND_IN = "claude-haiku-5-5"
 
 TEXT_EFFORT = "medium"
 STRUCTURED_EFFORT = "high"
@@ -50,6 +50,7 @@ STRUCTURED_EFFORT = "high"
 # Client-facing model aliases → actual API model IDs.
 # The Personal app sends these aliases; the backend resolves them here.
 MODEL_ALIASES = {
+    "opus-5.6": "claude-opus-5-6",
     "opus-5.5": "claude-opus-5-5",
     "opus-4.6": "claude-opus-4-6",
     "gemini-flash": "gemini-3.8-flash",
@@ -58,15 +59,16 @@ MODEL_ALIASES = {
     "gemini-3.6-flash": "gemini-3.6-flash",
     "gemini-2.5-flash": "gemini-2.5-flash",
     "haiku-4.5": "claude-haiku-4-5-20251001",
-    "sonnet": "claude-sonnet-5-5",
+    "sonnet": "claude-sonnet-5-6",
     "sonnet-5": "claude-sonnet-5",
+    "claude-opus-5-6": "claude-opus-5-6",
     "claude-opus-5-5": "claude-opus-5-5",
     "claude-opus-5": "claude-opus-5",
     "claude-opus-4-8": "claude-opus-4-8",
     "gpt": "gpt-6.1-sol",
 }
 
-DEFAULT_RESPONSE_MODEL_ALIAS = "opus-5.5"
+DEFAULT_RESPONSE_MODEL_ALIAS = "opus-5.6"
 
 
 def resolve_model(alias: str | None) -> str:
@@ -103,8 +105,9 @@ def reasoning_args(model: str, effort: str) -> dict:
 # on Haiku 4.5. Cluster detection, the only structured call, on Sonnet 5 with
 # adaptive thinking at high effort ran past its token limit in every try on the
 # four-generation case; the structured output format holds the answer's shape
-# without thinking. Opus 5.5, Sonnet 5.5 and Fable reject thinking switched off
-# with HTTP 400, so they are never listed here [Oracle: R-0856].
+# without thinking. Opus 5.5 and 5.6, Sonnet 5.5 and 5.6 and Fable reject
+# thinking switched off with HTTP 400, so they are never listed here
+# [Oracle: R-0856].
 STRUCTURED_THINKING_OFF = {"claude-sonnet-5"}
 
 
@@ -351,6 +354,7 @@ ANTHROPIC_MAX_RETRIES = 3
 # models listed take the parameter; the API rejects it for the others.
 FALLBACK_BETA = "server-side-fallback-2026-06-01"
 FALLBACKS = {
+    "claude-opus-5-6": ["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8"],
     "claude-opus-5-5": ["claude-opus-5", "claude-opus-4-8"],
     "claude-opus-5": ["claude-opus-4-8"],
 }

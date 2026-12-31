@@ -227,6 +227,7 @@ def turned(user_id: int, limit: int | None = None) -> list[Statement]:
         .join(Speaker, Statement.speaker_id == Speaker.id)
         .filter(
             Discussion.user_id == user_id,
+            Discussion.coached,
             Diagram.scratch.is_(False),
             Statement.kind == StatementKind.Turn,
             Statement.text.isnot(None),

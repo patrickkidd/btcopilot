@@ -135,7 +135,7 @@ def _words(text: str) -> set[str]:
 def _unsaid(diagram_id: int, turn_id: str, data: DiagramData) -> list:
     """Questions the turn asked whose words its reply hardly shares."""
     reply = (
-        Statement.query.join(Discussion)
+        Statement.query.join(Statement.discussion)
         .filter(
             Statement.turn_id == turn_id,
             Statement.speaker_id == Discussion.chat_ai_speaker_id,
@@ -259,7 +259,7 @@ def _corrected(turn_id: str, kept: list[dict]) -> list:
     if not what:
         return []
     said = (
-        Statement.query.join(Discussion)
+        Statement.query.join(Statement.discussion)
         .filter(
             Statement.turn_id == turn_id,
             Statement.speaker_id == Discussion.chat_user_speaker_id,

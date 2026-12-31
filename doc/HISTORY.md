@@ -2451,3 +2451,56 @@ findings: eight were fixed and two are tracked for a later cut. A check on a pro
 ballot unchanged for voters on 96 of 96 items. The failing secret scan was diagnosed as a false match
 on encrypted text. Patrick merged it on 2026-12-30 as 160a45f6. Nothing after the ninth release is on
 production, and the first cut's vote is still open. No paid model call was made.
+
+## 2026-11-20 to 22 — FD-395, first session: a recording comes into the chat like a document [T-22]
+<!-- session: session_01A9vMFJRsMuHM28tGqDeNZg · flushed: 2026-12-30T22:00:47Z -->
+
+Written on 2026-12-30 from the unit's record, as are the three entries after it.
+
+Patrick asked for audio recordings in an existing case, and for facts about each operating system
+before any design [Oracle: R-1007, R-1008, R-1014]. Tests on his iPhone settled the way in: Safari
+has no place in the Share list, and an Apple Shortcut worked but asked too much of a user, so
+recording in the app comes first and a file from Files second [R-1012, R-1015]. He approved the
+storyboards, and the recording was built as an attached document: transcribed by AssemblyAI, its
+speakers named by the person, read once by the coach [R-1011, R-1016]. The old upload button and its
+route went.
+
+## 2026-12-22 to 28 — FD-395, second session: a recording as a chat thread, as a cut, and his first walk [T-22, T-3]
+<!-- session: session_01A9vMFErnSgZ82ZcVrBo82q · flushed: 2026-12-30T22:00:47Z -->
+
+A recording's turns became a session of their own, so that a tap opens the recording as a chat thread
+and a coding group's cut can start or end on any of its lines [R-1017, R-1018]. On his walk of
+2026-12-28 a transcription failed on his iPhone. The cause was not the screenshot he had taken:
+AssemblyAI had changed its default model, the price table did not know the new one, and the server
+answered every finished transcript with an error. The request now names its model, and the page asks
+again through failed requests [R-1022]. He also rejected the message box's status words and buttons;
+it was drawn again, approved and built [R-1023, R-1024].
+
+## 2026-12-28 and 29 — FD-395, third session: his walk's findings, a name for every speaker, recordings kept on the server [T-22, T-6]
+<!-- session: session_01A9vMFFmS16WGDBHS3pcE5i · flushed: 2026-12-30T22:00:47Z -->
+
+His walk found the speakers' drawer unclear in several places; all were drawn, approved and built in one
+batch [R-1025 to R-1034, R-1062, R-1063]. He asked that a model suggest a name for every speaker. A
+trial of eight invented cases put Gemini 3.8 Flash one speaker behind Opus 5.6 at about a tenth of
+the cost, and he chose it [R-1035, R-1038, R-1048]. When his own test recording came back with
+only Person 1 and Person 2, he chose that the app guess, marked as suggested [R-1051, R-1052]. Every
+other model call moved to the newest model of its class [R-1039, R-1043]. He then ruled that no
+recording may be lost, whatever dies, and that no audio is kept after Send [R-1055 to R-1059]. That
+replaced the copy kept on the phone with one kept on the server, in a new table he approved [R-1061].
+
+## 2026-12-29 and 30 — FD-395, fourth session: the page side of kept recordings, Pause, the time left, Go on recording [T-22, T-6, T-9]
+<!-- session: session_01A9vMFE1s7mL3CkKX7JvcUP · flushed: 2026-12-30T22:00:47Z -->
+
+The page now sends sound to the server as it is made and brings each unsent recording back on any
+device. Ten cases no ruling covered were decided by the coordinator, after an independent agent had
+checked them against the rulings; decisions/log.md has each with what was rejected. Agents that built
+none of it ran the crash cases on one device and across devices. Patrick approved Pause, the
+clinician's field and the time left on the mockup, and they were built [R-1053, R-1054, R-1061,
+R-1066]. He then chose Go on recording, which joins the parts of a broken-off recording with ffmpeg on
+the server [R-1068]; eight cases of it passed in Chromium. None of this has run on a real iPhone.
+
+One try of the newer cluster model drew none of the five clusters on his own diagram; asked which
+model to use, he answered that his rules for choosing models already cover it [R-1069]. PR 168 was
+merged to master and master into this branch. He set how the pull request is to be finished [R-1073,
+R-1074]. The record was put on the branch before the GitHub review. His statement trace, the ledger
+and the pages made from them were not refreshed. Nothing is released.

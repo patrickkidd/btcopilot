@@ -17,12 +17,13 @@ from sqlalchemy import func
 import btcopilot
 from btcopilot import diagramjson
 from btcopilot.extensions import db
-from btcopilot import observer, proactive, profile, prompts, push, record, turnstore
+from btcopilot import observer, proactive, profile, prompts, push, record, transcription, turnstore
 from btcopilot import turnlog
 from btcopilot.record import Invalid, no_person, standin_day
 from btcopilot.coachmodel import COACH_EFFORT, CoachModel, model_for
 from btcopilot.coachturn import CoachTurn
 from btcopilot.discussions import utc_iso
+from btcopilot.models.statement import attached
 from btcopilot.metered import Metered, OverCap
 from btcopilot.models import (
     Author,
@@ -456,22 +457,30 @@ def commit(diagram_id: int, deltas: list[dict], user_id: int, turn_id: str) -> C
 
 def thread(diagram_id: int) -> list[Statement]:
     """Every sitting's lines on one family as the chat app shows them: the
-    sittings in the order they started, each one's lines in their order."""
+    sittings in the order they started, each one's lines in their order. A
+    recording's lines come straight after the message that carried it, before
+    anything stored later, such as the coach's reply (R-1017, R-1018)."""
     found = (
-        Statement.query.join(Discussion)
+        Statement.query.join(Statement.discussion)
         .filter(Discussion.diagram_id == diagram_id)
         .all()
     )
+    chat = [s for s in found if s.discussion.coached]
+    recorded: dict[int, list[Statement]] = {}
+    for s in sorted(found, key=lambda s: (s.order or 0, s.id)):
+        if not s.discussion.coached:
+            recorded.setdefault(s.discussion.sent_in_statement_id, []).append(s)
     started: dict[int, datetime.datetime] = {}
-    for s in found:
+    for s in chat:
         was = started.get(s.discussion_id)
         started[s.discussion_id] = (
             s.created_at if was is None else min(was, s.created_at)
         )
-    return sorted(
-        found,
+    ordered = sorted(
+        chat,
         key=lambda s: (started[s.discussion_id], s.discussion_id, s.order or 0, s.id),
     )
+    return [line for s in ordered for line in (s, *recorded.get(s.id, []))]
 
 
 def sitting(discussion_id: int) -> list[Statement]:
@@ -540,9 +549,8 @@ def replay_into(
     a failing one."""
     if copy is None:
         copy = scratch_session(diagram, discussion)
-    said = [s.text for s in spoken(statements)]
     replies = [] if replies is None else replies
-    for text in said:
+    for text in replayed(statements):
         turn = CoachTurn(
             copy,
             text,
@@ -622,12 +630,53 @@ def scratch_session(diagram: Diagram, discussion: Discussion) -> Discussion:
 
 
 def spoken(statements) -> list[Statement]:
-    """The person's words among a cut's statements, each one coach turn."""
+    """The person's typed words among a cut's chat statements."""
     return [
         s
         for s in statements
-        if s.text and s.speaker and s.speaker.type == SpeakerType.Subject
+        if s.discussion.coached
+        and s.text
+        and s.speaker
+        and s.speaker.type == SpeakerType.Subject
     ]
+
+
+def who(statement: Statement) -> str:
+    speaker = statement.speaker
+    return (speaker.name if speaker and speaker.name else None) or "Someone"
+
+
+def heard(lines: list[Statement]) -> str:
+    """A run of a recording's lines as the coach reads a recording: its
+    transcript, each turn under its speaker's name, as an attached file."""
+    session = lines[0].discussion
+    talk = [(who(s), s.text) for s in lines]
+    return attached(
+        session.title,
+        transcription.written(
+            talk, {name: name for name, _ in talk}, session.title, session.discussion_date
+        ),
+    )
+
+
+def replayed(statements) -> list[str]:
+    """What each coach turn of a replay is given: the person's typed words,
+    and the recording's lines that fall inside the cut, whole, as one turn at
+    the first of them, so a transcript is never read twice; a cut holding all
+    of a recording reads what the coach read in the chat (R-1017, R-1018)."""
+    out: list[str] = []
+    run: list[Statement] = []
+    for s in statements:
+        if run and (s.discussion.coached or s.discussion_id != run[0].discussion_id):
+            out.append(heard(run))
+            run = []
+        if not s.discussion.coached:
+            run.append(s)
+        elif spoken([s]):
+            out.append(s.text)
+    if run:
+        out.append(heard(run))
+    return out
 
 
 def spent(diagram_id: int) -> Decimal:

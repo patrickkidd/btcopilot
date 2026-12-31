@@ -626,9 +626,10 @@ describe("where the coding screen opens", () => {
     above,
     said: coded ? [{ text: "x", lines: [], event_ids: [], reply: "" }] : [],
   });
-  const thread = (turns: ReturnType<typeof turn>[], agreed = false) =>
+  const thread = (turns: ReturnType<typeof turn>[], agreed = false, start = turns[0].id) =>
     ({
       turns,
+      start_statement_id: start,
       agreed: agreed ? { order: 2, day: "Sep 1", ratified: "Sep 3" } : null,
     }) as unknown as Parameters<typeof resumeAt>[0];
 
@@ -637,10 +638,11 @@ describe("where the coding screen opens", () => {
     expect(resumeAt(thread([turn(1, true), turn(2, false), turn(3, true), turn(4, false), turn(5, false)]))).toBe(4);
   });
 
-  // R-0945
-  it("opens where coding starts when nothing is coded yet", () => {
-    expect(resumeAt(thread([turn(1, false), turn(2, false)]))).toBe(Resume.Top);
-    expect(resumeAt(thread([turn(1, false, true), turn(2, false, true), turn(3, false)], true))).toBe(3);
+  // R-0945, R-1018
+  it("opens at the cut's first line when nothing is coded yet, with the lines above it left to scroll up to", () => {
+    expect(resumeAt(thread([turn(1, false), turn(2, false)]))).toBe(1);
+    expect(resumeAt(thread([turn(1, false), turn(2, false), turn(3, false), turn(4, false)], false, 3))).toBe(3);
+    expect(resumeAt(thread([turn(1, false, true), turn(2, false, true), turn(3, false), turn(4, false)], true, 4))).toBe(4);
   });
 
   // R-0945

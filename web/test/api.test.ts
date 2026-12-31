@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { call, cut, Failed, join, openVote, say, scribe, split, turnId, unvote } from "../src/api";
+import {
+  call, changeRecording, cut, Dropped, Failed, join, openVote, PATIENCE_MS, RecordingState, say, scribe, split, turnId, unsentRecording, unvote,
+} from "../src/api";
 import { BallotState } from "../src/types";
 
 const TURN = "0f3c9a2e41b84d6a9c5e7f1a2b3c4d5e";
@@ -16,6 +18,7 @@ const answerAfter = (ms: number, json: unknown) =>
     "fetch",
     (_url: string, init: RequestInit) =>
       new Promise((done, fail) => {
+        if (init.signal!.aborted) return fail(init.signal!.reason);
         const at = setTimeout(
           () => done(new Response(JSON.stringify(json), { status: 200, headers: { "Content-Type": "application/json" } })),
           ms,
@@ -30,12 +33,6 @@ const answerAfter = (ms: number, json: unknown) =>
 // R-0869, R-0883
 it("waits for a slow scribe past the page's minute, so what it wrote lands as written, not as not saved", async () => {
   vi.useFakeTimers();
-  // the page's own limit, on the clock the test moves
-  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
-    const gate = new AbortController();
-    setTimeout(() => gate.abort(), ms);
-    return gate.signal;
-  });
   vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
   const written = { lines: [{ verb: "add", text: "Client" }], refused: [], made: [], choices: [] };
 
@@ -48,6 +45,31 @@ it("waits for a slow scribe past the page's minute, so what it wrote lands as wr
   const other = cut(1).catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(await other).toBeInstanceOf(Failed);
+});
+
+// R-1022
+it("ends a request nothing answers at its limit, or as soon as its caller drops it, though WebKit discards a joined signal", async () => {
+  vi.useFakeTimers();
+  // what WebKit leaves of a signal made by AbortSignal.any(): one that never fires
+  vi.spyOn(AbortSignal, "any").mockImplementation(() => new AbortController().signal);
+  vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+  answerAfter(PATIENCE_MS * 2, {});
+  const ended: unknown[] = [];
+  const asked = (signal: AbortSignal) =>
+    void unsentRecording(1, signal).catch((error: unknown) => ended.push(error));
+
+  asked(new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(PATIENCE_MS);
+  expect(ended).toEqual([expect.any(Failed)]);
+
+  const over = new AbortController();
+  asked(over.signal);
+  over.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  asked(over.signal);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ended.slice(1)).toEqual([expect.any(Dropped), expect.any(Dropped)]);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 // R-0760
@@ -121,4 +143,14 @@ it("asks for the vote to open and reads back a cut whose vote is opening, and on
   const read = await cut(2);
   expect([read.ballot, read.vote_open_failed]).toEqual([BallotState.Built, true]);
   expect(sent[0]).toBe(`PATCH /review/cuts/2 ${JSON.stringify({ vote_opened_at: true })}`);
+});
+
+// R-1055
+it("sends Stop so that it outlives the page", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ content: "served" }) });
+  const fetched = vi.fn(async (_url: string, _init: RequestInit) => Response.json({}));
+  vi.stubGlobal("fetch", fetched);
+  await changeRecording(1, { state: RecordingState.Stopped });
+  await changeRecording(1, { seconds: 20 });
+  expect(fetched.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false]);
 });

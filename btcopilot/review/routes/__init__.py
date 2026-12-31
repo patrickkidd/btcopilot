@@ -174,6 +174,14 @@ def sitting_name(discussion) -> str:
     return (discussion.title or "").strip() or "an untitled conversation"
 
 
+who = adapter.who
+
+
+def recorded(statement) -> bool:
+    """A line of a recording's session, not of a chat with the coach (R-1017)."""
+    return not statement.discussion.coached
+
+
 def day(statement_id: int) -> str:
     when = adapter.cut_day(statement_id)
     return when.strftime("%b %-d") if when else "an unknown day"

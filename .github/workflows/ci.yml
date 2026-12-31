@@ -61,6 +61,11 @@ jobs:
         # live beside the package (alembic.ini, deploy, private, the docs)
         run: pytest -n auto -q --disable-warnings -m "not conventions" btcopilot/tests
 
+      - name: Install ffmpeg
+        # the integration suite joins a recording's parts with it, as the server does
+        if: ${{ !cancelled() }}
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && ffmpeg -version | head -1
+
       - name: Run the integration suite
         # the tests that need a real Postgres; Docker stands up the container
         if: ${{ !cancelled() }}

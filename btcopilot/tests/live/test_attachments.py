@@ -61,7 +61,7 @@ def test_a_pdf_of_family_dates_is_entered_on_the_reply_that_carries_it(
     read = PdfReader(io.BytesIO(data)).pages[0].extract_text()
     monkeypatch.setattr(
         "btcopilot.metered.claude_text_sync",
-        lambda content, **kw: Text(read, Spent(), Served("claude-opus-5-5")),
+        lambda content, **kw: Text(read, Spent(), Served("claude-opus-5-6")),
     )
     coach.record()
     response = coach.web.post(

@@ -26,6 +26,14 @@ class StatementKind(enum.StrEnum):
     Play = "play"
 
 
+def attached(name: str, text: str) -> str:
+    """An attached file's text as the coach reads it."""
+    return (
+        f"From the file {name} (enter every person and every "
+        f"dated event in it, births too, before you reply):\n{text}"
+    )
+
+
 class Statement(db.Model, ModelMixin):
 
     __tablename__ = "statements"
@@ -67,7 +75,17 @@ class Statement(db.Model, ModelMixin):
     approved_at = Column(DateTime)
     exported_at = Column(DateTime)  # Track when exported as test case
 
-    discussion = relationship("Discussion", back_populates="statements")
+    discussion = relationship(
+        "Discussion", foreign_keys=[discussion_id], back_populates="statements"
+    )
+    # The session of the recording this message carried, if it carried one.
+    recording = relationship(
+        "Discussion",
+        foreign_keys="Discussion.sent_in_statement_id",
+        back_populates="sent_in",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
     speaker = relationship("Speaker", back_populates="statements")
 
     @property
@@ -76,11 +94,8 @@ class Statement(db.Model, ModelMixin):
         attached file holds [Oracle: R-0828, R-0829]."""
         if self.attachment_name is None:
             return self.text
-        attached = (
-            f"From the file {self.attachment_name} (enter every person and every "
-            f"dated event in it, births too, before you reply):\n{self.attachment_text}"
-        )
-        return f"{self.text}\n\n{attached}" if self.text else attached
+        read = attached(self.attachment_name, self.attachment_text)
+        return f"{self.text}\n\n{read}" if self.text else read
 
     @property
     def is_approved(self):

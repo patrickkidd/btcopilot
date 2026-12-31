@@ -51,6 +51,7 @@ import type {
   Utterance,
   Voice,
 } from "./types";
+import type { Turn } from "./spoken";
 
 const ROOT = "/app";
 /** The review is its own door, beside the app's own (R-0296). */
@@ -58,7 +59,7 @@ const REVIEW = "/review";
 
 /** How long the page waits for an answer before it tells the reader nothing
  * came back. A server that never answers must not leave a caret blinking. */
-const PATIENCE_MS = 60_000;
+export const PATIENCE_MS = 60_000;
 /** How long the page waits for a play-by-play: the server's own longest answer
  * (btcopilot/playturn.py WAIT), so a slow model fails with the server's error. */
 export const PLAY_WAIT_S = 390;
@@ -78,8 +79,16 @@ export function csrf(): string {
   return token ?? document.querySelector<HTMLMetaElement>('meta[name="csrf-token"]')?.content ?? "";
 }
 
-/** Keep the token an answer carries, for every write after it. */
-function keepToken(response: Response): void {
+/** How far the server's clock is ahead of the device's, by its last answer. */
+let ahead = 0;
+
+/** The time on the server's clock, which its rows are stamped by. */
+export const serverNow = () => Date.now() + ahead;
+
+/** Keep the token an answer carries, for every write after it, and the time. */
+function heed(response: Response): void {
+  const date = response.headers.get("Date");
+  if (date) ahead = Date.parse(date) - Date.now();
   const fresh = response.headers.get("X-CSRFToken");
   if (fresh) token = fresh;
 }
@@ -161,20 +170,27 @@ async function send<T>(
   patience = PATIENCE_MS,
   signal?: AbortSignal,
 ): Promise<T> {
-  const waited = AbortSignal.timeout(patience);
+  // Held by its timer until the answer is read. A signal nothing holds, as
+  // AbortSignal.any() makes, is discarded by WebKit within seconds, and the
+  // request it was given to then never ends (R-1022).
+  const gate = new AbortController();
+  const stop = () => gate.abort();
+  const limit = setTimeout(stop, patience);
+  signal?.addEventListener("abort", stop);
+  if (signal?.aborted) stop();
   try {
     const response = await fetch(url, {
       method,
       keepalive,
       // a form sets its own type, with the boundary between its parts
       headers: body instanceof FormData ? { "X-CSRFToken": csrf() } : {
-        "Content-Type": "application/json",
+        "Content-Type": body instanceof Blob ? "application/octet-stream" : "application/json",
         "X-CSRFToken": csrf(),
       },
-      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
-      signal: signal ? AbortSignal.any([signal, waited]) : waited,
+      body: body === undefined || body instanceof FormData || body instanceof Blob ? body : JSON.stringify(body),
+      signal: gate.signal,
     });
-    keepToken(response);
+    heed(response);
     if (!response.ok)
       throw new Failed(response.status, `${method} ${url}`, await response.text());
     // an empty answer left unread is logged by the browser as aborted
@@ -191,6 +207,9 @@ async function send<T>(
     if (error instanceof Failed) throw error;
     if (!(error instanceof TypeError || error instanceof DOMException)) throw error;
     throw new Failed(0, `${method} ${url}`, error.message);
+  } finally {
+    clearTimeout(limit);
+    signal?.removeEventListener("abort", stop);
   }
 }
 
@@ -229,24 +248,27 @@ export const turnId = () => crypto.randomUUID().replaceAll("-", "");
  * turn to the coach, which answers on the turn's own stream. The server puts
  * them in the sitting they belong to; words it already holds under this turn
  * are handed back as they stand. */
-export const say = (diagramId: number | null, turn: string, statement: string, file: File | null = null) =>
+export const say = (diagramId: number | null, turn: string, statement: string, attached: File | Heard | null = null) =>
   call<Started & Attached>(
     "POST",
     onDiagram("/chat", diagramId),
-    file ? said(statement, timeZone(), turn, file) : { statement, time_zone: timeZone(), turn_id: turn },
-    file ? READ_MS : undefined,
+    attached ? said(statement, timeZone(), turn, attached) : { statement, time_zone: timeZone(), turn_id: turn },
+    attached ? READ_MS : undefined,
   );
 
 /** A message with a file goes as a form. The server checks the file and
  * answers; a text file's words come back with the answer, a PDF or a photo is
  * read on the worker before the coach's turn, and the thread carries the text
- * once it is in. */
-export function said(statement: string, zone: string, turn: string, file: File): FormData {
+ * once it is in. A recording goes as its id: the server has its transcript and
+ * who each speaker is, and writes its text from them as it does a file's
+ * (R-1011). */
+export function said(statement: string, zone: string, turn: string, attached: File | Heard): FormData {
   const form = new FormData();
   form.append("statement", statement);
   form.append("time_zone", zone);
   form.append("turn_id", turn);
-  form.append("file", file, file.name);
+  if (attached instanceof File) form.append("file", attached, attached.name);
+  else form.append("recording", String(attached.recording));
   return form;
 }
 
@@ -349,6 +371,13 @@ export const productEvents = (sessionId: string, events: ProductEvent[]) =>
 export const session = (id: number) =>
   call<Session & { statements: Statement[] }>("GET", `/sessions/${id}`);
 
+/** A recording's session: its turns, and the ids of the diagram's people who have no name. */
+export type Recorded = Session & { statements: (Statement & Turn)[]; unnamed_person_ids: number[] };
+
+/** A sent recording's session: its title, its date and its turns of talk,
+ * each under its speaker (R-1017). */
+export const recording = (id: number) => call<Recorded>("GET", `/sessions/${id}`);
+
 export const saveEvent = (
   id: number | null,
   body: Partial<TimelineEvent>,
@@ -418,6 +447,11 @@ export const deleteSession = (id: number) => call<void>("DELETE", `/sessions/${i
 export const renameSession = (id: number, title: string) =>
   call<Session>("PATCH", `/sessions/${id}`, { title });
 
+/** Who each speaker of a sent recording is, said again, each by its speaker
+ * row: the thread comes back under the new names. */
+export const saveSpeakers = (id: number, speakers: (Named & { id: number })[]) =>
+  call<Recorded>("PATCH", `/sessions/${id}`, { speakers });
+
 /** A bug or feedback the coach offered and the person answered (R-0056). */
 export const report = (body: Report) => call<{ id: number }>("POST", "/reports", body);
 
@@ -476,40 +510,138 @@ export const setPerson = (diagramId: number, personId: number | null) =>
 /** A diagram gone for good; the free one is never deleted. */
 export const deleteDiagram = (id: number) => call<void>("DELETE", `/diagrams/${id}`);
 
-/** The audio goes to this server, which sends it on to be transcribed and
- * answers with the id to ask after (R-0348). */
-export async function startTranscription(file: File): Promise<string> {
-  const form = new FormData();
-  form.append("audio", file, file.name);
-  const response = await fetch(`${ROOT}/transcriptions`, {
-    method: "POST",
-    headers: { "X-CSRFToken": csrf() },
-    body: form,
-  });
-  keepToken(response);
-  if (!response.ok) throw new Error(await response.text());
-  return ((await response.json()) as { id: string }).id;
+/** Where an unsent recording has got on the server. */
+export enum RecordingState {
+  Recording = "recording",
+  Stopped = "stopped",
+  Transcribing = "transcribing",
+  Transcribed = "transcribed",
+  Failed = "failed",
+  Expired = "expired",
 }
 
-export const transcription = (id: string) =>
-  call<{
-    status: string;
-    utterances: Utterance[] | null;
-    error: string | null;
-  }>("GET", `/transcriptions/${id}`);
+/** A recording the server keeps until it is sent (R-1022). */
+export interface UnsentRecording {
+  id: number;
+  diagram_id: number;
+  state: RecordingState;
+  /** A picked file's own name; null for one recorded in the app. */
+  file_name: string | null;
+  /** The sound files it holds, the oldest first; only the last takes more. */
+  parts: RecordingPart[];
+  pieces_held: number;
+  bytes: number;
+  bytes_left: number;
+  seconds: number | null;
+  /** The dollars transcribing it cost, once transcribed. */
+  price: number | null;
+  utterances: Utterance[] | null;
+  voices: Record<string, Named> | null;
+  title: string | null;
+  recorded_on: string | null;
+  created_at: string;
+  updated_at: string;
+  expires_at: string;
+}
+
+/** One unbroken run of a recorder, a sound file of its own; its pieces are
+ * counted from 1. */
+export interface RecordingPart {
+  part: number;
+  pieces_held: number;
+  bytes: number;
+}
+
+/** A recording kept on the server from its first second until it is sent
+ * (R-1022); `fileName` is a picked file's own name, null for one made here. */
+export const startRecording = (diagramId: number | null, fileName: string | null) =>
+  call<UnsentRecording>("POST", onDiagram("/recordings", diagramId), { file_name: fileName });
+
+/** A new part, for a recorder that starts again; no earlier one takes more
+ * sound from then on. */
+export const startPart = (id: number) => call<UnsentRecording>("POST", `/recordings/${id}/parts`);
+
+/** Piece `n` of a part: the bytes after those the server holds of it. */
+export const sendPiece = (id: number, part: number, n: number, sound: Blob) =>
+  call<UnsentRecording>("PUT", `/recordings/${id}/audio/${n}?part=${part}`, sound);
+
+/** What the page may write on an unsent recording. */
+export interface RecordingChange {
+  state?: RecordingState.Stopped;
+  seconds?: number;
+  voices?: Record<string, Named>;
+  title?: string;
+  recorded_on?: string;
+}
+
+/** How long the server may take to send a recording on once it has it all. */
+const SENDING_ON_MS = 300_000;
+
+/** Stop answers only once AssemblyAI has the sound, and outlives the page. */
+export const changeRecording = (id: number, change: RecordingChange) =>
+  send<UnsentRecording>("PATCH", `${ROOT}/recordings/${id}`, change, !!change.state, change.state ? SENDING_ON_MS : undefined);
+
+/** The unsent recording as the server has it; read while it is transcribing,
+ * it says how far the transcript has got. */
+export const unsentRecording = (id: number, signal?: AbortSignal) =>
+  call<UnsentRecording>("GET", `/recordings/${id}`, undefined, undefined, signal);
+
+/** The person's own unsent recordings on a diagram, from every device of
+ * theirs, the oldest first. */
+export const unsentRecordings = (diagramId: number | null) =>
+  call<UnsentRecording[]>("GET", onDiagram("/recordings", diagramId));
+
+export const deleteRecording = (id: number) => call<void>("DELETE", `/recordings/${id}`);
+
+/** Who a speaker in a recording sent with a message is: a person in the
+ * diagram (one made on Save included), the clinician, or someone the diagram
+ * leaves out, by name. */
+export type Named = { person_id: number } | { clinician: true; name?: string };
+
+/** A recording as a message carries it, and the title the thread shows. */
+export interface Heard {
+  recording: number;
+  title: string;
+}
+
+/** Who the server takes a voice to be. Mirrors the server's suggestion kinds. */
+export enum SuggestedWho {
+  Person = "person",
+  NewPerson = "new_person",
+  Clinician = "clinician",
+}
+
+/** Who the app takes a voice to be, from what was said: a person in the
+ * diagram, with the name heard when they have none there; the clinician under
+ * the name heard, if one was; or someone new under the name heard, or under a
+ * stand-in, "Person 1", when none was. The words it rests on, and the voice
+ * that said them, are null for a stand-in. */
+export interface Suggestion {
+  who: SuggestedWho;
+  person_id: number | null;
+  name: string | null;
+  because: string | null;
+  said_by: string | null;
+  stand_in: boolean;
+}
+
+/** A voice, and who it seems to be. The server suggests someone for every
+ * voice; the page holds none when the call failed, when the person suggested
+ * has left the diagram since, or for a recording already sent. */
+export type Suggested = Voice & { suggestion: Suggestion | null };
+
+/** Who each voice of a transcript seems to be, and the ids of the diagram's
+ * people who have no name. */
+export interface Voices {
+  voices: Suggested[];
+  unnamed_person_ids: number[];
+  /** Names said in the recording of someone not in the diagram. */
+  names_heard: string[];
+}
 
 /** The voices a transcript holds, each with the first thing it said. */
-export const recordingVoices = (utterances: Utterance[]) =>
-  call<Voice[]>("POST", "/recordings/voices", { utterances });
-
-/** The point of no return: the thread exists after this and the coach can read
- * it, so the voices are named before it is called. */
-export const newRecording = (diagramId: number | null, body: {
-  utterances: Utterance[];
-  voices: Record<string, { type: string; name?: string; person_id?: number }>;
-  title: string;
-  date: string | null;
-}) => call<Session>("POST", onDiagram("/recordings", diagramId), body);
+export const recordingVoices = (diagramId: number | null, utterances: Utterance[]) =>
+  call<Voices>("POST", onDiagram("/recordings/voices", diagramId), { utterances });
 
 /** The devices this account can sign in from without an emailed code. */
 export const passkeys = () =>

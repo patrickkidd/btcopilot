@@ -103,7 +103,7 @@ work; the file on Patrick's Mac also carries keys for his other projects.
 | `GRAFANA_SA_TOKEN`, `GRAFANA_URL` | only `bin/cloudbackfill.py`, once, at the FD-374 cutover (doc/MONITORING.md) | the old Grafana Cloud service account |
 | `DIGITALOCEAN_ADMIN` | box administration, confirmed with Patrick each time | DigitalOcean API tokens |
 | `GITHUB_FD_THEORY_TOKEN` | the concept pages locally; the app reads it as `FLASK_THEORY_GITHUB_TOKEN` | GitHub fine-grained token, read-only on btcopilot-sources |
-| `ASSEMBLYAI_API_KEY` | transcription | AssemblyAI dashboard |
+| `ASSEMBLYAI_API_KEY` | transcription; needed for `sandbox up --real` on every provider, which will not start without it | AssemblyAI dashboard |
 | `ANTHROPIC_PRODUCTION_KEY`, `GRAFANA_PG_PASSWORD` | the box's own secrets, kept for reference; production reads `/etc/fd/secrets.env` | the same consoles |
 | `FLASK_APP`, `FLASK_CONFIG` | local flask commands outside the sandbox | fixed values: `btcopilot.app:create_app` and `development` |
 | `FLASK_VAPID_PUBLIC_KEY`, `FLASK_VAPID_PRIVATE_KEY`, `FLASK_VAPID_SUBJECT` | needed by every local flask command outside the sandbox: the app refuses to start without them | `python -m btcopilot.push` prints the pair; the subject is `mailto:` and your own address |

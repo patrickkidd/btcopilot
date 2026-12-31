@@ -144,7 +144,7 @@ Paid run, about half a cent per case on Gemini (calls the model):
         uv run pytest btcopilot/tests/live/clusters --e2e
 
 `LIVE_REPLAY=only` keeps the coach's machinery offline, so no Anthropic key or balance check is
-needed. Cost, at gemini-3.1-flash-lite's rates: `deep` sends about 11,000 tokens, the
+needed. Cost, at gemini-3.5-flash-lite's rates: `deep` sends about 11,000 tokens, the
 placeholders about 3,000; a call costs about half a cent, never above 1.4 cents at its output
 limit, so a run of the five cases is 2 to 3 cents, at most about 13 when every first answer is
 refused. On a Bedrock machine the call goes to the Claude stand-in, so the run does not measure
@@ -154,7 +154,7 @@ CLUSTER_LEDGER=<a scratch file>`; the scorer's own tests run in the same command
 
 `CLUSTER_TRIES=10` runs each case ten times, one grouping call a try (two when the first answer is refused), each try's answers in `runs/<time>-<model>-<process>/<case>-<try>.json`, which a replay with the same setting reads back.
 Saved worker runs live in the private corpus at `$BTCOPILOT_SOURCES/btcopilot-runs/clusters/runs-worker/<job>/<folder>` and are replayed with `CLUSTER_ANSWERS=<that path>`.
-`CLUSTER_MODEL` names the model the grouping call asks in place of Gemini, such as `claude-haiku-4-5-20251001` or `claude-sonnet-5`.
+`CLUSTER_MODEL` names the model the grouping call asks in place of Gemini, such as `claude-haiku-5-5` or `claude-sonnet-5-6`.
 `uv run python -m btcopilot.tests.live.clusters.passrate <ledger>` prints per model and case the tries, passes, cost and tokens per call, and the cost per user-month.
 
 A real case: build a fictional case from it that someone who knows the family could not

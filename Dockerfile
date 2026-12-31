@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y \
     g++ \
     curl \
     git \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /tmp/deps

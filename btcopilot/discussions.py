@@ -19,7 +19,7 @@ from btcopilot.models import (
     StatementKind,
 )
 from btcopilot import turnlog
-from btcopilot.schema import DEFAULT_SUBJECT_NAME
+from btcopilot.schema import DEFAULT_SUBJECT_NAME, DiagramData
 
 PREVIEW_CHARS = 120
 # Nobody opens or closes a sitting by hand. Words
@@ -121,7 +121,7 @@ def listed(found) -> list[dict]:
             )
             .label("at"),
         )
-        .join(Discussion)
+        .join(Statement.discussion)
         .filter(
             ids,
             Statement.text.isnot(None),
@@ -143,8 +143,10 @@ def listed(found) -> list[dict]:
 def all_sessions():
     """Every session on every family. A discussion missing either chat speaker
     id is not one: its speakers are not the two chat roles, so every line would
-    render as the user's."""
+    render as the user's. A recording's session is no conversation with the
+    coach (R-1017)."""
     return Discussion.query.filter(
+        Discussion.coached,
         Discussion.chat_user_speaker_id.isnot(None),
         Discussion.chat_ai_speaker_id.isnot(None),
     )
@@ -271,18 +273,12 @@ def open_session(user, diagram: Diagram) -> Discussion:
     return discussion
 
 
-def sync_chat_speakers(discussion: Discussion):
-    """Ensure the person the family belongs to exists in the diagram, and sync
-    the Subject speaker to who the user is on the case: keep person_id and the
-    display label (real name, else neutral default) in step so the chat
-    transcript and extraction prompt name the user, not "Client". A human
-    coach on the case speaks as no one in it."""
-    if not discussion.diagram:
-        return
-    diagram = discussion.diagram
+def ensure_own_person(diagram: Diagram) -> DiagramData:
+    """The person the family belongs to exists in the diagram, marked as the
+    one it is about, before anyone else is added to it (R-0934)."""
     diagram_data = diagram.get_diagram_data()
     own = profile.person_of(diagram.user, diagram) is not None
-    user_person_id, changed = diagram_data.ensure_chat_defaults(
+    _, changed = diagram_data.ensure_chat_defaults(
         profile.PLACEHOLDER_NAME if own else None
     )
     if changed:
@@ -295,6 +291,19 @@ def sync_chat_speakers(discussion: Discussion):
             Author.User,
             diagram.version,
         )
+    return diagram_data
+
+
+def sync_chat_speakers(discussion: Discussion):
+    """Ensure the person the family belongs to exists in the diagram, and sync
+    the Subject speaker to who the user is on the case: keep person_id and the
+    display label (real name, else neutral default) in step so the chat
+    transcript and extraction prompt name the user, not "Client". A human
+    coach on the case speaks as no one in it."""
+    if not discussion.diagram:
+        return
+    diagram = discussion.diagram
+    diagram_data = ensure_own_person(diagram)
     person_id, name = voice(discussion.user, diagram, diagram_data)
 
     user_speaker = Speaker.query.filter_by(
@@ -305,78 +314,3 @@ def sync_chat_speakers(discussion: Discussion):
             user_speaker.person_id = person_id
         if user_speaker.name != name:
             user_speaker.name = name
-
-
-def transcript_voices(utterances: list[dict]) -> list[dict]:
-    """The voices a diarized transcript holds, each with the first thing it
-    says — which is what the reader is shown when saying who is who."""
-    found: dict[str, dict] = {}
-    for utterance in utterances:
-        label = utterance.get("speaker", "Unknown")
-        if label not in found:
-            found[label] = {"label": label, "said": utterance.get("text", "")}
-    return list(found.values())
-
-
-def transcript_statements(
-    discussion: Discussion, utterances: list[dict], voices: dict[str, dict]
-) -> dict[str, Speaker]:
-    """Turn a diarized transcript into the discussion's speakers and
-    statements. `voices` says what each voice label is; a label the caller did
-    not name is a subject called by its own label."""
-    speakers: dict[str, Speaker] = {}
-    for order, utterance in enumerate(utterances):
-        label = utterance.get("speaker", "Unknown")
-        if label not in speakers:
-            said = voices.get(label, {})
-            speaker = Speaker(
-                discussion_id=discussion.id,
-                name=said.get("name") or label,
-                type=SpeakerType(said.get("type", SpeakerType.Subject)),
-                person_id=said.get("person_id"),
-            )
-            db.session.add(speaker)
-            db.session.flush()
-            speakers[label] = speaker
-        db.session.add(
-            Statement(
-                discussion_id=discussion.id,
-                speaker_id=speakers[label].id,
-                text=utterance.get("text", ""),
-                order=order,
-            )
-        )
-    return speakers
-
-
-def create_recording(
-    diagram: Diagram,
-    utterances: list[dict],
-    voices: dict[str, dict],
-    title: str,
-    date: datetime.date | None,
-) -> Discussion:
-    """A recorded session read into the record as a conversation like any other
-    (R-0267). The clinician's voice becomes the coach's side of the thread, so
-    the thread reads the way a chat session does and can be coded."""
-    discussion = Discussion(
-        user_id=auth.current_user().id,
-        diagram_id=diagram.id,
-        title=title,
-        title_set_by_user=True,
-        kind=DiscussionKind.Recording,
-        discussion_date=date,
-    )
-    db.session.add(discussion)
-    db.session.flush()
-    speakers = transcript_statements(discussion, utterances, voices)
-    expert = next((s for s in speakers.values() if s.type == SpeakerType.Expert), None)
-    subject = next(
-        (s for s in speakers.values() if s.type == SpeakerType.Subject), None
-    )
-    if expert is None or subject is None:
-        raise ValueError("A recording needs one clinician voice and one client voice")
-    discussion.chat_ai_speaker_id = expert.id
-    discussion.chat_user_speaker_id = subject.id
-    db.session.commit()
-    return discussion

@@ -29,6 +29,7 @@ import click
 from flask import current_app
 
 from btcopilot import clock, profile, record
+from btcopilot.admin import fd381catchup
 from btcopilot.admin.guard import writes
 from btcopilot.admin.output import rows_option
 from btcopilot.coachmodel import model_for
@@ -198,10 +199,8 @@ def chosen(diagram: Diagram, event: dict, writes: tuple | None) -> Why | None:
 
 
 def scribed(diagram_id: int) -> tuple | None:
-    """The event history of a record the scribe wrote, a coder's copy not
-    deleted; None for any other record."""
-    if db.session.get(Diagram, diagram_id).deleted_at is not None:
-        return None
+    """The event history of a record the scribe wrote, a coder's copy; None
+    for any other record."""
     if not Change.query.filter_by(diagram_id=diagram_id, author=Author.Review).first():
         return None
     return history(diagram_id)
@@ -236,9 +235,10 @@ def thread(change: Change, cut: Cut | None, coding: Coding | None) -> str:
     was written from, when the copy still has its coding."""
     last = db.session.get(Statement, change.statement_id)
     if cut is None:
-        said = Statement.query.join(Discussion).filter(
+        said = Statement.query.join(Statement.discussion).filter(
             Discussion.diagram_id == last.discussion.diagram_id,
             Discussion.user_id == last.discussion.user_id,
+            Discussion.coached,
         )
         ordered = sorted(
             said, key=lambda s: (s.discussion.created_at, s.discussion_id, s.order or 0, s.id)
@@ -406,11 +406,11 @@ def redate():
 @rows_option
 def plan(diagram_id, plans, fresh):
     """One model call per event at a stand-in date, on every record but the
-    scratch copies, coders' copies included; saves what each call would write,
-    with the kind of date it judged, and writes nothing to any record. The plan
-    is saved after every event. An event whose call fails, or whose write the
-    event tool refuses, is kept in the plan as failed with its error and is
-    never applied. A rerun continues the newest plan not yet applied and calls
+    scratch copies and the deleted, coders' copies included; saves what each call
+    would write, with the kind of date it judged, and writes nothing to any
+    record. The plan is saved after every event. An event whose call fails, or
+    whose write the event tool refuses, is kept in the plan as failed with its
+    error and is never applied. A rerun continues the newest plan not yet applied and calls
     the model again only for its failed events and the events it does not hold;
     an event planned without a failure is never called again."""
     query = Diagram.query.filter(Diagram.scratch.is_(False))
@@ -426,7 +426,7 @@ def plan(diagram_id, plans, fresh):
     else:
         saved = loaded(path)
     held = {(e["diagram"], str(e["event"])): e for e in saved["events"]}
-    for diagram in query.order_by(Diagram.id):
+    for diagram in fd381catchup.living(query.order_by(Diagram.id).all()):
         writes = scribed(diagram.id)
         for event in diagram.get_diagram_data().events:
             key = (diagram.id, str(event["id"]))
@@ -523,6 +523,9 @@ def applied(entry: dict, made: str) -> dict:
     if entry["left"]:
         return entry
     diagram = db.session.get(Diagram, entry["diagram"])
+    deleted = fd381catchup.deleted(diagram)
+    if deleted:
+        return dict(entry, left=deleted.value)
     event = next(
         (e for e in diagram.get_diagram_data().events if e["id"] == entry["event"]), None
     )

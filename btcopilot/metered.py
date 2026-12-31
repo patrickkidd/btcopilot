@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from btcopilot.extensions import db
 from btcopilot.llmutil import (
+    RESPONSE_MODEL,
     Billed,
     Served,
     Spent,
@@ -96,9 +97,8 @@ class Metered:
         effort: str | None = None,
     ):
         named = {} if effort is None else {"effort": effort}
-        started = self._begin()
-        with self._billed(started):
-            parsed = gemini_structured_sync(
+        return self._parsed(
+            lambda: gemini_structured_sync(
                 prompt,
                 response_format,
                 model=model,
@@ -106,6 +106,25 @@ class Metered:
                 limit=limit,
                 **named,
             )
+        )
+
+    def asked(self, prompt: str, response_format, schema: dict, limit: int):
+        """A structured answer from the response model, the one a file is
+        read on."""
+        return self._parsed(
+            lambda: gemini_structured_sync(
+                prompt,
+                response_format,
+                schema=schema,
+                limit=limit,
+                model=RESPONSE_MODEL,
+            )
+        )
+
+    def _parsed(self, call: Callable):
+        started = self._begin()
+        with self._billed(started):
+            parsed = call()
         self._write(parsed.served, parsed.spent, started, 0)
         return parsed.value
 
@@ -131,9 +150,11 @@ class Metered:
             self._write(paid.served, paid.spent, started, 0)
             raise
 
-    def transcribed(self, model: str, seconds: float):
-        """A transcription, billed by the length of the audio, not by tokens."""
-        self._row(Served(model), Spent(), heard(model, seconds), 0, 0)
+    def transcribed(self, model: str, seconds: float, asked: str):
+        """A transcription by `model`, billed by the length of the audio, not
+        by tokens, at the price of the model `asked` for: a model AssemblyAI
+        answers with that has no price here never fails the call (R-1022)."""
+        self._row(Served(model), Spent(), heard(asked, seconds), 0, 0)
 
     def _write(self, served: Served, spent: Spent, started: float, tool_calls: int):
         self.spent.add(spent)

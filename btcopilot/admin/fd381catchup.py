@@ -50,6 +50,10 @@ class RegroupWhy(enum.StrEnum):
         "group: the app's clusters are set aside with no call"
     )
     Current = "the grouping cache key is the stored one"
+    Model = (
+        "the cluster model changed: the app's clusters are grouped again, one grouping "
+        "call, a second when the first answer is refused"
+    )
     Empty = "nothing to group and no cluster of the app's drawn"
 
 
@@ -71,12 +75,14 @@ class Marked(enum.StrEnum):
 OURS = (Marked.Marking, Marked.Set)
 
 
-REGROUPS = (RegroupWhy.Called, RegroupWhy.Uncalled)
+REGROUPS = (RegroupWhy.Called, RegroupWhy.Uncalled, RegroupWhy.Model)
+CALLS = (RegroupWhy.Called, RegroupWhy.Model)
 MARKS = (MarkWhy.Before,)
 
 
 class Skipped(enum.StrEnum):
     Gone = "the diagram is gone"
+    Deleted = "its owner deleted the diagram"
     Owner = "its owner is not the plan's"
     Regrouped = "a turn regrouped it since the plan"
     Rewritten = "the coach wrote every card again since the plan"
@@ -153,6 +159,55 @@ def planned(diagram: Diagram, since: datetime.datetime, cost: float | None) -> d
     }
 
 
+def stamp() -> str:
+    return datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S")
+
+
+def instance(folder: str) -> pathlib.Path:
+    return pathlib.Path(current_app.instance_path) / folder
+
+
+def save(
+    rows: list[dict],
+    made: str,
+    deployed: datetime.datetime,
+    cost: float | None,
+    folder: pathlib.Path,
+    name: str,
+    turn: str = TURN,
+) -> pathlib.Path:
+    """The plan `apply` and `undo` take: when it was made, the deploy it
+    follows, the cost of one grouping call, the turn id template its writes
+    carry, and one entry per record."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}-{made}.json"
+    path.write_text(
+        json.dumps(
+            {
+                "made": made,
+                "deployed": deployed.isoformat(),
+                "per_call_usd": cost,
+                "turn": turn,
+                "diagrams": rows,
+            },
+            indent=2,
+        )
+    )
+    return path
+
+
+def estimated(rows: list[dict], measured: ModelCall | None) -> str:
+    calls = sum(row["regroup_why"] in CALLS for row in rows)
+    if not measured:
+        return f"{calls} grouping calls; no grouping call in the ledger to estimate from"
+    cost = float(measured.cost_usd)
+    return (
+        f"estimated ${cost * calls:.4f}: {calls} grouping calls at ${cost:.4f}, the "
+        f"last grouping call in the ledger ({measured.model}, "
+        f"{measured.created_at:%Y-%m-%d}); a refused answer is asked once more"
+    )
+
+
 def said_to(as_json: bool, *lines: str) -> None:
     """Lines after the table: under it, or apart from the JSON so it still
     parses."""
@@ -177,8 +232,8 @@ def said_to(as_json: bool, *lines: str) -> None:
 )
 @click.option("--json", "as_json", is_flag=True, help="Print JSON, not a table.")
 def plan(deployed, diagram_id, plans, as_json):
-    """Decide, for every record but the scratch copies, whether the catch-up
-    regroups it (its grouping cache key differs from the stored one) and
+    """Decide, for every record but the scratch copies and the deleted, whether
+    the catch-up regroups it (its grouping cache key differs from the stored one) and
     whether it marks its case report out of date (a card on it was last
     written before the deploy),
     with the grouping's cost estimated from the last grouping call in the
@@ -191,22 +246,9 @@ def plan(deployed, diagram_id, plans, as_json):
     )
     measured = per_call()
     cost = float(measured.cost_usd) if measured else None
-    made = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%S")
-    rows = [planned(diagram, deployed, cost) for diagram in found]
-    folder = plans or pathlib.Path(current_app.instance_path) / PLANS
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"fd381-catchup-{made}.json"
-    path.write_text(
-        json.dumps(
-            {
-                "made": made,
-                "deployed": deployed.isoformat(),
-                "per_call_usd": cost,
-                "diagrams": rows,
-            },
-            indent=2,
-        )
-    )
+    made = stamp()
+    rows = [planned(diagram, deployed, cost) for diagram in living(found)]
+    path = save(rows, made, deployed, cost, plans or instance(PLANS), "fd381-catchup")
     columns = [
         "diagram",
         "owner",
@@ -217,18 +259,7 @@ def plan(deployed, diagram_id, plans, as_json):
         "estimate_usd",
     ]
     emit([{**row, "plan": str(path)} for row in rows], [*columns, "plan"], as_json)
-    calls = sum(row["regroup_why"] == RegroupWhy.Called for row in rows)
-    said_to(
-        as_json,
-        f"saved {path}",
-        (
-            f"estimated ${cost * calls:.4f}: {calls} grouping calls at ${cost:.4f}, the "
-            f"last grouping call in the ledger ({measured.model}, "
-            f"{measured.created_at:%Y-%m-%d}); a refused answer is asked once more"
-            if measured
-            else f"{calls} grouping calls; no grouping call in the ledger to estimate from"
-        ),
-    )
+    said_to(as_json, f"saved {path}", estimated(rows, measured))
 
 
 plan = writes(plan)
@@ -301,15 +332,38 @@ def ran(diagram_id: int, turn_id: str) -> bool:
     )
 
 
+def turn_of(saved: dict, diagram_id: int) -> str:
+    return saved.get("turn", TURN).format(diagram_id, saved["made"])
+
+
+def due(entry: dict, diagram: Diagram, data: DiagramData) -> bool:
+    """Whether a planned regroup still has a reason to run: a model change
+    regroups as planned, a cache key regroups only while it differs."""
+    return entry["regroup_why"] == RegroupWhy.Model or clusters.behind(diagram, data)
+
+
 def deployed_of(saved: dict) -> datetime.datetime:
     return datetime.datetime.fromisoformat(saved["deployed"])
 
 
+def deleted(diagram: Diagram) -> Skipped | None:
+    """A diagram its owner deleted is only hidden, and a catch-up would pay to
+    change what nobody sees."""
+    return None if diagram.deleted_at is None else Skipped.Deleted
+
+
+def living(diagrams: list[Diagram]) -> list[Diagram]:
+    return [diagram for diagram in diagrams if not deleted(diagram)]
+
+
 def unowned(entry: dict, diagram: Diagram | None) -> Skipped | None:
-    """Why a plan entry is not written at all: its diagram is gone, or is
-    not the one the plan was made on, as a plan from another database."""
+    """Why a plan entry is not written at all: its diagram is gone or deleted
+    by its owner, or is not the one the plan was made on, as a plan from
+    another database."""
     if diagram is None:
         return Skipped.Gone
+    if deleted(diagram):
+        return Skipped.Deleted
     if owner_of(diagram) != entry["owner"]:
         return Skipped.Owner
     return None
@@ -325,11 +379,10 @@ def owed(entry: dict, saved: dict, marks: dict[str, str]) -> tuple[bool, bool]:
     if unowned(entry, diagram):
         return False, False
     data = diagram.get_diagram_data()
-    turn_id = TURN.format(diagram.id, saved["made"])
     regroup = (
         entry["regroup"]
-        and not ran(diagram.id, turn_id)
-        and clusters.behind(diagram, data)
+        and not ran(diagram.id, turn_of(saved, diagram.id))
+        and due(entry, diagram, data)
     )
     mark = (
         entry["mark"]
@@ -339,14 +392,13 @@ def owed(entry: dict, saved: dict, marks: dict[str, str]) -> tuple[bool, bool]:
     return regroup, mark
 
 
-def caught_up(entry: dict, made: str, regroup: bool, marks: bool) -> None:
+def caught_up(entry: dict, turn_id: str, regroup: bool, marks: bool) -> None:
     """One planned record's writes: the regroup through the function a coach
     turn runs, then the mark. A grouping the record refuses at the write
     keeps the groups already there, as a turn's does, and is written down as
     failed, so the rest of the plan goes on."""
     diagram = find(entry["diagram"])
     if regroup:
-        turn_id = TURN.format(diagram.id, made)
         try:
             clusters.sync(
                 diagram.id,
@@ -393,7 +445,6 @@ def state(entry: dict, saved: dict, marks: dict[str, str]) -> dict:
     whether its stored grouping is what `sync` stores on its own path: the
     grouping cache key sync computes now, and no cluster written by anything
     else after it."""
-    made = saved["made"]
     diagram = db.session.get(Diagram, entry["diagram"])
     row = {
         "diagram": entry["diagram"],
@@ -414,7 +465,7 @@ def state(entry: dict, saved: dict, marks: dict[str, str]) -> dict:
     if skipped:
         return {**row, "skipped": skipped.value}
     data = diagram.get_diagram_data()
-    turn_id = TURN.format(diagram.id, made)
+    turn_id = turn_of(saved, diagram.id)
     regrouped = logged(diagram.id, turn_id)
     taken = record.undone(diagram.id)
     undone = (
@@ -428,9 +479,9 @@ def state(entry: dict, saved: dict, marks: dict[str, str]) -> dict:
             lost = failed(turn_id) or not regrouped
         else:
             lost = False
-            if not behind:
+            if not due(entry, diagram, data):
                 notes.append(Skipped.Regrouped.value)
-        regroup_done = not lost and (bool(regrouped) or not behind)
+        regroup_done = not lost and (bool(regrouped) or not due(entry, diagram, data))
         if regroup_done or lost:
             same = (
                 regroup_done
@@ -481,7 +532,7 @@ def same_as_turn(rows: list[dict]) -> str:
 
 def outcome(row: dict) -> str:
     """What came of one planned record, one outcome each."""
-    if row["skipped"] in (Skipped.Gone, Skipped.Owner):
+    if row["skipped"] in (Skipped.Gone, Skipped.Deleted, Skipped.Owner):
         return "skipped"
     if row["undone"]:
         return "taken back"
@@ -497,6 +548,24 @@ def completed(rows: list[dict]) -> str:
         f"{counts.count(one)} {one}"
         for one in ("done", "failed", "taken back", "skipped", "not yet written")
     )
+
+
+APPLIED = [
+    "diagram",
+    "owner",
+    "regroup",
+    "mark",
+    "marked",
+    "done",
+    "failed",
+    "undone",
+    "same_as_turn",
+    "groups",
+    "changes",
+    "cost_usd",
+    "skipped",
+]
+UNDONE = ["diagram", "change", "turn", "undone", "taken_back", "refused"]
 
 
 @click.command("apply")
@@ -533,6 +602,16 @@ def apply(path, diagram_id, limit, as_json):
     came of it, its change rows and the dollars its calls cost, then whether
     every stored grouping is what a turn stores and whether every record was
     written."""
+    rows, lines = applied(path, diagram_id, limit)
+    emit(rows, APPLIED, as_json)
+    said_to(as_json, *lines)
+
+
+def applied(
+    path: pathlib.Path, diagram_id: int | None, limit: int | None
+) -> tuple[list[dict], list[str]]:
+    """A saved plan written, and each planned record as it then stands, with
+    R-0772's two statements."""
     saved = loaded(path)
     entries = touched(saved, diagram_id)
     marks = kept(path)
@@ -545,30 +624,14 @@ def apply(path, diagram_id, limit, as_json):
             if left[1]:
                 marks[str(entry["diagram"])] = Marked.Marking
                 keep(path, marks)
-            caught_up(entry, saved["made"], *left)
+            caught_up(entry, turn_of(saved, entry["diagram"]), *left)
             if left[1]:
                 marks[str(entry["diagram"])] = Marked.Set
                 keep(path, marks)
             written += 1
     whole = {e["diagram"]: state(e, saved, marks) for e in touched(saved, None)}
-    columns = [
-        "diagram",
-        "owner",
-        "regroup",
-        "mark",
-        "marked",
-        "done",
-        "failed",
-        "undone",
-        "same_as_turn",
-        "groups",
-        "changes",
-        "cost_usd",
-        "skipped",
-    ]
-    emit([whole[e["diagram"]] for e in entries], columns, as_json)
     rows = list(whole.values())
-    said_to(as_json, same_as_turn(rows), completed(rows))
+    return [whole[e["diagram"]] for e in entries], [same_as_turn(rows), completed(rows)]
 
 
 apply = writes(apply)
@@ -628,6 +691,11 @@ def undo(path, diagram_id, yes):
     it is and says why; the rest go on. An undone plan is not written again;
     a new plan is. Without --yes it prints what each row would take back and
     writes nothing."""
+    return UNDONE, undone(path, diagram_id, yes)
+
+
+def undone(path: pathlib.Path, diagram_id: int | None, yes: bool) -> list[dict]:
+    """What a saved plan's apply wrote, taken back, or only previewed."""
     saved = loaded(path)
     marks = kept(path)
     rows = []
@@ -654,12 +722,12 @@ def undo(path, diagram_id, yes):
         taken = record.undone(diagram.id)
         changes = [
             c
-            for c in logged(diagram.id, TURN.format(diagram.id, saved["made"]))
+            for c in logged(diagram.id, turn_of(saved, diagram.id))
             if c.id not in taken
         ]
         if changes:
             rows += taken_back(diagram, changes, yes)
-    return ["diagram", "change", "turn", "undone", "taken_back", "refused"], rows
+    return rows
 
 
 undo = writes(undo)

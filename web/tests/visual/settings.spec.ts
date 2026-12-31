@@ -756,7 +756,18 @@ test.describe("the coding and quality sections", () => {
       (url) => url.pathname === "/review/codings/7/thread",
       (route) =>
         route.fulfill({
-          json: { coding_id: 7, cut_id: 1, diagram_id: coded, done_at: null, meeting_date: null, session, cut_day: "Sep 29", agreed: null, turns: [] },
+          json: {
+            coding_id: 7,
+            cut_id: 1,
+            start_statement_id: 1,
+            diagram_id: coded,
+            done_at: null,
+            meeting_date: null,
+            session,
+            cut_day: "Sep 29",
+            agreed: null,
+            turns: [{ id: 1, order: 1, who: "Dana", client: true, recorded: false, text: "We moved to the coast.", said: [], above: false }],
+          },
         }),
     );
     await row(page, "Your coding task").click();

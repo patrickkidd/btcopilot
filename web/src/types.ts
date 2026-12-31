@@ -364,6 +364,9 @@ export enum StatementKind {
 export interface Attached {
   attachment_name: string | null;
   attachment_text: string | null;
+  /** The session a sent recording's turns are kept in; null on every other
+   * message (R-1017). */
+  recording_session_id: number | null;
 }
 
 export interface Statement extends Attached {
@@ -536,13 +539,6 @@ export interface Utterance {
 export interface Voice {
   label: string;
   said: string;
-}
-
-/** Who a voice turns out to be. The clinician's lines become the coach's side
- * of the thread; the client's become the reader's. */
-export enum VoiceRole {
-  Clinician = "expert",
-  Client = "subject",
 }
 
 /** A session is a chat with the coach, a recording read in, or a note the
@@ -898,6 +894,8 @@ export interface CodingTurn {
   /** The client's turn, drawn as the user's bubble; otherwise the coach's. */
   client: boolean;
   text: string;
+  /** A turn of talk in a recording, drawn under its speaker's name (R-1018). */
+  recorded: boolean;
   /** What the coder typed about this turn, each with what the scribe wrote
    * from those words, oldest first. */
   said: Said[];
@@ -915,6 +913,9 @@ export interface Agreed {
 export interface CodingThread {
   coding_id: number;
   cut_id: number;
+  /** The cut's first line, where the thread opens before anything is coded;
+   * the lines above it are there to scroll up to. */
+  start_statement_id: number;
   diagram_id: number;
   done_at: string | null;
   meeting_date: string | null;

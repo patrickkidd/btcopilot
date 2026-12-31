@@ -2,9 +2,26 @@
 
 **Purpose**: Dated record of prompt engineering decisions, experiments, and lessons learned, from the extraction pipeline era through the coach. Entries are never rewritten; the newest entry wins.
 
-**Last Updated**: 2026-12-03 (the open vote's text: sentence one says what unites an item's options)
+**Last Updated**: 2026-12-30 (the speaker suggestions name every speaker, on Gemini 3.8 Flash)
 
 ---
+
+## FD-395 — the speaker suggestions name every speaker, on Gemini 3.8 Flash (2026-12-29)
+
+R-1035, R-1038, R-1048, R-1051. This replaces, for the speaker call, the model named in the entry below and the rule against guessing in the entry of November 2026.
+- Change: the call may also answer a new person under the name heard, a name for a person who has none in the diagram, and the clinician's name. When two people in the diagram share a name, a relation said in the recording decides between them. A name said for someone present that is tied to no voice goes to the likeliest voice, once each, and the answer lists every such name. Person 1, Person 2 come from the server, never from the model. The private and the open copy ask for the same answers.
+- Trial: eight invented cases, 17 speakers, one try each on the second wording. Opus 5.6 17 of 17, Sonnet 5.6 16, Gemini 3.8 Flash 16, Gemini 3.5 Flash-Lite 15. Claude ran on the subscription; the 16 Gemini calls cost $0.0347. The trial came before the rule about names tied to no voice.
+- Eval: `btcopilot/tests/live/test_speakers.py` carries the trial's cases. The father and son with one first name fail on Claude; the Gemini model has not run the eval.
+
+## FD-395 — every call moves to the newest model of its class (2026-12-29)
+
+R-1039. A model change only: no prompt wording changed, and no model call was made for it.
+- Opus 5.6 (`claude-opus-5-6`) now answers what Opus 5.5 answered: the coach's turn, the case report, the catch-ups, reading a file and suggesting who each speaker is. Its refusals fall back to Opus 5.5, then Opus 5, then Opus 4.8.
+- Sonnet 5.6 (`claude-sonnet-5-6`) is the `sonnet` alias, so the side-by-side default and the review ballot's writer run on it.
+- Gemini 3.5 Flash-Lite (`gemini-3.5-flash-lite`) now runs cluster detection, the sitting's title and summary, and the titles command; its output costs 2.50 a million tokens against 1.50 on 3.1 Flash-Lite.
+- Gemini 3.8 Flash (`gemini-3.8-flash`) is now the Gemini text default, the calibration call and the coach eval judge, which ran on 2.5 Flash.
+- Haiku 5.5 (`claude-haiku-5-5`) answers every Gemini-named call on a Bedrock machine, and, unlike Haiku 4.5, is sent adaptive thinking and an effort.
+- Not yet measured: the live evals of each call have not been run on the new models.
 
 ## FD-393 — the open vote's text: sentence one says what unites an item's options (2026-12-03)
 
@@ -1720,3 +1737,10 @@ both a target and a third person. Not yet measured live: no model calls were mad
 - 2026-10-07 (FD-372): the back block and the open-questions fragment (public and private) no longer put the person's todo first when they come back (R-0815, R-0803): with something new, the coach follows it; with nothing, it offers the todo once as one of two doors; not taken up, it is let go. Live cases on the subscription, $0: back with nothing, the todo offered with another door, 0 of 3 on the old prompt, 3 of 3 on the new; back with news of a call, the reply not led by the todo and engaging the call, 0 of 3 old, 3 of 3 new; back with the answer, recorded and closed, passes on the new. Both prompt goldens re-captured.
 - 2026-10-08 (worker job 027, the couple card): the case report paragraph of the impressions fragment (public and private alike) gains one sentence on what to ask when the diagram holds little about the person's own marriage, the smallest set of the questions job 023 drew from Kerr and Bowen: the floor first (when they married, where each stands among their brothers and sisters, the children in order), then the first year or two of the marriage for each of them, then around each birth how each was doing and where they lived, then after a death or serious illness in either family what changed in their house over the two years after; in Kerr's order, one or two a turn, as openings come. The couple card itself now says what it still needs of that floor [R-0835]. No live eval ran: this machine has no model key and no Ollama; the sentence is to be proven on a logged thin-diagram case before it is counted as working. Both prompt goldens re-captured.
 [R-0833, R-0834, R-0835]
+
+### November 2026: Who each speaker in a recording is, suggested from what was said (FD-395)
+
+**Change** (2026-11-21): a new private prompt fragment, `speakers` (no public copy yet), for one structured call on the response model, the one a file is read on, with Claude's structured output option. It is given the diagram's people (id, full name, what they are to the person), who the user who sent the recording is in the diagram, and each speaker's first six utterances in order. For each speaker label it answers a person by id, the clinician, or nobody; for a person or the clinician, the words it rests on copied exactly and the label of who said them. Nobody whenever it would be guessing: never from the order of speaking, how much someone talks, or the user being in the diagram alone. In code, a guess whose words are not in that speaker's lines of the transcript, or that names an id not in the diagram, is dropped. The call is a model-calls row with purpose transcribe and is charged to the person's monthly tokens, as a file's read is.
+**Reason**: per R-1008 (suggested mappings based on the content) and R-1009 (no clinician needed).
+**Measured**: `btcopilot/tests/live/test_speakers.py`, an invented family and a three-speaker conversation, 2 of 3 stated, run through Claude Code (`claude -p` with the schema) on the subscription, claude-opus-5-5, $0: 3 of 3 twice (six of six runs). Each run: the speaker called "Tobias" by another suggested as Tobias with the words attributed to the one who said them, the speaker running the meeting suggested as the clinician, the speaker with nothing to go on left with no suggestion, and no id outside the diagram. Not yet run through the app's own API call.
+[R-1008, R-1009]

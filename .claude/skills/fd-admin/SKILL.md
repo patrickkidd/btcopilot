@@ -212,7 +212,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin diagrams redate plan`
 
-One model call per event at a stand-in date, on every record but the scratch copies, coders' copies included; saves what each call would write, with the kind of date it judged, and writes nothing to any record. The plan is saved after every event. An event whose call fails, or whose write the event tool refuses, is kept in the plan as failed with its error and is never applied. A rerun continues the newest plan not yet applied and calls the model again only for its failed events and the events it does not hold; an event planned without a failure is never called again.
+One model call per event at a stand-in date, on every record but the scratch copies and the deleted, coders' copies included; saves what each call would write, with the kind of date it judged, and writes nothing to any record. The plan is saved after every event. An event whose call fails, or whose write the event tool refuses, is kept in the plan as failed with its error and is never applied. A rerun continues the newest plan not yet applied and calls the model again only for its failed events and the events it does not hold; an event planned without a failure is never called again.
 
 Changes something: needs `--yes`.
 
@@ -236,7 +236,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin diagrams regroup`
 
-Regroup each record whose events, or the person's answers to when the most was going on, changed since its last grouping, or that has events to group and no groups. The dry run lists them and makes no model call; --apply makes the grouping calls a turn makes, one or two per record, each in the model-calls ledger, and writes each record's new grouping as one change row that `diagrams undo` takes back: the app's periods as the answer returns them, the ones it leaves out set aside, and the periods the person named written as theirs. Before the call, a stored period of the app's that fails a check is set aside. A record whose answers are both refused keeps the stored periods that pass, sets aside the app's that fail, names nothing after its years, is not regrouped by a turn until its events or answers change, and `failed` says so.
+Regroup each record whose events, or the person's answers to when the most was going on, changed since its last grouping, or that has events to group and no groups. The dry run lists them and makes no model call; --apply makes the grouping calls a turn makes, one or two per record, each in the model-calls ledger, and writes each record's new grouping as one change row that `diagrams undo` takes back: the app's periods as the answer returns them, the ones it leaves out set aside, and the periods the person named written as theirs. Before the call, a stored period of the app's that fails a check is set aside. A record whose answers are both refused keeps the stored periods that pass, sets aside the app's that fail, names nothing after its years, is not regrouped by a turn until its events or answers change, and `failed` says so. After the cluster model changes, --every takes every record with the app's clusters and events to group: its dry run saves a plan, prints the estimate from the last grouping call in the ledger and makes no call; --apply --plan regroups exactly the plan's records through the same clusters.sync a turn runs, one or two calls each, skipping one already regrouped under the plan, so a run cut short is finished by running it again; --undo --plan --yes takes the plan's change rows back.
 
 Changes something with `--apply`. Through `flask admin run`, the words also need `--yes`, even for the dry run.
 
@@ -245,6 +245,10 @@ Changes something with `--apply`. Through `flask admin run`, the words also need
 | `--diagram` | Only this record. |
 | `--apply` | Regroup the records listed; the default, --dry-run, lists them and makes no model call. |
 | `--by-name` | Only the records nobody on is the person they belong to, whose periods are now written about that person by name, never to "you" [Oracle: R-0935]. |
+| `--every` | Every record with the app's clusters, as after a change of the cluster model: the dry run saves a plan and makes no model call. |
+| `--plan` | With --apply or --undo: the plan file a dry run with --every saved. |
+| `--plans` | Where --every saves its plan; left out, regroup-plans in the instance folder. |
+| `--undo` | Take back what --apply --plan wrote. |
 | `--json` | Print JSON, not a table. |
 
 ### `flask admin diagrams remove-user <diagram_id> <email>`
@@ -314,7 +318,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin fd381-catchup plan`
 
-Decide, for every record but the scratch copies, whether the catch-up regroups it (its grouping cache key differs from the stored one) and whether it marks its case report out of date (a card on it was last written before the deploy), with the grouping's cost estimated from the last grouping call in the model-calls ledger. Makes no model call and changes no record; saves the plan that `apply` and `undo` take, and prints one row per record.
+Decide, for every record but the scratch copies and the deleted, whether the catch-up regroups it (its grouping cache key differs from the stored one) and whether it marks its case report out of date (a card on it was last written before the deploy), with the grouping's cost estimated from the last grouping call in the model-calls ledger. Makes no model call and changes no record; saves the plan that `apply` and `undo` take, and prints one row per record.
 
 Changes something: needs `--yes`.
 
@@ -539,7 +543,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin quality replay <discussion_id> <model> <reference_diagram_id>`
 
-Replay a session's words on MODEL onto a scratch record, score it against the record Patrick corrected, and append one ledger line. It spends on the model and writes scratch records. MODEL is a model alias; the coach's own is opus-5.5.
+Replay a session's words on MODEL onto a scratch record, score it against the record Patrick corrected, and append one ledger line. It spends on the model and writes scratch records. MODEL is a model alias; the coach's own is opus-5.6.
 
 Changes something: needs `--yes`.
 
@@ -556,7 +560,7 @@ Changes something: needs `--yes`.
 
 ### `flask admin quality replay-person <user_id> <model>`
 
-Replay the words of the live coach turns one person took, oldest first, on MODEL onto one scratch record that starts as their record stood before the first, score it against their record as it stood after the last, keep the pass and append one ledger line. A key a kept pass already holds is not run again. MODEL is a model alias; the coach's own is opus-5.5.
+Replay the words of the live coach turns one person took, oldest first, on MODEL onto one scratch record that starts as their record stood before the first, score it against their record as it stood after the last, keep the pass and append one ledger line. A key a kept pass already holds is not run again. MODEL is a model alias; the coach's own is opus-5.6.
 
 Changes something: needs `--yes`.
 

@@ -555,6 +555,8 @@ their pages https://claude.ai/artifact/FzfjSGH6EQVt61vC5R2DFi , https://claude.a
 
 **2026-10-08 (FD-375):** the reading is settled: a cluster is a loose hypothesis of a broader family process, none spans more than ten years, none is named by its years, one reading per family so none overlap, and the coach asks about the wider family around its years [R-0841 to R-0846]; DETECTION_VERSION 9. Details in doc/CLUSTERS.md; clusters also show as hypothesis chips on the case report's guess card (T-19).
 
+**2026-12-30 (FD-395, T-22):** the branch moves cluster detection from Gemini 3.1 Flash-Lite to Gemini 3.5 Flash-Lite with the other calls [R-1039, R-1043, R-1069]; the prompt is unchanged. One try on a fresh copy of production drew none of the five clusters the app had made on Patrick's own diagram. Not released. After the deploy the catch-up `flask admin diagrams regroup --every` regroups the stored clusters.
+
 ## T-7 · The drawn family and auto-arrange
 
 **Status:** off the path, on the list [R-0240].
@@ -683,6 +685,8 @@ in the private corpus under claude-user/skills/efficiency/.
 **Next action:** he restarts in bypass mode.
 **Updated:** 2026-10-02.
 
+**2026-12-30 (FD-395, T-22), added:** what he must notice is in the walk, and no walk goes out while an open choice would change it [R-1036, R-1037]; a model is chosen by a trial [R-1038]; nothing is shown to him that is about to be rebuilt [R-1045, R-1046]; questions are asked up front [R-1060]; GitGuardian's alert on the encrypted rulings is never raised with him [R-1067]; scope and the order of walks while a pull request is being finished [R-1073, R-1074].
+
 ## T-10 · Project memory: the two clocks, the flush, the trace
 
 **Status:** the two clocks are the working system of record; the trace and dashboard pages are kept for
@@ -765,6 +769,9 @@ warning and the setting written back without it (the check sits in the shadow ex
 since the rebase onto master's FD-368 work), never a failed turn; the sandbox's real mode needs no
 key on a Bedrock machine. Proof: one real Opus 5.5 call through the coach path on Bedrock
 answered; 949 unit tests passed at the build and 1086 after the rebase, with the web build green.
+Updated 2026-12-29 (FD-395, R-1039): the `sonnet` alias is Sonnet 5.6, the coach's default is
+Opus 5.6, and Haiku 5.5 answers the Gemini-named calls on a Bedrock machine, each mapped to its
+us. inference profile.
 **Live on the box:** droplet familydiagram-app at 209.38.135.250 in sfo3; five containers — the
 web app, the worker, Postgres, Redis and Caddy; secrets in a root-owned file every compose
 command passes; the migration chain rewritten in dependency order because Postgres refuses a
@@ -1136,3 +1143,12 @@ mockups in fd-corpus/design/baseline-pattern/; the seminar deck copy
 https://claude.ai/artifact/BjbxGxXajLLt2FohjUbXVK, section 6.
 **Next action:** FD-392 starts from his own statement of the concept.
 **Updated:** 2026-10-27.
+
+## T-22 · A recording of a conversation in the chat
+
+**Status:** built, pushed and checked by agents on branch FD-395 (draft PR 170); waiting on Patrick's walk on an iPhone; not merged, not released.
+**Decided:** a recording is made in the app or picked as an audio file, by anyone who may write to the diagram, with or without a clinician in it [R-1007 to R-1010, R-1012, R-1015]; it is one message the coach reads once, like an attached document [R-1011, R-1016]; a tap opens it as a chat thread, and its turns are a session of their own [R-1017, R-1031]; a cut can start or end on its lines [R-1018]; the message box shows it as one chip [R-1023 to R-1025, R-1034, R-1062, R-1063]; the drawer Who is each speaker, and changing speakers after sending [R-1026 to R-1030, R-1033, R-1054]; every speaker arrives with a suggested name, on Gemini 3.8 Flash [R-1035, R-1047, R-1048, R-1051]; the server keeps the sound until Send and for at most 30 days [R-1055 to R-1059, R-1061]; Pause and the time left [R-1053, R-1061, R-1066]; Go on recording [R-1068]. The choices made without Patrick, each with what was rejected, are in decisions/log.md, 2026-12-29 and 30.
+**Open:** (1) [verify] Patrick's walk on his iPhone, once, after the review and the remaining fixes are in [R-1074]. (2) [verify] on a real iPhone: a recording cut off without Stop, one in parts, and an hour with the phone locked. (3) [verify] how long the box takes to join long parts; over eight minutes the recording fails at Stop. (4) [build] before the deploy, a volume on the box for the recordings folder, so the disk backups leave it out [R-1061]. (5) [build] after the deploy, the cluster catch-up named in T-6. (6) [build] the faults listed in doc/KNOWN_DEFECTS.md, "Found 2026-12-30 by the checks of FD-395"; none is fixed in this unit. (7) [build] R-1051, R-1052 and R-1063 to R-1066 have no citing test yet; they are in exceptions.txt as TEST OWED.
+**Lives in:** branch FD-395, PR 170. Screens: doc/SCREENS.md, "A recording in the chat"; exact looks: doc/UI_SPEC.md. Routes and expiry: doc/API.md. Tables: doc/specs/DATA_MODEL.md. The box's folder: doc/PLATFORM_BUILD.md, deploy/README.md. Prompt and trial: doc/PROMPT_ENGINEERING_LOG.md. Server: btcopilot/routes/recordings.py, btcopilot/unsent.py, btcopilot/speakers.py, btcopilot/models/unsentrecording.py. Page: web/src/recorder.ts, keptrecording.ts, recording.ts, attachment.ts, attachedrow.ts. Tests: btcopilot/tests/test_recordings.py, test_unsent.py, live/test_speakers.py, and the join and row-lock tests in the integration suite. The unit's folder, with its purpose, briefs, reports and walks: workstreams/FD-395/ in the private corpus. The mockup "Recording in the message box": https://claude.ai/artifact/Uxi1Mxe3jH4E99Ef8EZp2B.
+**Next action:** the GitHub review of PR 170 and its fixes, then Patrick's one walk.
+**Updated:** 2026-12-30.

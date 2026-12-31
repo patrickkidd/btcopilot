@@ -325,6 +325,16 @@ def test_only_the_catch_up_moves_a_closed_question(kin):
 def test_a_question_changed_since_the_dry_run_is_not_moved(flask_app, tmp_path, kin, past):
     # R-0772
     filed(kin, "q1", "met", "person", "1", state="asked")
+    plan = dry(flask_app, tmp_path, calling(fact(past), story(past)))
+    before = stored(kin)
+    kin.deleted_at = datetime.datetime(2026, 12, 1)
+    db.session.commit()
+    assert [r["refused"] for r in apply(flask_app, plan)] == [
+        "its owner deleted the diagram"
+    ] * 3
+    assert stored(kin) == before
+    kin.deleted_at = None
+    db.session.commit()
     plan = dry(flask_app, tmp_path, calling())
     record.apply(
         kin.id,
@@ -529,4 +539,8 @@ def test_scratch_records_and_claude_test_accounts_are_left_out(flask_app, tmp_pa
     kin.user.username = "ann@example.com"
     kin.scratch = True
     db.session.commit()
+    assert catch_up(flask_app, "--plans", str(tmp_path), model=Model()) == []
+    kin.scratch = False
+    kin.deleted_at = datetime.datetime(2026, 12, 1)
+    filed(kin, "q1", "met", "person", "1", state="asked")
     assert catch_up(flask_app, "--plans", str(tmp_path), model=Model()) == []

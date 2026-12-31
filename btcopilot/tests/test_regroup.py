@@ -1,6 +1,7 @@
 """The regroup command catches up records whose clusters are behind their
 events, without waiting for the person's next turn."""
 
+import datetime
 import json
 
 from mock import patch
@@ -11,7 +12,14 @@ from btcopilot import clusters, diagramjson, record
 from btcopilot.admin import admin
 from btcopilot.clusters import ClusterListResponse, ModelCluster, compute_cache_key
 from btcopilot.extensions import db
-from btcopilot.models import Author, Diagram, ModelCall, Observation, ObservationKind
+from btcopilot.models import (
+    Author,
+    Change,
+    Diagram,
+    ModelCall,
+    Observation,
+    ObservationKind,
+)
 from btcopilot.toolbox import ToolName, Toolbox
 from btcopilot.schema import (
     Cluster,
@@ -61,9 +69,10 @@ def grouped_now(diagram) -> None:
 
 
 def test_the_dry_run_lists_records_behind_their_events_and_calls_no_model(
-    flask_app, family
+    flask_app, family, test_user_2
 ):
     # R-0772, R-0844
+    deleted(twin(test_user_2, family))
     with patch("btcopilot.metered.gemini_structured_sync") as asked:
         rows = regroup(flask_app)
     assert [(r["diagram"], r["why"], r["groups"]) for r in rows] == [
@@ -304,3 +313,100 @@ def test_a_write_from_a_stale_loaded_copy_applies_onto_what_landed_meanwhile(fla
     people = family.get_diagram_data().people
     assert people[0].get("primary") is True
     assert "Bo" in [p.get("name") for p in people]
+
+
+HARDER = ClusterListResponse(
+    clusters=[
+        ModelCluster(eventIds=[10, 11, 12, 13, 14, 15], name="A harder year", reason="r")
+    ]
+)
+
+
+def twin(user, family) -> Diagram:
+    """A second record with the family's events, made after the plan."""
+    diagram = Diagram(user_id=user.id, name="Twin", data=diagramjson.dumps({}))
+    db.session.add(diagram)
+    db.session.commit()
+    data = diagram.get_diagram_data()
+    source = family.get_diagram_data()
+    data.people, data.events, data.lastItemId = source.people, source.events, 15
+    diagram.set_diagram_data(data)
+    db.session.commit()
+    return diagram
+
+
+def grouped(*diagrams) -> None:
+    with patch(
+        "btcopilot.metered.gemini_structured_sync", return_value=parsed(GROUPED)
+    ):
+        for diagram in diagrams:
+            clusters.sync(diagram.id, turn_id="t0", user_id=diagram.user_id)
+    db.session.commit()
+
+
+def every(flask_app, tmp_path) -> list[dict]:
+    with patch("btcopilot.metered.gemini_structured_sync") as asked:
+        rows = regroup(flask_app, "--every", "--plans", str(tmp_path))
+    assert not asked.called
+    return rows
+
+
+def titles(diagram) -> list[str]:
+    db.session.expire_all()
+    return [c["title"] for c in db.session.get(Diagram, diagram.id).get_diagram_data().drawn_clusters()]
+
+
+def deleted(diagram) -> None:
+    diagram.deleted_at = datetime.datetime.utcnow()
+    db.session.commit()
+
+
+def test_every_dry_run_saves_a_plan_of_each_record_with_clusters_and_calls_no_model(
+    flask_app, tmp_path, family, test_user_2
+):
+    # R-0772
+    hidden = twin(test_user_2, family)
+    grouped(family, hidden)
+    deleted(hidden)
+    changes = Change.query.count()
+    rows = every(flask_app, tmp_path)
+    assert [r["diagram"] for r in rows] == [family.id]
+    saved = json.loads(open(rows[0]["plan"]).read())
+    assert [d["diagram"] for d in saved["diagrams"]] == [family.id]
+    assert titles(family) == ["A hard year, 1994"]
+    assert Change.query.count() == changes
+
+
+def test_every_apply_regroups_the_plans_records_once_and_undo_puts_them_back(
+    flask_app, tmp_path, family, test_user_2
+):
+    # R-0772
+    hidden = twin(test_user_2, family)
+    grouped(family, hidden)
+    plan = every(flask_app, tmp_path)[0]["plan"]
+    deleted(hidden)
+    later = twin(test_user_2, family)
+    grouped(later)
+
+    with patch(
+        "btcopilot.metered.gemini_structured_sync", return_value=parsed(HARDER)
+    ) as asked:
+        rows = regroup(flask_app, "--apply", "--plan", plan)
+    assert asked.call_count == 1
+    assert [(r["diagram"], r["done"], r["skipped"]) for r in rows] == [
+        (family.id, True, None),
+        (hidden.id, False, "its owner deleted the diagram"),
+    ]
+    assert rows[0]["failed"] is False
+    assert titles(family) == ["A harder year, 1994"]
+    assert titles(later) == ["A hard year, 1994"]
+    assert titles(hidden) == ["A hard year, 1994"]
+
+    with patch("btcopilot.metered.gemini_structured_sync") as asked:
+        again = regroup(flask_app, "--apply", "--plan", plan)
+    assert not asked.called
+    assert [r["done"] for r in again] == [True, False]
+
+    undone = regroup(flask_app, "--undo", "--plan", plan, "--yes")
+    assert undone and all(r["undone"] for r in undone)
+    assert titles(family) == ["A hard year, 1994"]

@@ -19,7 +19,7 @@ import pathlib
 import click
 
 from btcopilot import clock, coverage, profile, record
-from btcopilot.admin import setting
+from btcopilot.admin import fd381catchup, setting
 from btcopilot.admin.diagrams import find
 from btcopilot.admin.guard import writes
 from btcopilot.admin.output import rows_option
@@ -140,7 +140,7 @@ def said(diagram: Diagram) -> tuple[str, dict[int, Statement], dict[int, Stateme
     lines, mine, coach = [], {}, {}
     sessions = Discussion.query.filter_by(
         diagram_id=diagram.id, user_id=diagram.user_id
-    ).order_by(
+    ).filter(Discussion.coached).order_by(
         Discussion.created_at, Discussion.id
     )
     for discussion in sessions:
@@ -385,8 +385,9 @@ def order(name: str, args: dict) -> int:
 
 
 def real() -> list[Diagram]:
-    """Every record but the scratch copies and the claude-test accounts'."""
-    return (
+    """Every record but the scratch copies, the deleted and the claude-test
+    accounts'."""
+    return fd381catchup.living(
         Diagram.query.join(User, Diagram.user_id == User.id)
         .filter(Diagram.scratch.is_(False), User.username.notlike(TEST_ACCOUNTS))
         .order_by(Diagram.id)
@@ -648,6 +649,10 @@ def applied(path: pathlib.Path) -> list[dict]:
     the record no longer allows it."""
     plan = json.loads(path.read_text())
     diagram = find(plan["diagram"])
+    written = {**plan, "left_as_is": [], "dropped": []}
+    deleted = fd381catchup.deleted(diagram)
+    if deleted:
+        return [{**row, "refused": deleted.value} for row in shown(written)]
     for one in plan["moved"]:
         one["reason"] = move(diagram, one)
     for one in plan["facts"] + plan["stories"] + plan["todos"]:
@@ -655,7 +660,7 @@ def applied(path: pathlib.Path) -> list[dict]:
     counted = counted_from(diagram)
     for one in plan["asked_again"]:
         one["reason"] = ask_again(diagram, one, counted)
-    return shown({**plan, "left_as_is": [], "dropped": []})
+    return shown(written)
 
 
 @click.command("catch-up")

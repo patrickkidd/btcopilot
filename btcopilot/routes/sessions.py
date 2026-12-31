@@ -23,6 +23,7 @@ from btcopilot.models import (
     Discussion,
     DiscussionKind,
     ShadowTurn,
+    SpeakerType,
     Statement,
     StatementKind,
 )
@@ -35,7 +36,17 @@ from btcopilot.discussions import (
     sync_chat_speakers,
     utc_iso,
 )
-from btcopilot import attachments, chips, clock, toolnames, turns, turnstore
+from btcopilot import (
+    attachments,
+    chips,
+    clock,
+    speakers,
+    toolnames,
+    unsent,
+    transcription,
+    turns,
+    turnstore,
+)
 from btcopilot.toolbox import excerpt, said_in, said_with
 from btcopilot.turnlog import TurnEventKind
 
@@ -51,7 +62,8 @@ def statements_payload(statements: list[Statement], user) -> list[dict]:
     calls that led to it, and the words of a turn that never answered carry the
     calls it made before it failed, marked unfinished with why it stopped. A
     coach reply also says how many shadow replies its turn has, and the words
-    of a turn the person stopped say so (R-0636)."""
+    of a turn the person stopped say so (R-0636). A message that carried a
+    recording names the recording's session (R-1017)."""
     turn_ids = {s.turn_id for s in statements if s.turn_id}
     kept = turnstore.kept(turn_ids)
     # a turn whose worker died kept nothing; ended here, it can be tried again
@@ -62,6 +74,11 @@ def statements_payload(statements: list[Statement], user) -> list[dict]:
         db.session.query(ShadowTurn.turn_id, func.count())
         .filter(ShadowTurn.turn_id.in_(turn_ids))
         .group_by(ShadowTurn.turn_id)
+    )
+    recorded = dict(
+        db.session.query(Discussion.sent_in_statement_id, Discussion.id).filter(
+            Discussion.sent_in_statement_id.in_([s.id for s in statements])
+        )
     )
     out = []
     for s in statements:
@@ -93,6 +110,7 @@ def statements_payload(statements: list[Statement], user) -> list[dict]:
                 "case": s.told_case,
                 "digest": s.digest,
                 "turn_id": s.turn_id,
+                "recording_session_id": recorded.get(s.id),
                 "feedback": shadowed.get(s.turn_id, 0) if coach else 0,
                 "tools": (
                     [
@@ -181,33 +199,47 @@ def _start(
     discussion: Discussion,
     statement: str,
     zone: str | None,
-    attached: attachments.File | None,
+    attached: attachments.File | transcription.Recording | None,
     turn_id: str | None,
 ):
     """The words are stored and the turn is handed to the worker, which answers
     at its own pace. The page follows it on /turns/<id>/events; nothing waits
-    here, because a turn takes longer than a request may."""
+    here, because a turn takes longer than a request may. A recording is
+    written out as text first, and from there is a text file (R-1011). A try
+    again of a recording already stored is not read again: AssemblyAI's copy
+    went when it was stored, and the stored words are handed back (R-0182)."""
     require_write_access(discussion.diagram)
+    heard = attached if isinstance(attached, transcription.Recording) else None
     sync_chat_speakers(discussion)
     if zone and discussion.user.timezone != zone:
         discussion.user.timezone = zone
     db.session.commit()
+    if heard:
+        heard.hold()
+        if turn_id and turns.sent(discussion, turn_id):
+            heard = attached = None
+        else:
+            attached = heard.read(discussion.diagram, auth.current_user().id)
     try:
-        return (
-            jsonify(turns.start(discussion, statement, zone, attached, turn_id)),
-            202,
-        )
+        started = turns.start(discussion, statement, zone, attached, turn_id)
     except (turns.Busy, turns.Unfinished) as refused:
         abort(409, description=str(refused))
+    if heard:
+        heard.done(discussion.diagram_id, started["turn_id"])
+        unsent.cleared(heard.row, started["turn_id"])
+    return jsonify(started), 202
 
 
-def _statement_text() -> tuple[str, str | None, attachments.File | None, str | None]:
+def _statement_text() -> tuple[
+    str, str | None, attachments.File | transcription.Recording | None, str | None
+]:
     """The words, the browser's IANA time zone sent beside them, so the
     coach's day is the person's; a zone the server does not know is left out
     and the day is UTC's [Oracle: R-0760]. As a multipart form the words may
     carry one file, checked here before anything is stored or spent
-    [Oracle: R-0830]. The turn id is the one the page made for these words,
-    the same on every try again of them [Oracle: R-0182]."""
+    [Oracle: R-0830], or one recording, by its transcript (R-1016). The turn
+    id is the one the page made for these words, the same on every try again
+    of them [Oracle: R-0182]."""
     kind = request.headers.get("Content-Type", "")
     if kind == "application/json":
         body, attached = request.json, None
@@ -216,7 +248,12 @@ def _statement_text() -> tuple[str, str | None, attachments.File | None, str | N
             abort(413, description=attachments.TOO_BIG)
         body = request.form
         file = request.files.get("file")
-        attached = attachments.File(file.filename, file.read()) if file else None
+        if file:
+            attached = attachments.File(file.filename, file.read())
+        elif "recording" in body:
+            attached = transcription.Recording(body)
+        else:
+            attached = None
     else:
         abort(
             415,
@@ -295,8 +332,8 @@ def session_index():
 def session_create():
     """A new session belongs to the diagram the app is on, not to whichever one
     happens to be free. A note is a session of its own, which only a
-    professional starts (R-0281); a recording arrives by its own route because
-    it carries a transcript with it."""
+    professional starts (R-0281); a recording is no session of its own, it
+    goes with a message, as a file does (R-1016)."""
     body = request.get_json(silent=True) or {}
     unknown = set(body) - {"kind"}
     if unknown:
@@ -312,21 +349,67 @@ def session_create():
     return jsonify(session_payload(made)), 201
 
 
-@bp.route("/sessions/<int:session_id>")
-def session_get(session_id: int):
-    discussion = owned_session(session_id)
+def recording_session(session_id: int) -> Discussion | None:
+    """A recording's session, read by whoever may read the message it was
+    sent in (R-1017); None for any other session."""
+    found = db.session.get(Discussion, session_id)
+    if found is None or found.sent_in is None:
+        return None
+    owned_session(found.sent_in.discussion_id)
+    return found
+
+
+def lines_payload(discussion: Discussion) -> dict:
     payload = session_payload(discussion)
     payload["statements"] = statements_payload(
         discussion.statements, auth.current_user()
     )
-    return jsonify(payload)
+    return payload
+
+
+def recording_payload(discussion: Discussion) -> dict:
+    """The recording's session, each line with its speaker, and the people
+    the page must ask a name for (R-1017, R-1030, R-1035)."""
+    payload = lines_payload(discussion)
+    payload["unnamed_person_ids"] = speakers.unnamed(
+        discussion.diagram.get_diagram_data()
+    )
+    for line, s in zip(payload["statements"], discussion.statements):
+        line["speaker_id"] = s.speaker_id
+        line["speaker_person_id"] = s.speaker.person_id
+        line["speaker_name"] = s.speaker.name
+        line["speaker_type"] = SpeakerType(s.speaker.type).value
+    return payload
+
+
+@bp.route("/sessions/<int:session_id>")
+def session_get(session_id: int):
+    recording = recording_session(session_id)
+    if recording:
+        return jsonify(recording_payload(recording))
+    return jsonify(lines_payload(owned_session(session_id)))
 
 
 @bp.route("/sessions/<int:session_id>", methods=["PATCH"])
-def session_rename(session_id: int):
+def session_update(session_id: int):
+    """A chat session takes a new title; a recording's session takes who its
+    speakers are, and keeps its title (R-1017, R-1030)."""
+    body = request.get_json()
+    recording = recording_session(session_id)
+    if recording:
+        if "title" in body:
+            abort(404)
+        unknown = set(body) - {"speakers"}
+        if unknown:
+            raise ValueError(f"Unknown session field(s): {', '.join(sorted(unknown))}")
+        diagram = require_write_access(recording.diagram)
+        transcription.respoken(
+            recording, body["speakers"], diagram.get_diagram_data().people
+        )
+        db.session.commit()
+        return jsonify(recording_payload(recording))
     discussion = owned_session(session_id)
     require_write_access(discussion.diagram)
-    body = request.get_json()
     unknown = set(body) - {"title"}
     if unknown:
         raise ValueError(f"Unknown session field(s): {', '.join(sorted(unknown))}")

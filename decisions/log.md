@@ -6,6 +6,101 @@ Running record of major decisions. See root CLAUDE.md for logging criteria.
 
 ---
 
+## 2026-12
+
+### 2026-12-30: FD-395: Go on recording after the page or the phone dies
+
+**Decisions and reasons:**
+- A recording never stopped can be gone on with, and stays one recording. Patrick chose this over Keep and Discard alone. [Oracle: R-1068]
+- A recorder that starts again adds a new part to the same recording, with no new column. At Stop the server joins the parts with ffmpeg, now in the server image, into one Ogg Opus file; a recording with one part is sent untouched.
+- The same three buttons are offered when the microphone is lost, and on the person's other devices after two minutes without sound. Rejected: only after a reload.
+- Go on recording is not offered after Stop, an error or the size limit. A refused microphone leaves the drawer open.
+- A part no sound can be read from is left out and counted in the observations table; the recording fails only when no part gives sound. Rejected: failing the whole recording.
+- A recording that reaches the size limit drops the last piece that does not fit, up to about a second. Rejected: keeping a piece the server would refuse forever.
+
+### 2026-12-30: FD-395: Pause, the time left, and the clinician's name field
+
+**Decisions and reasons:**
+- Patrick approved all three on the mockup before they were built. [Oracle: R-1053, R-1054, R-1061, R-1066]
+- Pause sits under Stop. Rejected: beside it.
+- The time left follows the bytes the server can still take, at the rate the phone really records: about 17 hours for 500 MB. It stands still while paused and changes colour for the last five minutes. Rejected: a fixed rate.
+- The list of people opens for every speaker ticked as Clinician. Rejected: only for a suggested one.
+- A clinician's name is typed in a form behind a button in that list. Rejected: a second text field in the list.
+
+### 2026-12-30: FD-395: a recording is kept on the server until it is sent
+
+**Decisions and reasons:**
+- The sound lives on the server from its first second until Send and is then deleted; the transcript and the speakers stay. Rejected, both proposed by the coordinator: keeping the audio for good, and keeping it 30 days after Send with a backup on a laptop. [Oracle: R-1055, R-1056, R-1057, R-1058]
+- One new table, unsent_recordings, one row per unsent recording. Patrick approved it with its answers: the folder stays out of the box's disk backups, the 30 days count from when the recording was made, it shows on all the person's devices, and it holds at most 500 MB. [Oracle: R-1059, R-1061]
+- This replaces the transcription routes and their one-day map in Redis, decided on 2026-12-28.
+
+What the page does in each case was decided by the coordinator, not by Patrick:
+- Another device shows nothing of a recording under way, and offers it after two minutes without sound. Rejected: a "Recording…" chip there, and a line saying when the last sound came.
+- A connection lost while recording shows nothing; the phone sends the sound later. Rejected: a status line. [Oracle: R-1023]
+- Sign-out keeps the server's recording and deletes the device's copy. Rejected: deleting both. [Oracle: R-1055]
+- One tap on the chip's cross removes the recording everywhere. Rejected: asking first.
+- An expired recording looks like the "No speech" chip with the word Expired. Rejected: sending a message beside it, and a drawer showing its day.
+- The message box shows one recording chip at a time, the oldest next. Rejected: two chips.
+- Speakers chosen but not saved stay on the device that chose them. Rejected: another column.
+- A picked file cut off on its way keeps its chip, and the chip's arrow opens the file picker. Rejected: showing nothing and deleting the part.
+- A recording waiting in another diagram stays in that diagram's message box. Rejected: offering it first, which no longer protects anything.
+- When the server refuses the sound for good, the recording goes on, kept on the phone, and the refusal shows at Stop. [Oracle: R-1064]
+
+### 2026-12-29: FD-395: every speaker arrives with a name, suggested by Gemini 3.8 Flash
+
+**Decisions and reasons:**
+- Every speaker has a suggested name: a person in the diagram, a name heard for someone new, the clinician, or Person 1, Person 2, which the server fills in when the model names nobody, misquotes or fails. [Oracle: R-1035, R-1047]
+- A name said but tied to no voice goes to the likeliest voice, marked suggested. Rejected: leaving Person 1 and Person 2 with the names only in the list. [Oracle: R-1051]
+- The call runs on Gemini 3.8 Flash. In the trial it got 16 of 17 speakers right against 17 of 17 for Opus 5.6, at about a tenth of the cost. The trial was eight invented cases, one try each, with one prompt rule added after the first try. [Oracle: R-1038, R-1048]
+- The model reads each speaker's first six statements only.
+- Every other call moved to the newest model of its class without being measured. [Oracle: R-1039, R-1043, R-1049]
+
+### 2026-12-29: FD-395: the message box and the speakers' drawer, second round
+
+**Decisions and reasons:**
+- The message box holds a recording as one chip that says what the app is doing now, with no buttons of prose. [Oracle: R-1023, R-1024, R-1025, R-1034, R-1062, R-1063]
+- In Who is each speaker, Clinician is a tick box, New person is a button, and "Someone not in the diagram" is gone. Each speaker's words show as a chat bubble that opens the thread at that speaker. [Oracle: R-1026, R-1027, R-1028, R-1029, R-1033]
+- Speakers can be changed after sending, through the existing session route, and the coach does not run again. Rejected: a separate route and a speaker-letter column. [Oracle: R-1030]
+- A refused upload shows the server's words at once. Neither these words nor the chip's "Waiting…" was drawn for Patrick first. [Oracle: R-1064]
+
+### 2026-12-28: FD-395: a recording's transcription survives a failed request, a locked phone and a changed default at AssemblyAI
+
+**Decisions and reasons:**
+- The request to AssemblyAI names its model, assemblyai-stt-3-7. The request had named none, AssemblyAI changed its default, the price table did not hold the new one, and every finished transcript was answered with an error. The price now comes from the model asked for, so a finished transcript is never held back by a price; another model in the answer is one import row in the observations table. [Oracle: R-1022]
+- An upload carries an id the page makes, and the server keeps in Redis for a day which transcript it started, so an upload whose answer was lost is sent again without starting or paying for a second one. Rejected: a table for it, since nothing needs it after a day. [Oracle: R-1022]
+- The page asks again through any failed request and says a recording could not be transcribed only when AssemblyAI refused the file, the file is too big, the server has answered nothing but errors for fifteen minutes, or neither the transcript nor the sound is left. The device keeps the recording and its transcript's id until the message is stored. [Oracle: R-1022]
+- A transcript found gone at AssemblyAI after its message was sent means the message was stored, since the server deletes a transcript only then; the page lets the recording go instead of uploading it again. [Oracle: R-1022]
+
+### 2026-12-22: FD-395: a recording's turns of talk are kept as a session of their own (option 1e)
+
+**Decisions and reasons:**
+- A recording sent in the chat stays one message the coach reads once, whole, as its attachment; in the same commit its turns of talk are stored as a session of kind recording on the same diagram for the same user: one speaker per voice (the clinician the expert, everyone else a subject, a person of the diagram by person_id) and one statement per turn of talk, in order, built from the same turns as the text the coach reads. The page opens that session in a drawer drawn as a chat thread. [Oracle: R-1017, R-1008, R-1009]
+- One new column, discussions.sent_in_statement_id, names the statement a recording's session arrived with and is null on chat and note sessions. R-1016's "nothing is added to the schema" is amended by R-1017; R-1016 otherwise stands.
+- One rule in one place, Discussion.coached, says which sessions are conversations with the coach; every reader of sessions and statements outside the coders' side goes through it, so a recording's lines never reach the chat thread, the sessions list, the coach's history, search, crisis check or evidence, the case report, questions, the catch-up commands, the side-by-side models or the admin flow reports. The admin flow report keeps its own chat-only check, which also leaves notes out. [Oracle: R-1017]
+- On the coders' side a recording's lines sit straight after the message that carried it and before anything stored later, so a cut can end inside or at the end of a recording without showing the coach's reply; each line carries its speaker's name and whether it is a recording's. The coach's own coding of a cut reads the carrying message's typed words, and the recording's lines inside the cut as one transcript turn at the first of them, so a cut may start or end inside a recording and the transcript is never read twice. [Oracle: R-1018]
+- Production held only chat sessions on 2026-12-22 (106 rows, read-only count), so hiding every session of kind recording from the coach's readers changes nothing already stored.
+
+---
+
+## 2026-11
+
+### 2026-11-21: FD-395: a recording is a document in the chat
+
+**Decisions and reasons:**
+- A recording brought into the chat is kept with the message it was sent in, in the statements table's attachment_name and attachment_text columns, and the coach reads it through the same path as an attached text file: the same instruction, the same split into parts, the same checks against duplicate people and events. No new table, column or enum value, so no migration. [Oracle: R-1011, R-1016]
+- Recordings are open to every user who may write to the diagram; the professional licence check on transcription is gone. [Oracle: R-1010]
+- No clinician is needed in a recording; a speaker is a person in the diagram, a new person, the clinician, or someone not in the diagram. [Oracle: R-1008, R-1009]
+- The old "Upload a recording" button in the sessions drawer, POST /recordings and the code that made a recording session are removed; production held no recording session. The recording kind stays in the session-kind enum so that no migration is needed.
+- The cost warning in front of the old button went with it; the estimate shown before a long recording is sent includes the price of transcribing. R-0349 is superseded by R-1016.
+- Recording in the app is the first choice in the paperclip's drawer. It records with the browser's own recorder (audio/mp4 where supported, else audio/webm) at 64,000 bits per second and keeps the screen awake. On Patrick's iPhone in Safari a recording carried on with the phone locked (24 seconds tried) and on the Home Screen (14 seconds tried); a full hour and the Home Screen icon are not yet tried. [Oracle: R-1012, R-1015]
+- The Apple Shortcut for sending a Voice Memos recording worked in tests and was dropped. [Oracle: R-1015] Safari gives a web app no place in the iPhone's Share list, so from Voice Memos the route is Save to Files, then Choose a file.
+- On an iPhone a file button that allows audio/* alone greys out every audio file; the button lists the audio file endings as well. Seen in the iOS Simulator (26.1 and 27.2) and on Patrick's iPhone. [Oracle: R-1007]
+- Who each speaker is: one model call with structured output suggests a person or the clinician per speaker, with the quoted words it rests on; a suggestion whose words are not in the transcript is dropped. It is written to model_calls under the purpose used for reading attachments. Its prompt is the fragment "speakers"; its eval is btcopilot/tests/live/test_speakers.py, run on the Claude Code subscription.
+- The copy at AssemblyAI is deleted when the message is stored, when a recording is removed or replaced before sending, and when a transcription fails. The recording's import record and these failures are rows of kind Import in the observations table; the quality dashboard's per-day failures panel counts "Recording not transcribed".
+- Evidence pages (private artifacts): the import facts per operating system https://claude.ai/artifact/JV14vr7B3AgzDUyS3GqiAX ; the who-is-who mockup https://claude.ai/artifact/Akf8i59j8y6PD23Qqfzb46 ; the approved storyboards https://claude.ai/artifact/Tymsk7ekor46aVn95HNXFH .
+
+---
+
 ## 2026-10
 
 ### 2026-10-06: FD-374 — monitoring moves off Grafana Cloud to the box's disk and Patrick's laptop

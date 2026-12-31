@@ -1,6 +1,7 @@
 import enum
 
 from sqlalchemy import Column, Text, Integer, Boolean, Date, JSON, Enum
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import relationship
 
 from btcopilot.extensions import db
@@ -84,6 +85,7 @@ class Discussion(db.Model, ModelMixin):
     diagram = relationship("Diagram", back_populates="discussions")
     statements = relationship(
         "Statement",
+        foreign_keys="Statement.discussion_id",
         back_populates="discussion",
         order_by="Statement.order",
         cascade="all, delete-orphan",
@@ -121,6 +123,25 @@ class Discussion(db.Model, ModelMixin):
         back_populates="ai_discussion",
         uselist=False,
     )
+
+    sent_in_statement_id = Column(
+        Integer,
+        db.ForeignKey(
+            "statements.id", name="fk_discussions_sent_in_statement_id", use_alter=True
+        ),
+        nullable=True,
+        comment="The statement a recording's session arrived with; null on chat and note sessions",
+    )
+    sent_in = relationship(
+        "Statement", foreign_keys=[sent_in_statement_id], back_populates="recording"
+    )
+
+    @hybrid_property
+    def coached(self) -> bool:
+        """A conversation with the coach. A recording's session holds the
+        recording's turns of talk, which the coach read once, whole, as the
+        message's attachment (R-1017)."""
+        return self.kind != DiscussionKind.Recording
 
     def conversation_history(self, up_to_order: int | None = None) -> str:
         statements = self.statements

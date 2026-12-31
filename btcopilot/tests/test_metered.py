@@ -136,3 +136,10 @@ def test_a_structured_call_carries_the_effort_its_caller_names(discussion, monke
     meter.structured("prompt", dict, model="claude-sonnet-5-5", effort="medium")
     meter.structured("prompt", dict, model="claude-sonnet-5-5")
     assert asked == ["medium", None]
+
+
+def test_a_transcription_is_priced_by_the_model_asked_for(discussion):
+    # R-1022
+    meter = Metered(discussion.user_id, discussion.diagram_id, "t1", Purpose.Transcribe)
+    meter.transcribed("a-model-with-no-price", 3600, "assemblyai-stt-3-7")
+    assert [(r[1], r[5]) for r in rows()] == [("a-model-with-no-price", Decimal("0.23"))]

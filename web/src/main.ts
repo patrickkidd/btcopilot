@@ -52,7 +52,9 @@ import { among, family, untold } from "./snapshots";
 import { reopen, type Kept } from "./plays";
 import { dragScroll } from "./drag";
 import { toast } from "./toast";
-import { Attachment } from "./attachment";
+import { Attachment, kindSent, nameOf } from "./attachment";
+import { Recording } from "./recording";
+import { UnsentDevice } from "./unsentdevice";
 import { LongNotes, type Projection } from "./longnotes";
 import { BACK } from "./tokens";
 import { offerHomeScreen, showHomeScreen, homeScreenBadge } from "./homescreen";
@@ -292,7 +294,17 @@ const chat = new Chat($("chat"), $("composer"), {
   },
 });
 
-const attachment = new Attachment($("attach"), $("composer").parentElement!, $("chat-screen"), $("chat"));
+const naming = new Recording($("chat-screen"));
+const attachment = new Attachment(
+  $("attach"),
+  $("composer").parentElement!,
+  $("chat-screen"),
+  $("chat"),
+  (...asked) => naming.name(...asked),
+  (why) => chat.waits(why),
+  new UnsentDevice(window.BOOTSTRAP.user!.username),
+  () => naming.drop(),
+);
 const longNotes = new LongNotes($("chat-screen"), window.BOOTSTRAP.notes);
 
 /** An event or a person carried from its detail card into the message box:
@@ -619,9 +631,11 @@ async function openCut(cut: Cut): Promise<void> {
   await openDiagram(cut.diagram_id, async () => {
     // a retry can land after the person has gone back to the agenda
     if (here !== Screen.Chat) return;
-    const first = await thread.reach(bubbleOf(cut.start_statement_id));
+    await thread.reach(bubbleOf(cut.start_statement_id));
     await selecting.start(cut.diagram_id, cut.meeting_date, cut);
-    first?.scrollIntoView({ block: "center" });
+    // read again: a cut that starts on a recording's line has it only now
+    // that selecting has opened the recording under its message (R-1018)
+    $("chat").querySelector(bubbleOf(cut.start_statement_id))?.scrollIntoView({ block: "center" });
   });
 }
 
@@ -758,6 +772,9 @@ store.watch({
     $("viewing-cut").hidden = !looking() || selecting.selecting();
     $("viewing-who").textContent = looking() ? `Viewing ${diagram!.owner}'s diagram, read-only` : "";
     if (diagram) track.diagram(diagram.id);
+    // a recording cut off by a reload is offered back on the chat (R-1012),
+    // and one not sent yet, from any device, goes back into the box (R-1057)
+    if (diagram && !looking()) attachment.opened();
   },
 });
 
@@ -805,6 +822,8 @@ const settings = new Settings($("account"), $("settings-back"), $("overlay"), {
   },
   onOpen: openDiagram,
   onSay: sayNow,
+  onSigningOut: () => attachment.signingOut(),
+  onSignedOut: () => attachment.signedOut(),
   onTask: () => void readTask().then(() => settings.push(TASK)),
   onAgenda: () => void agenda.load().then(() => settings.push(AGENDA)),
   notices: () => notices.list,
@@ -887,7 +906,13 @@ function addStatements(statements: api.Said[], newest = false): void {
       coach && notes ? (notes.args as unknown as Notes) : null,
     );
     if (statement.attachment_name !== null)
-      attachment.show(bubble, statement.attachment_name, statement.attachment_text, statement.unfinished);
+      attachment.show(
+        bubble,
+        statement.attachment_name,
+        statement.attachment_text,
+        statement.unfinished,
+        statement.recording_session_id,
+      );
     if (statement.feedback)
       chat.kept(bubble, statement.turn_id!, statement.feedback, newest && statement === statements.at(-1));
     if (statement.stopped) chat.halted(statement.conflict ? STOPPED_KEPT : STOPPED);
@@ -901,7 +926,10 @@ function addStatements(statements: api.Said[], newest = false): void {
     chat.warn(last.failure!, () => void resume(last.turn_id!));
 }
 
-const thread = new Thread($("chat"), (page) => addStatements(page));
+const thread = new Thread($("chat"), (page) => {
+  addStatements(page);
+  void selecting.repaint();
+});
 
 /** Words that went into another sitting than the newest on screen start it:
  * the line goes in above them, dated now, and the thread stays on its foot,
@@ -1146,12 +1174,13 @@ const typing = new Typing($("composer"));
 async function send(): Promise<void> {
   if (!(await typing.free())) return;
   const statement = chat.draft();
-  if (!statement && !attachment.picked.file) return;
+  if (!statement && !attachment.has()) return;
+  if (attachment.waiting()) return attachment.askWho();
   // sent while the coach replies, it waits in the box for the reply to end,
   // and never changes the reply under way (R-0636)
   if (inFlight) return chat.keep();
   // notes too long for one part are priced first; a cancel leaves them in the box
-  if (!(await longNotes.ask(statement, attachment.picked.file))) return;
+  if (!(await longNotes.ask(statement, await attachment.text(), attachment.transcribed()))) return;
   await questions.sending(statement);
   chat.resetDraft();
   post(statement, attachment.take());
@@ -1183,11 +1212,11 @@ function flying(on: boolean): void {
 
 /** The reader's words go into the thread as theirs and on to the coach, with
  * the file's name on them while the server reads it. */
-function post(statement: string, file: File | null = null): void {
+function post(statement: string, file: File | api.Heard | null = null): void {
   if ((!statement && !file) || inFlight || looking()) return;
   track.tap(Feature.SendMessage);
   const bubble = chat.add(Role.User, statement);
-  if (file) attachment.show(bubble, file.name);
+  if (file) attachment.show(bubble, nameOf(file), null, false, null, kindSent(file));
   const lapsed = chat.sent();
   feedback();
   void deliver(api.turnId(), statement, file, bubble, lapsed);
@@ -1196,14 +1225,26 @@ function post(statement: string, file: File | null = null): void {
 async function deliver(
   turn: string,
   statement: string,
-  file: File | null,
+  file: File | api.Heard | null,
   bubble: HTMLElement,
   lapsed = false,
 ): Promise<void> {
   // read before this message is stored, which would count as the last one
   if (lapsed) await settings.refresh();
+  const live = store.live();
   const started = await begin(
-    () => api.say(store.id(), turn, statement, file),
+    async () => {
+      let stored;
+      try {
+        stored = await api.say(store.id(), turn, statement, file);
+      } catch (error) {
+        // its bubble went with the diagram: a recording waits in that diagram's box
+        if (!live()) attachment.refused(file);
+        throw error;
+      }
+      attachment.sent(file);
+      return stored;
+    },
     // the same turn: words the server already holds are not stored again
     () => void deliver(turn, statement, file, bubble),
     // a file the server will not take is said in its words, and the message
@@ -1212,6 +1253,7 @@ async function deliver(
       ? (failed) => {
           toast(api.whatFailed(failed, (words) => words), true);
           chat.takeBack(bubble);
+          attachment.refused(file);
         }
       : null,
   );
@@ -1219,7 +1261,8 @@ async function deliver(
   // the bubble carries its statement, so a file still being read on the worker
   // is read back to it once the turn has ended
   bubble.dataset.statement = String(started.statement_id);
-  if (started.attachment_name !== null) attachment.show(bubble, started.attachment_name, started.attachment_text);
+  if (started.attachment_name !== null)
+    attachment.show(bubble, started.attachment_name, started.attachment_text, false, started.recording_session_id);
   sat(started.discussion_id, bubble);
   follow(started.turn_id);
 }
@@ -1489,7 +1532,7 @@ async function readBack(): Promise<void> {
     const bubble = chip.closest<HTMLElement>(".bub")!;
     const said = page.find((one) => one.id === Number(bubble.dataset.statement));
     if (said?.attachment_name != null && said.attachment_text !== null)
-      attachment.show(bubble, said.attachment_name, said.attachment_text);
+      attachment.show(bubble, said.attachment_name, said.attachment_text, false, said.recording_session_id);
   }
 }
 
@@ -2059,7 +2102,7 @@ void notices.refresh();
 const release = new Release(
   window.BOOTSTRAP.version,
   api.version,
-  () => inFlight || chat.draft() !== "" || !!$("coding-composer").textContent?.trim(),
+  () => inFlight || attachment.holding() || chat.draft() !== "" || !!$("coding-composer").textContent?.trim(),
   () => location.reload(),
 );
 document.addEventListener("visibilitychange", () => {
