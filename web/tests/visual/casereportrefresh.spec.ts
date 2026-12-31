@@ -36,7 +36,7 @@ const open = async (page: Page) => {
   await expect(page.locator("#case-body .level").first()).toBeVisible();
 };
 
-const sheet = (page: Page) => page.locator(".fs-sheet.rc");
+const sheet = (page: Page) => page.locator("#case-screen .fs-sheet.rc");
 const line = (page: Page) => page.locator("#case-body button.aged");
 const dimmed = (page: Page) => page.locator("#case-body .level.dim");
 const FAILED = "The coach could not rewrite the report. Try again.";

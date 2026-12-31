@@ -82,7 +82,7 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
   // read: a tap shows what the coach read, and the cross puts it away
   await expect(chip).not.toHaveClass(/reading/);
   await chip.click();
-  const sheet = page.locator(".fs-sheet.fl");
+  const sheet = page.locator(".fs-sheet.fl.in");
   await expect(sheet).toContainText(READ);
   await expect(sheet.locator(".cf-t")).toHaveText("letter.md");
   const inside = await sheet.evaluate((s) => {
@@ -94,7 +94,7 @@ test("a file picked or dropped goes with the message, reads, and shows what the 
   });
   expect(inside).toBe(true);
   await sheet.locator(".cardx").click();
-  await expect(sheet).not.toHaveClass(/\bin\b/);
+  await expect(sheet).toHaveCount(0);
   await expect(page.locator(".bub.coach").last()).toContainText("Thank you for her letter.");
 
   // refused: the server's words in a toast, the message back in the box
